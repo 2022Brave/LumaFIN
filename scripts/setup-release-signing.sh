@@ -63,9 +63,13 @@ else
     -passin env:LUMAFIN_SETUP_PASSWORD -passout env:LUMAFIN_SETUP_PASSWORD
   openssl pkcs12 -in "$tmp/key.p12" -noout -passin env:LUMAFIN_SETUP_PASSWORD
 fi
-# Hard-link without overwriting an existing identity; all files live in the
-# same private filesystem directory.
-ln "$tmp/key.p12" "$file"
+# Android/Termux may prohibit hard links. Move the already-complete encrypted
+# keystore within the same filesystem, without overwriting another identity.
+mv -n -- "$tmp/key.p12" "$file"
+if [[ -e "$tmp/key.p12" ]] || [[ ! -s "$file" ]]; then
+  echo "Keystore could not be moved safely. No signing secrets were uploaded."
+  exit 1
+fi
 echo "Back up $file and its password securely."
 echo "The private key will be sent only to GitHub Actions' encrypted secrets."
 base64 < "$file" | tr -d '\r\n' | gh secret set LUMAFIN_KEYSTORE_BASE64 --repo "$repo"
