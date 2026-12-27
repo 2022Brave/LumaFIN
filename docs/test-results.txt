@@ -1,6 +1,5 @@
-v0.1.1 standalone JUnit 4.13.2
-LedgerTest (32), BankSmsTest (17)
-OK (49 tests)
+v0.2.0 standalone JUnit 4.13.2
+LedgerTest (32), BankSmsTest (17), InsightsTest (8)
+OK (57 tests)
 
-Ledger + storage + SMS ingestion compiled against Android API 36 SDK.
-Full Compose UI/APK and physical-device validation pending CI.
+CI build requested for this checkpoint. Physical-device validation pending.

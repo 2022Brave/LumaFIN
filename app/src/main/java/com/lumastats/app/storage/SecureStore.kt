@@ -94,6 +94,9 @@ object SnapshotJson {
             put("reason", r.reason); put("separate", r.canKeepSeparate)
         }) } })
         put("dismissed", JSONArray().apply { s.dismissed.forEach { put(evidence(it)) } })
+        put("budgets", JSONArray().apply { s.budgets.forEach { budget -> put(JSONObject().apply {
+            put("trip", budget.trip); put("currency", budget.currency); put("minor", budget.minor)
+        }) } })
     }
     fun read(j: JSONObject): Snapshot {
         require(j.getInt("version") == 1)
@@ -104,7 +107,10 @@ object SnapshotJson {
                 val candidates = it.getJSONArray("candidates")
                 Review(it.getString("id"), readEvidence(it.getJSONObject("evidence")), (0 until candidates.length()).map(candidates::getString), it.getString("reason"), it.getBoolean("separate"))
             },
-            j.getJSONArray("dismissed").objects(::readEvidence)
+            j.getJSONArray("dismissed").objects(::readEvidence),
+            (j.optJSONArray("budgets") ?: JSONArray()).objects {
+                TripBudget(it.getString("trip"), it.getString("currency"), it.getLong("minor"))
+            }
         )
     }
 }

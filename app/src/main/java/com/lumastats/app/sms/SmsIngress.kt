@@ -11,8 +11,6 @@ import android.provider.Telephony
 import com.lumastats.app.ledger.BankSms
 import com.lumastats.app.ledger.Evidence
 import com.lumastats.app.ledger.Ledger
-import com.lumastats.app.ledger.Outcome
-import com.lumastats.app.ledger.Result
 import com.lumastats.app.storage.SecureStore
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
@@ -88,13 +86,9 @@ object SmsIngress {
                 var added = 0
                 val secure = SecureStore(app)
                 secure.transact { latest ->
-                    var next = latest
-                    for (row in rows.sortedBy { it.epochMillis }) {
-                        val r = Ledger.queueSms(next, row)
-                        next = r.snapshot
-                        if (r.outcome == Outcome.REVIEW) added++
+                    Ledger.queueSmsBatch(latest, rows.sortedBy { it.epochMillis }).also {
+                        added = it.snapshot.reviews.size - latest.reviews.size
                     }
-                    Result(next, if (added > 0) Outcome.REVIEW else Outcome.DUPLICATE, "SMS scan")
                 }
                 val summary = "$added new payment alert(s) awaiting review." +
                     if (truncated) " Scan capped at $ROW_LIMIT recent matching SMS rows." else ""

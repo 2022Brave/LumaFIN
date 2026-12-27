@@ -49,7 +49,7 @@ data class Evidence(
 }
 data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>)
 data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
-data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList())
+data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList())
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
 data class Totals(val gross: Long, val adjustments: Long, val income: Long, val movement: Long, val count: Int) {
@@ -73,11 +73,21 @@ object Ledger {
     /** SMS is untrusted evidence. A previously observed provider row may have been
      * corrected or dismissed; do not reopen it on each inbox scan. */
     fun queueSms(s: Snapshot, e: Evidence): Result {
-        require(e.source == Source.SMS)
-        val alreadySeen = s.entries.any { entry -> entry.evidence.any { it.key == e.key } } ||
-            s.reviews.any { it.evidence.key == e.key } || s.dismissed.any { it.key == e.key }
-        if (alreadySeen) return Result(s, Outcome.DUPLICATE, "Already reviewed or imported")
-        return review(s, e, emptyList(), "Bank alert: verify type, amount, date, merchant and reference before posting", false)
+        return queueSmsBatch(s, listOf(e))
+    }
+
+    fun queueSmsBatch(s: Snapshot, rows: List<Evidence>): Result {
+        val seen = HashSet<String>()
+        s.entries.forEach { entry -> entry.evidence.forEach { seen.add(it.key) } }
+        s.reviews.forEach { seen.add(it.evidence.key) }
+        s.dismissed.forEach { seen.add(it.key) }
+        val added = rows.mapNotNull { e ->
+            require(e.source == Source.SMS)
+            if (!seen.add(e.key)) null else Review(id(), e, emptyList(),
+                "Bank alert: verify type, amount, date, merchant and reference before posting", false)
+        }
+        return if (added.isEmpty()) Result(s, Outcome.DUPLICATE, "Already reviewed or imported")
+        else Result(s.copy(reviews = s.reviews + added), Outcome.REVIEW, "${added.size} alert(s) awaiting review")
     }
 
     fun ingest(s: Snapshot, e: Evidence, confirmedSeparate: Boolean = false): Result {
