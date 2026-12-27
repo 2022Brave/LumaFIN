@@ -17,7 +17,7 @@ def main():
     apk = Path(apk)
     badging = output(aapt, "dump", "badging", str(apk))
     package = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
-    sdk = re.search(r"^sdkVersion:'([0-9]+)'", badging, re.M)
+    sdk = re.search(r"^(?:minSdkVersion|sdkVersion):'([0-9]+)'", badging, re.M)
     if not package or not sdk:
         raise SystemExit("Cannot read actual APK version")
     name, code, version = package.groups()
