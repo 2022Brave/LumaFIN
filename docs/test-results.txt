@@ -1,5 +1,8 @@
-v0.2.0 standalone JUnit 4.13.2
-LedgerTest (32), BankSmsTest (17), InsightsTest (8)
-OK (57 tests)
+v0.3.0 standalone JUnit 4.13.2
+LedgerTest (32), BankSmsTest (17), InsightsTest (8), UpdatePolicyTest (7)
+OK (64 tests)
 
-CI build requested for this checkpoint. Physical-device validation pending.
+Native Kotlin/Compose source compiled locally against Android API 36.
+Full APK pipeline and ephemeral signing smoke test requested in CI; actual
+signed release publication requires permanent repository signing credentials.
+Physical install/upgrade, notification and permission tests are still pending.

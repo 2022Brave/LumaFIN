@@ -4,3 +4,8 @@
 local.properties
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.apk
+__pycache__/
+*.pyc

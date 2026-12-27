@@ -35,6 +35,7 @@ import com.lumastats.app.ledger.*
 import com.lumastats.app.ledger.Result
 import com.lumastats.app.storage.SecureStore
 import com.lumastats.app.sms.SmsIngress
+import com.lumastats.app.update.UpdateEntry
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -102,7 +103,10 @@ class MainActivity : ComponentActivity() {
                 if (initial.isFailure) {
                     Surface(Modifier.fillMaxSize()) {
                         Box(Modifier.safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Text("The secure expense ledger could not be opened. Existing data has not been overwritten.")
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("The secure expense ledger could not be opened. Existing data has not been overwritten.")
+                                UpdateEntry(this@MainActivity)
+                            }
                         }
                     }
                 } else LumaScreen(initial.getOrThrow(), shared.value, { shared.value = null }, store,
@@ -176,7 +180,7 @@ private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Luma", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
                 Text("STATS", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = lime)
-                Spacer(Modifier.weight(1f)); Text("LOCAL", color = cyan, style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.weight(1f)); UpdateEntry(activity)
             }
             if (message.isNotBlank()) Text(message, color = cyan)
             when (page) {

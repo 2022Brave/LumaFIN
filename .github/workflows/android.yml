@@ -24,7 +24,20 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
       - name: Test and assemble
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: Smoke-test signed OTA packaging (temporary test identity)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          # Deliberately ephemeral key. Never publish or reuse it for actual updates.
+          export LUMASTATS_SIGNING_PASSWORD="$(openssl rand -hex 24)"
+          keytool -genkeypair -storetype PKCS12 -keystore "$tmp/test.p12" -alias lumastats -keyalg RSA -keysize 2048 \
+            -validity 1 -dname "CN=Temporary OTA Smoke Test" -storepass:env LUMASTATS_SIGNING_PASSWORD -keypass:env LUMASTATS_SIGNING_PASSWORD
+          bash scripts/sign_release.sh "$tmp/test.p12" "$tmp/out"
+          test -s "$tmp/out/update.json"
       - name: Upload unit test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -38,3 +51,64 @@ jobs:
           name: LumaSTATS-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  signed-release:
+    # Only trusted main commits after the build/tests succeed; never sign a PR.
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 25
+    concurrency:
+      group: lumastats-signed-release
+      cancel-in-progress: false
+    steps:
+      - name: Check release signing configuration
+        id: configured
+        env:
+          CONFIGURED: ${{ secrets.LUMASTATS_KEYSTORE_BASE64 != '' && secrets.LUMASTATS_SIGNING_PASSWORD != '' }}
+        run: |
+          if [[ "$CONFIGURED" == "true" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Signed OTA publication skipped: configure LumaSTATS repository signing secrets."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.configured.outputs.enabled == 'true'
+      - uses: actions/setup-java@v4
+        if: steps.configured.outputs.enabled == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.configured.outputs.enabled == 'true'
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v4
+        if: steps.configured.outputs.enabled == 'true'
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+      - name: Assemble unsigned release
+        if: steps.configured.outputs.enabled == 'true'
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Sign APK and generate verified manifest
+        if: steps.configured.outputs.enabled == 'true'
+        env:
+          LUMASTATS_KEYSTORE_BASE64: ${{ secrets.LUMASTATS_KEYSTORE_BASE64 }}
+          LUMASTATS_SIGNING_PASSWORD: ${{ secrets.LUMASTATS_SIGNING_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/lumastats-release"
+          keystore="$(mktemp "$RUNNER_TEMP/lumastats-key.XXXXXX")"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$LUMASTATS_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          bash scripts/sign_release.sh "$keystore" "$RUNNER_TEMP/lumastats-release"
+      - name: Publish signed GitHub Release
+        if: steps.configured.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_release.py "$RUNNER_TEMP/lumastats-release"
