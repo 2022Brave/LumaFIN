@@ -1,0 +1,190 @@
+package com.lumastats.app.ledger
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Currency
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+
+enum class Kind(val label: String, val expense: Boolean = false) {
+    PURCHASE("Purchase", true), CASH_PURCHASE("Cash purchase", true),
+    TOLL("Toll deduction", true), FEE("Interest / fee", true),
+    CARD_SETTLEMENT("Credit card bill payment"), TRANSFER("Own-account transfer"),
+    CASH_WITHDRAWAL("ATM / cash withdrawal"), CASH_DEPOSIT("Cash deposit"),
+    WALLET_TOPUP("Wallet / FASTag recharge"), LOAN_DISBURSEMENT("Loan disbursement"),
+    PRINCIPAL("Loan / EMI principal"), REFUNDABLE_DEPOSIT("Refundable deposit"),
+    DEPOSIT_RETURN("Deposit returned"), INCOME("Income"),
+    REFUND("Merchant refund"), REIMBURSEMENT("Reimbursement"),
+    UNKNOWN("Unclassified");
+    val adjustment get() = this == REFUND || this == REIMBURSEMENT
+}
+enum class Status { PENDING, SETTLED, FAILED }
+enum class Source { MANUAL, SHARED_TEXT, SMS, RECEIPT, STATEMENT }
+data class Evidence(
+    val source: Source,
+    // Source-native stable ID when available; unique import ID otherwise.
+    val sourceId: String,
+    val kind: Kind,
+    val minor: Long,
+    val currency: String = "INR",
+    val party: String = "",
+    val account: String = "",
+    val epochMillis: Long,
+    val status: Status = Status.SETTLED,
+    // Only a user-verified or connector-verified, namespace-qualified transaction ID.
+    val reference: String = "",
+    val originalId: String? = null,
+    val trip: String = "",
+    val category: String = "Other"
+) {
+    val key get() = "${source.name}:$sourceId"
+    init {
+        require(sourceId.isNotBlank() && minor > 0)
+        require(Currency.getInstance(currency).defaultFractionDigits >= 0)
+        require(reference.isBlank() || (reference.contains(':') && reference.substringBefore(':').isNotBlank() && reference.substringAfter(':').isNotBlank()))
+        require(epochMillis >= 0)
+    }
+}
+data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>)
+data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
+data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList())
+enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
+data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
+data class Totals(val gross: Long, val adjustments: Long, val income: Long, val movement: Long, val count: Int) {
+    val net: Long get() = gross - adjustments
+}
+private fun key(s: String) = s.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+private fun compatible(a: Evidence, b: Evidence): Boolean {
+    if (a.kind != b.kind || a.minor != b.minor || a.currency != b.currency || a.originalId != b.originalId) return false
+    // Opposite legs of an explicitly classified transfer may display different accounts.
+    if (a.kind.expense || a.kind.adjustment || a.kind == Kind.INCOME) {
+        if (a.account.isNotBlank() && b.account.isNotBlank() && key(a.account) != key(b.account)) return false
+        if (a.party.isNotBlank() && b.party.isNotBlank() && key(a.party) != key(b.party)) return false
+    }
+    return true
+}
+object Ledger {
+    private fun id() = UUID.randomUUID().toString()
+    private fun review(s: Snapshot, e: Evidence, candidates: List<String>, why: String, separate: Boolean): Result =
+        Result(s.copy(reviews = s.reviews + Review(id(), e, candidates, why, separate)), Outcome.REVIEW, why)
+
+    /** SMS is untrusted evidence. A previously observed provider row may have been
+     * corrected or dismissed; do not reopen it on each inbox scan. */
+    fun queueSms(s: Snapshot, e: Evidence): Result {
+        require(e.source == Source.SMS)
+        val alreadySeen = s.entries.any { entry -> entry.evidence.any { it.key == e.key } } ||
+            s.reviews.any { it.evidence.key == e.key } || s.dismissed.any { it.key == e.key }
+        if (alreadySeen) return Result(s, Outcome.DUPLICATE, "Already reviewed or imported")
+        return review(s, e, emptyList(), "Bank alert: verify type, amount, date, merchant and reference before posting", false)
+    }
+
+    fun ingest(s: Snapshot, e: Evidence, confirmedSeparate: Boolean = false): Result {
+        val old = s.entries.flatMap { it.evidence } + s.reviews.map { it.evidence } + s.dismissed
+        if (old.any { it == e }) return Result(s, Outcome.DUPLICATE, "Already recorded")
+        if (old.any { it.key == e.key }) return review(s, e, emptyList(), "Source ID has conflicting data; verify the source", false)
+        if (e.kind == Kind.UNKNOWN) return review(s, e, emptyList(), "Unclassified transaction; select its actual purpose", false)
+        val strong = if (e.reference.isBlank()) emptyList() else s.entries.filter { entry ->
+            entry.evidence.any { it.reference.isNotBlank() && key(it.reference) == key(e.reference) }
+        }
+        if (strong.isNotEmpty()) {
+            val entry = strong.singleOrNull()
+            if (entry == null || !compatible(entry.canonical, e))
+                return review(s, e, strong.map { it.id }, "Reference matches but payment details conflict", false)
+            return attach(s, entry, e)
+        }
+        if (e.kind.adjustment) {
+            val original = s.entries.find { it.id == e.originalId }
+            if (original == null || !original.canonical.kind.expense ||
+                original.canonical.status != Status.SETTLED || original.canonical.currency != e.currency)
+                return review(s, e, emptyList(), "Choose a settled original purchase in the same currency", false)
+            if (e.status == Status.SETTLED && remaining(s, original) < e.minor)
+                return review(s, e, listOf(original.id), "Refund / reimbursement exceeds remaining original expense", false)
+        }
+        if (!confirmedSeparate) {
+            val possible = s.entries.filter { entry ->
+                val a = entry.canonical
+                compatible(a, e) && a.party.isNotBlank() && e.party.isNotBlank() &&
+                    key(a.party) == key(e.party) &&
+                    // Matching different verified references proves they are distinct.
+                    !(a.reference.isNotBlank() && e.reference.isNotBlank() && key(a.reference) != key(e.reference)) &&
+                    abs(a.epochMillis - e.epochMillis) <= 24L * 60 * 60 * 1000 &&
+                    (a.source != e.source || e.source == Source.SHARED_TEXT || e.source == Source.RECEIPT || abs(a.epochMillis - e.epochMillis) <= 120_000L)
+            }
+            if (possible.isNotEmpty()) return review(s, e, possible.map { it.id }, "Possible duplicate; link only if this is the same payment", true)
+        }
+        val entry = Entry(id(), e, listOf(e))
+        return Result(s.copy(entries = s.entries + entry), Outcome.ADDED, "Recorded as ${e.kind.label}")
+    }
+
+    private fun remaining(s: Snapshot, original: Entry): Long {
+        val used = s.entries.filter { it.canonical.kind.adjustment && it.canonical.originalId == original.id && it.canonical.status == Status.SETTLED }
+            .fold(0L) { sum, item -> Math.addExact(sum, item.canonical.minor) }
+        return original.canonical.minor - used
+    }
+
+    private fun attach(s: Snapshot, entry: Entry, e: Evidence): Result {
+        val a = entry.canonical
+        if (!compatible(a, e)) return review(s, e, listOf(entry.id), "Conflicting details", false)
+        if ((a.status == Status.SETTLED && e.status == Status.FAILED) ||
+            (a.status == Status.FAILED && e.status == Status.SETTLED))
+            return review(s, e, listOf(entry.id), "Conflicting settled / failed states; verify with bank", false)
+        val status = when {
+            a.status == Status.SETTLED || e.status == Status.SETTLED -> Status.SETTLED
+            a.status == Status.FAILED || e.status == Status.FAILED -> Status.FAILED
+            else -> Status.PENDING
+        }
+        if (a.kind.adjustment && a.status != Status.SETTLED && status == Status.SETTLED) {
+            val original = s.entries.find { it.id == e.originalId }
+            if (original == null || remaining(s, original) < e.minor)
+                return review(s, e, listOf(entry.id), "Adjustment would exceed original expense", false)
+        }
+        val merged = a.copy(
+            status = status,
+            party = a.party.ifBlank { e.party },
+            account = a.account.ifBlank { e.account },
+            reference = a.reference.ifBlank { e.reference },
+            trip = a.trip.ifBlank { e.trip },
+            category = if (a.category == "Other") e.category else a.category
+        )
+        val updated = entry.copy(canonical = merged, evidence = entry.evidence + e)
+        return Result(s.copy(entries = s.entries.map { if (it.id == entry.id) updated else it }), Outcome.ATTACHED, "Linked as supporting evidence; counted once")
+    }
+
+    fun resolve(s: Snapshot, reviewId: String, targetId: String? = null, keepSeparate: Boolean = false, dismiss: Boolean = false): Result {
+        val r = s.reviews.find { it.id == reviewId } ?: return Result(s, Outcome.DUPLICATE, "Review already resolved")
+        val base = s.copy(reviews = s.reviews.filterNot { it.id == reviewId })
+        if (dismiss) return Result(base.copy(dismissed = base.dismissed + r.evidence), Outcome.DISMISSED, "Dismissed; excluded from totals")
+        if (!r.canKeepSeparate) return Result(s, Outcome.REVIEW, "Correct the transaction details before recording")
+        if (keepSeparate) return ingest(base, r.evidence, confirmedSeparate = true)
+        val target = base.entries.find { it.id == targetId && it.id in r.candidates } ?: return Result(s, Outcome.REVIEW, "Select a matching purchase")
+        return attach(base, target, r.evidence)
+    }
+
+    // Adjustments reduce the original expense's category, trip and date. Income/movement
+    // remain separate. Different currencies are never combined.
+    fun totals(s: Snapshot, currency: String, trip: String? = null, from: LocalDate? = null,
+               through: LocalDate? = null, zone: ZoneId = ZoneId.systemDefault()): Totals {
+        fun inScope(e: Evidence): Boolean {
+            if (e.currency != currency || e.status != Status.SETTLED || (trip != null && e.trip != trip)) return false
+            val date = Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()
+            return (from == null || !date.isBefore(from)) && (through == null || !date.isAfter(through))
+        }
+        val scoped = s.entries.filter { inScope(it.canonical) }
+        val purchases = scoped.filter { it.canonical.kind.expense }
+        val ids = purchases.map { it.id }.toSet()
+        fun sum(list: List<Entry>) = list.fold(0L) { total, entry -> Math.addExact(total, entry.canonical.minor) }
+        val adjustments = s.entries.filter { it.canonical.kind.adjustment && it.canonical.status == Status.SETTLED && it.canonical.originalId in ids && it.canonical.currency == currency }
+        return Totals(sum(purchases), sum(adjustments),
+            sum(scoped.filter { it.canonical.kind == Kind.INCOME }),
+            sum(scoped.filter { !it.canonical.kind.expense && !it.canonical.kind.adjustment && it.canonical.kind != Kind.INCOME && it.canonical.kind != Kind.UNKNOWN }),
+            purchases.size)
+    }
+    fun categories(s: Snapshot, currency: String, trip: String? = null): Map<String, Long> {
+        val scoped = s.entries.filter { it.canonical.kind.expense && it.canonical.status == Status.SETTLED && it.canonical.currency == currency && (trip == null || it.canonical.trip == trip) }
+        return scoped.groupBy { it.canonical.category }.mapValues { (_, entries) ->
+            entries.fold(0L) { sum, entry -> Math.addExact(sum, remaining(s, entry)) }
+        }.filterValues { it > 0 }.toList().sortedByDescending { it.second }.toMap()
+    }
+}

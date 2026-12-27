@@ -1,0 +1,51 @@
+# LumaSTATS reconciliation design and release gates
+
+## Definition
+A purchase is an expense when a settled economic consumption event occurs. A transfer, deposit, liability settlement or wallet loading is not consumption. A payment alert, receipt and sync replay are evidence; they do not automatically represent separate purchases. Multiple accounts, balances, transaction dates, liabilities and cash flows need an eventual double-entry journal. This first checkpoint classifies events and calculates spending, not reconciled account balances or actual net cash flow. The “money movement” subtotal sums classified settled non-expense events — it is neither cash outflow nor account balance.
+
+### Core invariant
+500 INR credit card purchase and 500 INR bill payment => gross and net spending 500 INR; movement 500 INR. If the prior purchase is absent, settlement alone counts zero, with missing-history warning planned. Interest or service fee is a separate expense. Credit-card settlement never has to be matched amount-for-amount to the individual purchase.
+
+## Behavior and test cases
+| Event | Treatment now / next |
+| --- | --- |
+| Credit card purchase and later bill | implemented expense vs non-expense settlement; full and partial bills excluded when classified |
+| Own account transfer, opposite legs | non-expense; verified same reference and type can link; account ownership verification and double-entry journal next |
+| ATM withdrawal/deposit | classified movement; subsequent cash purchase expense; balances and cash reconciliation next |
+| FASTag/wallet top-up vs actual toll | recharge is movement; toll is expense; reconcile opening/closing balance next |
+| Merchant refund / chargeback | link verified original; subtract settled refunds from original category/trip/date, cap combined adjustments; reversal rules and dispute lifecycle next |
+| Reimbursement / shared spending | explicitly linked reimbursement reduces personal share only; split-party receivables next |
+| Pending / failed | excluded; strong reference can promote pending to settled; conflicting settled/failed goes to review |
+| SMS + receipt / statement | verified same namespaced ID and compatible fields supply one event, with audit records; fuzzy same merchant/date/amount only suggests match |
+| Repeated sync | stable evidence IDs support idempotency of reimport at ledger level; transport, replicated identifiers, tombstones, conflicts, account identity and revisions next |
+| Two real purchases of same amount | separate verified IDs kept; weak matching review provides “Separate payment” |
+| Duplicate reference but conflicting amounts/type/currency | review, never silently overwrite |
+| EMI/loan principal | classified settlement and disbursement non-expense; fees/interest counted separately; loan and amortization schedule required before automatic EMI decomposition |
+| Refundable security deposit | classified movement; later forfeiture should become expense; deposit account/release reconciliation next |
+| Salary | separate confirmed income |
+| Taxes / discounts / tips | one final settled total, line items not summed again; receipt item allocation next |
+| Currency | no mixed-currency totals; exact minor units; FX rate and settled INR amount linkage next |
+| Unknown amount/status/type | no background logging; shared text requires review; balance and available credit are not payment amount |
+| Merchant aliases, split tender, partial payment | do not merge solely by amount; allocate payment legs to receipt and validate totals before chart inclusion; next |
+| Hotel/fuel authorization hold | pending is excluded; capture with new ID, tip adjustment, released hold reconciliation next |
+| Subscription renewal vs repeated alerts | actual separate settlements count separately; recurring due reminders not spending |
+| Cashback/reward points/gift card | distinguish spendable cash, reward credits, top-ups and genuine consumption; next |
+| Savings, investment purchase/redemption | transfers between asset accounts rather than consumption/income; next |
+| P2P transfers | destination ownership and actual purpose must be verified; never assume every P2P transfer is an expense or own-account move |
+| Bill includes principal/interest/fee | break down explicitly; unmapped components require review; next |
+| Prior-month refund or prior-trip refund | net spending attributed to original purchase date/trip; separate refund-date cash flow and as-of reporting next |
+| Unmatched refund before original arrives | hold in review; link when original arrives |
+| Device clocks / time zones | explicit local date; store epoch; robust original timestamps, timezone and import time separate next |
+| Changes/deletions/device reconnections | correction/dismissal audit and stable revision protocol next; current UI only corrects unresolved reviews, no editing settled entry |
+| No merchant match / multiple equal-looking payments | don't assert duplicates without proof; human review for heuristic matches; expand matching and aliases next |
+
+## Engineering sequence
+1. Build and physically verify starter using synthetic data. Add instrumentation tests for secure persistence, share flows, process death, rotation, backups, and error recovery. Implement edit/void and append-only audit with stable event/evidence/revision IDs.
+2. Add explicitly registered accounts (bank, debit, credit, cash, prepaid, loan, deposit) and double-entry atomic postings, balanced per currency and linked FX legs. Imported card bills/transfer legs must never inflate the net spending calculation; missing data should be visible, not invented.
+3. Opt-in SMS capture foundation implemented in 0.1.1: exact approved senders, conservative local parsing, review-first, stable provider-row key, protected live signal and resume catch-up. Android restricted permissions remain subject to installer/device policy even for personal sideloading. Test on Galaxy and OPPO; add issuer-specific formats, robust historical coverage, explicit date extraction and optional high-confidence auto-posting after verification. Add receipt and screenshot share intake, offline OCR and image retention opt-in, multiple payment allocations, source quality scoring, canonical links and human review.
+4. UI: Luma Prism-inspired Material 3 Expressive gradient surfaces, floating accessible navigation, chart drill-down, budgets, net/gross and refund date modes, cash flow, trip budgets and reports. Add adaptable portrait/tablet layouts and reduced motion.
+5. LumaOS: design authenticated device pairing; encrypted application-level payloads even over Bluetooth, explicit user approval and scope (trip summaries default); durable idempotency with stable operation IDs/device IDs/revisions, conflict review, deletion tombstones, ack/retry, offline queue. Phone retains raw SMS and receipts. Test disconnect/replay/concurrent edit. Car display should use lightweight read-only summary.
+6. Signed release pipeline, OTA integrity checking, regression gates, user consent and physical device tests on Galaxy S24+, OPPO Find X10, later tablets, and actual Blaupunkt integration. No signing keys in source.
+
+## Release limitation
+49 JVM tests passed against synthetic events; storage, ledger and SMS sources typechecked with Android SDK. Full Compose APK requires Android CI. UI, encrypted storage runtime, permission grant, live SMS arrival, real bank formats, receipt OCR and sync need physical verification. Review-first SMS intentionally does not auto-post spending; unsupported/ambiguous alerts are skipped or reviewed rather than guessed.

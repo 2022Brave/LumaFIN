@@ -1,0 +1,110 @@
+package com.lumastats.app.storage
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import com.lumastats.app.ledger.*
+import com.lumastats.app.ledger.Result
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+class SecureStore(context: Context) {
+    private val file = AtomicFile(File(context.noBackupFilesDir, "ledger-v1.enc"))
+    private val alias = "lumastats-ledger-aes-v1"
+    companion object { private val lock = Any() }
+    /** Reload and commit while holding a process-wide lock. The SMS receiver and
+     * UI must never overwrite each other's newer snapshot. */
+    fun transact(change: (Snapshot) -> Result): Result = synchronized(lock) {
+        val before = load()
+        val result = change(before)
+        if (result.snapshot != before) save(result.snapshot)
+        result
+    }
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256).build())
+        }.generateKey()
+    }
+    fun load(): Snapshot = synchronized(lock) {
+        if (!file.baseFile.exists()) {
+            // AtomicFile also recovers temporary backup where supported.
+            return try { file.openRead().use { decode(it.readBytes()) } } catch (_: java.io.FileNotFoundException) { Snapshot() }
+        }
+        return file.openRead().use { decode(it.readBytes()) }
+    }
+    private fun decode(bytes: ByteArray): Snapshot {
+        require(bytes.size >= 30 && bytes[0] == 1.toByte()) { "Invalid encrypted ledger" }
+        val nonceLength = bytes[1].toInt() and 0xff
+        require(nonceLength == 12 && bytes.size > 2 + nonceLength + 16)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(2, 2 + nonceLength)))
+            updateAAD("LumaSTATS/ledger/1".toByteArray())
+        }
+        return SnapshotJson.read(JSONObject(String(cipher.doFinal(bytes.copyOfRange(2 + nonceLength, bytes.size)), Charsets.UTF_8)))
+    }
+    private fun save(snapshot: Snapshot) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key())
+            updateAAD("LumaSTATS/ledger/1".toByteArray())
+        }
+        val encrypted = cipher.doFinal(SnapshotJson.write(snapshot).toString().toByteArray(Charsets.UTF_8))
+        val stream = file.startWrite()
+        try {
+            stream.write(byteArrayOf(1, cipher.iv.size.toByte()) + cipher.iv + encrypted)
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+    }
+}
+object SnapshotJson {
+    private fun evidence(e: Evidence) = JSONObject().apply {
+        put("source", e.source.name); put("sourceId", e.sourceId); put("kind", e.kind.name)
+        put("minor", e.minor); put("currency", e.currency); put("party", e.party); put("account", e.account)
+        put("epochMillis", e.epochMillis); put("status", e.status.name); put("reference", e.reference)
+        put("originalId", e.originalId ?: JSONObject.NULL); put("trip", e.trip); put("category", e.category)
+    }
+    private fun readEvidence(j: JSONObject) = Evidence(
+        Source.valueOf(j.getString("source")), j.getString("sourceId"), Kind.valueOf(j.getString("kind")),
+        j.getLong("minor"), j.getString("currency"), j.getString("party"), j.getString("account"),
+        j.getLong("epochMillis"), Status.valueOf(j.getString("status")), j.getString("reference"),
+        if (j.isNull("originalId")) null else j.getString("originalId"), j.getString("trip"), j.getString("category")
+    )
+    fun write(s: Snapshot) = JSONObject().apply {
+        put("version", 1)
+        put("entries", JSONArray().apply { s.entries.forEach { e -> put(JSONObject().apply {
+            put("id", e.id); put("canonical", evidence(e.canonical))
+            put("evidence", JSONArray().apply { e.evidence.forEach { put(evidence(it)) } })
+        }) } })
+        put("reviews", JSONArray().apply { s.reviews.forEach { r -> put(JSONObject().apply {
+            put("id", r.id); put("evidence", evidence(r.evidence)); put("candidates", JSONArray(r.candidates))
+            put("reason", r.reason); put("separate", r.canKeepSeparate)
+        }) } })
+        put("dismissed", JSONArray().apply { s.dismissed.forEach { put(evidence(it)) } })
+    }
+    fun read(j: JSONObject): Snapshot {
+        require(j.getInt("version") == 1)
+        fun <T> JSONArray.objects(map: (JSONObject) -> T) = (0 until length()).map { map(getJSONObject(it)) }
+        return Snapshot(
+            j.getJSONArray("entries").objects { Entry(it.getString("id"), readEvidence(it.getJSONObject("canonical")), it.getJSONArray("evidence").objects(::readEvidence)) },
+            j.getJSONArray("reviews").objects {
+                val candidates = it.getJSONArray("candidates")
+                Review(it.getString("id"), readEvidence(it.getJSONObject("evidence")), (0 until candidates.length()).map(candidates::getString), it.getString("reason"), it.getBoolean("separate"))
+            },
+            j.getJSONArray("dismissed").objects(::readEvidence)
+        )
+    }
+}

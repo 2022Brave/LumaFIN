@@ -1,0 +1,43 @@
+package com.lumastats.app.ledger
+
+import java.util.Locale
+
+/** Untrusted bank alert, converted to a review candidate, never an authorization. */
+object BankSms {
+    fun approvedSenders(input: String): Set<String> = input.split(',', '\n')
+        .map { it.trim() }.filter { it.matches(Regex("[A-Za-z0-9-]{2,40}")) }
+        .map { it.uppercase(Locale.ROOT) }.take(50).toSet()
+
+    private val secrets = Regex("\\b(?:otp|one[ -]time (?:password|passcode|pin)|verification code|security code|authentication code|login code|cvv|mpin|upi pin|password)\\b", RegexOption.IGNORE_CASE)
+    private val notice = Regex("\\b(?:statement (?:generated|ready|available)|payment due|amount due|minimum due|pay by|pay before|reminder|offer|pre[ -]?approved|reward points|cashback offer)\\b", RegexOption.IGNORE_CASE)
+    private val action = Regex("\\b(?:debited|credited|spent|deducted|withdrawn|withdrawal|paid|payment received|payment successful|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
+    private val balanceTail = Regex("\\b(?:av[al]?l?\\.?|available|closing|remaining|ledger|current)\\s+(?:credit\\s+)?(?:bal(?:ance)?|limit)\\b|\\b(?:balance|limit)\\s*(?:is|:)\\s*(?:inr|rs\\.?|₹)", RegexOption.IGNORE_CASE)
+
+    fun candidate(sender: String, body: String, sourceId: String, receivedAt: Long, approved: Set<String>): Evidence? {
+        val normalizedSender = sender.trim().uppercase(Locale.ROOT)
+        if (normalizedSender !in approved || !normalizedSender.matches(Regex("[A-Z0-9-]{2,40}"))) return null
+        if (body.length !in 1..8192 || receivedAt < 0 || sourceId.isBlank()) return null
+        if (secrets.containsMatchIn(body) || notice.containsMatchIn(body) || !action.containsMatchIn(body)) return null
+        // Remove only an explicitly labeled balance/limit suffix; if more than one
+        // payable amount remains, do not invent a transaction value.
+        val tail = balanceTail.find(body)
+        val primary = if (tail == null) body else body.substring(0, tail.range.first)
+        val draft = SharedText.parse(primary)
+        if (draft.amount.isBlank()) return null
+        val lower = primary.lowercase(Locale.ROOT)
+        val type = when {
+            draft.kind != Kind.UNKNOWN -> draft.kind
+            // Explicit card purchase only. Generic UPI/debit/credit is ambiguous.
+            Regex("\\b(?:spent|purchase[d]?)\\b").containsMatchIn(lower) &&
+                Regex("\\b(?:credit card|debit card)\\b").containsMatchIn(lower) &&
+                !Regex("\\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer)\\b").containsMatchIn(lower) -> Kind.PURCHASE
+            else -> Kind.UNKNOWN
+        }
+        val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return null
+        // No raw SMS, card/account numbers, links, or reference guessed from a message.
+        // User reviews merchant, reference, account and status before posting.
+        return Evidence(Source.SMS, sourceId, type, minor, draft.currency,
+            party = "Alert from $normalizedSender", epochMillis = receivedAt, status = draft.status,
+            category = when (type) { Kind.TOLL -> "Tolls"; Kind.FEE -> "Fees"; else -> "Other" })
+    }
+}

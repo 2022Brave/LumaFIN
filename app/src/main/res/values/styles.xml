@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.LumaSTATS" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#080B12</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#B9F66B</item>
+    </style>
+</resources>
