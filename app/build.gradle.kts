@@ -4,14 +4,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 android {
-    namespace = "com.lumastats.app"
+    namespace = "com.lumafin.app"
     compileSdk = 36
     defaultConfig {
+        // Keep the original application ID to retain app-private data on same-signer upgrades.
         applicationId = "com.lumastats.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.3.1"
     }
     buildFeatures { compose = true }
     compileOptions {

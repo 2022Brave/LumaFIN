@@ -1,8 +1,6 @@
-v0.3.0 standalone JUnit 4.13.2
-LedgerTest (32), BankSmsTest (17), InsightsTest (8), UpdatePolicyTest (7)
-OK (64 tests)
-
-Native Kotlin/Compose source compiled locally against Android API 36.
-Full APK pipeline and ephemeral signing smoke test requested in CI; actual
-signed release publication requires permanent repository signing credentials.
-Physical install/upgrade, notification and permission tests are still pending.
+v0.3.1 LumaFIN rebrand
+LedgerTest (32), BankSmsTest (17), InsightsTest (8), UpdatePolicyTest (8)
+OK (65 tests); native Kotlin/Compose API 36 compile and ephemeral signing fixture passed locally.
+The application ID, AES-GCM key alias, encrypted ledger AAD and ledger format
+are intentionally unchanged. Source namespace, UI, APK and release channel
+are renamed. Physical upgrade and signed OTA validation remain pending.

@@ -1,11 +1,11 @@
-package com.lumastats.app.storage
+package com.lumafin.app.storage
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
-import com.lumastats.app.ledger.*
-import com.lumastats.app.ledger.Result
+import com.lumafin.app.ledger.*
+import com.lumafin.app.ledger.Result
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -17,6 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 class SecureStore(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "ledger-v1.enc"))
+    // Legacy on-disk cryptographic identifiers are deliberately stable across the rebrand.
     private val alias = "lumastats-ledger-aes-v1"
     companion object { private val lock = Any() }
     /** Reload and commit while holding a process-wide lock. The SMS receiver and

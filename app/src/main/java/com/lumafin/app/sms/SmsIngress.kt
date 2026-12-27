@@ -1,4 +1,4 @@
-package com.lumastats.app.sms
+package com.lumafin.app.sms
 
 import android.Manifest
 import android.content.BroadcastReceiver
@@ -8,10 +8,10 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
-import com.lumastats.app.ledger.BankSms
-import com.lumastats.app.ledger.Evidence
-import com.lumastats.app.ledger.Ledger
-import com.lumastats.app.storage.SecureStore
+import com.lumafin.app.ledger.BankSms
+import com.lumafin.app.ledger.Evidence
+import com.lumafin.app.ledger.Ledger
+import com.lumafin.app.storage.SecureStore
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 

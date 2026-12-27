@@ -1,4 +1,4 @@
-package com.lumastats.app.update
+package com.lumafin.app.update
 
 import android.app.Activity
 import androidx.compose.foundation.layout.Arrangement

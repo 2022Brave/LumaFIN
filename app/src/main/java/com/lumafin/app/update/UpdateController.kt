@@ -1,4 +1,4 @@
-package com.lumastats.app.update
+package com.lumafin.app.update
 
 import android.app.DownloadManager
 import android.content.Context
@@ -76,7 +76,7 @@ class UpdateController(context: Context) {
             connection.readTimeout = 12_000
             connection.useCaches = false
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "LumaSTATS-updater/1")
+            connection.setRequestProperty("User-Agent", "LumaFIN-updater/1")
             try {
                 when (val status = connection.responseCode) {
                     200 -> {
@@ -125,7 +125,7 @@ class UpdateController(context: Context) {
                 val installedCode = code(installedInfo())
                 // Remove private staging copies only after that version is installed.
                 File(app.cacheDir, "updates").listFiles()?.forEach { file ->
-                    val version = file.name.removePrefix("LumaSTATS-").removeSuffix(".apk").toLongOrNull()
+                    val version = file.name.removePrefix("LumaFIN-").removeSuffix(".apk").toLongOrNull()
                     if (version != null && version <= installedCode) file.delete()
                 }
                 if (prefs.getLong("id", -1) >= 0) {
@@ -144,7 +144,7 @@ class UpdateController(context: Context) {
 
     private fun downloadFile(m: UpdateManifest): File {
         val root = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: error("Download storage unavailable")
-        return File(root, "lumastats-updates/LumaSTATS-${m.versionCode}.apk")
+        return File(root, "lumafin-updates/LumaFIN-${m.versionCode}.apk")
     }
     private fun savedManifest() = manifest(prefs.getString("manifest", null) ?: error("Missing download metadata"))
     private fun clearDownload(id: Long, m: UpdateManifest?) {
@@ -164,13 +164,13 @@ class UpdateController(context: Context) {
                 require(file.parentFile?.mkdirs() == true || file.parentFile?.isDirectory == true)
                 if (file.exists()) require(file.delete())
                 val request = DownloadManager.Request(Uri.parse(m.apkUrl))
-                    .setTitle("LumaSTATS ${m.versionName}")
+                    .setTitle("LumaFIN ${m.versionName}")
                     .setDescription("Downloading signed app update")
                     .setMimeType("application/vnd.android.package-archive")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     .setAllowedOverMetered(true)
                     .setAllowedOverRoaming(false)
-                    .setDestinationInExternalFilesDir(app, Environment.DIRECTORY_DOWNLOADS, "lumastats-updates/${file.name}")
+                    .setDestinationInExternalFilesDir(app, Environment.DIRECTORY_DOWNLOADS, "lumafin-updates/${file.name}")
                 id = manager.enqueue(request)
                 require(prefs.edit().putLong("id", id).putString("manifest", encode(m)).commit())
                 transition(UpdatePhase.DOWNLOADING, "Downloading in the background. You can close the app.", m)
@@ -246,12 +246,12 @@ class UpdateController(context: Context) {
                 if (mutable.value.phase != UpdatePhase.READY) return@withLock null
                 m = savedManifest()
                 if (!app.packageManager.canRequestPackageInstalls()) {
-                    transition(UpdatePhase.READY, "Allow installs from LumaSTATS in Android settings, then return and tap Install.", m)
+                    transition(UpdatePhase.READY, "Allow installs from LumaFIN in Android settings, then return and tap Install.", m)
                     return@withLock Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
                 }
                 val dir = File(app.cacheDir, "updates")
                 require(dir.mkdirs() || dir.isDirectory)
-                val privateApk = File(dir, "LumaSTATS-${m.versionCode}.apk")
+                val privateApk = File(dir, "LumaFIN-${m.versionCode}.apk")
                 if (privateApk.exists()) require(privateApk.delete())
                 // Recheck length while copying, then verify private bytes and archive signer.
                 downloadFile(m).inputStream().use { input ->

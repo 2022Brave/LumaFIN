@@ -1,4 +1,4 @@
-package com.lumastats.app.ledger
+package com.lumafin.app.ledger
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant

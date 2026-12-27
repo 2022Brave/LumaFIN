@@ -18,7 +18,7 @@ def latest_release():
         "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "LumaSTATS-release-ci",
+        "User-Agent": "LumaFIN-release-ci",
     })
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
@@ -30,7 +30,7 @@ def latest_release():
 
 def main():
     folder = Path(sys.argv[1])
-    apk = folder / "LumaSTATS.apk"
+    apk = folder / "LumaFIN.apk"
     metadata = folder / "update.json"
     current = json.loads(metadata.read_text())
     tag = "v" + current["versionName"]
@@ -48,7 +48,7 @@ def main():
                 return
             raise SystemExit("Version code must strictly increase on published releases.")
     run("gh", "release", "create", tag, str(apk), str(metadata),
-        "--target", os.environ["GITHUB_SHA"], "--title", f"LumaSTATS {current['versionName']}",
+        "--target", os.environ["GITHUB_SHA"], "--title", f"LumaFIN {current['versionName']}",
         "--generate-notes", "--latest")
 
 if __name__ == "__main__":

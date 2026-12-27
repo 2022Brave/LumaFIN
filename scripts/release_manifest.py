@@ -38,7 +38,7 @@ def main():
     manifest = {
         "schema": 1, "packageName": name, "versionCode": code, "versionName": version,
         "minSdk": sdk, "sizeBytes": size, "sha256": digest, "signerSha256": certs[0].lower(),
-        "notes": f"LumaSTATS {version}. Verified release; see GitHub Releases for the changelog."
+        "notes": f"LumaFIN {version}. Verified release; see GitHub Releases for the changelog."
     }
     (apk.parent / "update.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 

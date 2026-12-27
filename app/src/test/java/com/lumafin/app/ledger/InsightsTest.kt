@@ -1,4 +1,4 @@
-package com.lumastats.app.ledger
+package com.lumafin.app.ledger
 
 import java.time.LocalDate
 import java.time.ZoneId

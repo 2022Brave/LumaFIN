@@ -1,4 +1,4 @@
-package com.lumastats.app.update
+package com.lumafin.app.update
 
 import org.junit.Assert.*
 import org.junit.Test
@@ -9,6 +9,11 @@ class UpdatePolicyTest {
     private val otherSigner = "cd".repeat(32)
     private val payload = "test APK bytes".toByteArray()
     private val meta = UpdateManifest(UpdatePolicy.PACKAGE, 5, "0.3.1", 26, payload.size.toLong(), UpdatePolicy.sha256(payload), signer)
+    @Test fun rebrandKeepsInstallIdentityAndNewReleaseChannel() {
+        assertEquals("com.lumastats.app", UpdatePolicy.PACKAGE)
+        assertEquals("https://github.com/2022Brave/LumaFIN/releases/latest/download/update.json", UpdatePolicy.MANIFEST_URL)
+        assertEquals("https://github.com/2022Brave/LumaFIN/releases/download/v0.3.1/LumaFIN.apk", meta.apkUrl)
+    }
     @Test fun newerSameIdentity() {
         assertEquals(Eligibility.UPDATE, UpdatePolicy.eligibility(meta, 4, 36, setOf(signer)))
         assertEquals(Eligibility.CURRENT_OR_NEWER, UpdatePolicy.eligibility(meta, 5, 36, setOf(signer)))
@@ -36,7 +41,7 @@ class UpdatePolicyTest {
         ).forEach { change -> assertTrue(runCatching(change).isFailure) }
     }
     @Test fun destinationFixedAndRedirectsRestricted() {
-        assertEquals("https://github.com/2022Brave/LumaSTATS/releases/download/v0.3.1/LumaSTATS.apk", meta.apkUrl)
+        assertEquals("https://github.com/2022Brave/LumaFIN/releases/download/v0.3.1/LumaFIN.apk", meta.apkUrl)
         assertTrue(UpdatePolicy.allowedHttps(meta.apkUrl))
         assertTrue(UpdatePolicy.allowedHttps("https://release-assets.githubusercontent.com/path?token=123"))
         listOf("http://github.com/x", "https://github.com.evil.net/x", "https://evil.net/x",

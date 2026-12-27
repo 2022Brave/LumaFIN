@@ -1,4 +1,4 @@
-# LumaSTATS reconciliation design and release gates
+# LumaFIN reconciliation design and release gates
 
 ## Definition
 A purchase is an expense when a settled economic consumption event occurs. A transfer, deposit, liability settlement or wallet loading is not consumption. A payment alert, receipt and sync replay are evidence; they do not automatically represent separate purchases. Multiple accounts, balances, transaction dates, liabilities and cash flows need an eventual double-entry journal. This first checkpoint classifies events and calculates spending, not reconciled account balances or actual net cash flow. The “money movement” subtotal sums classified settled non-expense events — it is neither cash outflow nor account balance.

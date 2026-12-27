@@ -1,4 +1,4 @@
-package com.lumastats.app.update
+package com.lumafin.app.update
 
 import java.io.File
 import java.io.InputStream
@@ -21,14 +21,15 @@ data class UpdateManifest(
         require(UpdatePolicy.isDigest(sha256) && UpdatePolicy.isDigest(signerSha256))
         require(notes.length <= 4_000)
     }
-    val apkUrl get() = "${UpdatePolicy.RELEASES}/download/v$versionName/LumaSTATS.apk"
+    val apkUrl get() = "${UpdatePolicy.RELEASES}/download/v$versionName/LumaFIN.apk"
 }
 
 enum class Eligibility { UPDATE, CURRENT_OR_NEWER, UNSUPPORTED_ANDROID, SIGNER_MISMATCH }
 
 object UpdatePolicy {
+    // Installation identity intentionally survives the source and display-name rename.
     const val PACKAGE = "com.lumastats.app"
-    const val RELEASES = "https://github.com/2022Brave/LumaSTATS/releases"
+    const val RELEASES = "https://github.com/2022Brave/LumaFIN/releases"
     const val MANIFEST_URL = "$RELEASES/latest/download/update.json"
     const val MAX_APK_BYTES = 200L * 1024L * 1024L
     const val MAX_MANIFEST_BYTES = 32 * 1024

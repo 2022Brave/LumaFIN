@@ -1,4 +1,4 @@
-package com.lumastats.app
+package com.lumafin.app
 
 import android.Manifest
 import android.content.Intent
@@ -31,11 +31,11 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.lumastats.app.ledger.*
-import com.lumastats.app.ledger.Result
-import com.lumastats.app.storage.SecureStore
-import com.lumastats.app.sms.SmsIngress
-import com.lumastats.app.update.UpdateEntry
+import com.lumafin.app.ledger.*
+import com.lumafin.app.ledger.Result
+import com.lumafin.app.storage.SecureStore
+import com.lumafin.app.sms.SmsIngress
+import com.lumafin.app.update.UpdateEntry
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -179,7 +179,7 @@ private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, 
         Column(Modifier.widthIn(max = 840.dp).fillMaxSize().verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Luma", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
-                Text("STATS", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = lime)
+                Text("FIN", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = lime)
                 Spacer(Modifier.weight(1f)); UpdateEntry(activity)
             }
             if (message.isNotBlank()) Text(message, color = cyan)
