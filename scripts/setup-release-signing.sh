@@ -47,7 +47,8 @@ if [[ "$LUMAFIN_SETUP_PASSWORD" != "$confirmation" ]] ||
 fi
 unset confirmation
 export LUMAFIN_SETUP_PASSWORD
-if command -v keytool >/dev/null; then
+# Termux may expose Android's broken system keytool. Prefer OpenSSL whenever available.
+if ! command -v openssl >/dev/null; then
   keytool -genkeypair -storetype PKCS12 -keystore "$tmp/key.p12" -alias lumafin \
     -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=LumaFIN Release" \
     -storepass:env LUMAFIN_SETUP_PASSWORD -keypass:env LUMAFIN_SETUP_PASSWORD
