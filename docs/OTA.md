@@ -6,11 +6,11 @@ Android requires the same signing identity for an in-place update. The developme
 
 Rename the GitHub repository to `2022Brave/LumaFIN` before running setup. The display name, namespace, APK asset and updater URL are now LumaFIN; the legacy Android application ID and encrypted ledger identifiers stay unchanged for compatible upgrades.
 
-Set up a dedicated, permanent LumaFIN release key. On a trusted machine with JDK and GitHub CLI, sign into your own GitHub account using `gh auth login`, then run from this repository:
+Set up a dedicated, permanent LumaFIN release key. On a trusted device with OpenSSL (or a JDK with keytool) and GitHub CLI, sign into your own GitHub account using `gh auth login`, then run from this repository:
 
     bash scripts/setup-release-signing.sh
 
-The script creates a PKCS12 keystore locally with alias `lumafin`, prompts for a password, and sends the following two credentials directly to GitHub's encrypted Actions secrets for this repository:
+The script supports Termux even when Java packages are unavailable: it can use OpenSSL to generate the same PKCS12 format. Install `git`, `gh` and the OpenSSL command-line tool (often `openssl-tool`); no JDK is required for setup. It creates a PKCS12 keystore locally with alias `lumafin`, prompts for a strong password twice (hidden input), and sends the following two credentials directly to GitHub's encrypted Actions secrets for this repository:
 - `LUMAFIN_KEYSTORE_BASE64`: base64-encoded bytes of your permanent PKCS12 keystore
 - `LUMAFIN_SIGNING_PASSWORD`: its password (same for keystore and key)
 
