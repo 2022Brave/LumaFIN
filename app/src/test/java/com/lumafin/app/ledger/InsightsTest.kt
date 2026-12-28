@@ -38,6 +38,18 @@ class InsightsTest {
         assertEquals(listOf(Segment("Fuel", 20000)), report.categories)
         assertEquals(7, report.trend.size)
     }
+    @Test fun dayDrillDownMatchesHeatmapAndExcludesMoneyMovement() {
+        val s=Snapshot(listOf(entry("fuel",50000),entry("bill",50000,kind=Kind.CARD_SETTLEMENT),
+            entry("return",10000,today.plusDays(1),Kind.REFUND,original="fuel"),
+            entry("pending",600,status=Status.PENDING),entry("foreign",900,currency="USD"),
+            entry("other",900,trip="Other trip")))
+        val day=Insights.dayDetails(s,"INR","Road trip",today,zone)
+        val heat=Insights.report(s,"INR","Road trip",Period.WEEK,today,zone).recentDays.last()
+        assertEquals(listOf("fuel"),day.purchases.map{it.id})
+        assertEquals(40000L,day.totals.net)
+        assertEquals(heat.minor,day.totals.net)
+        assertEquals(10000L,day.totals.adjustments)
+    }
     @Test fun dateBoundaryAndMixedCurrencies() {
         val s = Snapshot(listOf(entry("a", 100, today.minusDays(6)), entry("b", 300, today.minusDays(7)),
             entry("foreign", 900, currency = "USD"), entry("other", 900, trip = "Another trip"),

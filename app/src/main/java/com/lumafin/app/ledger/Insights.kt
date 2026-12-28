@@ -16,6 +16,7 @@ data class DateRange(val start: LocalDate, val end: LocalDate) {
 data class Segment(val label: String, val minor: Long)
 data class TrendBucket(val from: LocalDate, val through: LocalDate, val minor: Long)
 data class DaySpend(val day: LocalDate, val minor: Long)
+data class DayDetails(val totals:Totals,val purchases:List<Entry>)
 data class InsightReport(val range: DateRange?, val totals: Totals, val categories: List<Segment>,
                          val merchants: List<Segment>, val trend: List<TrendBucket>, val previousNet: Long?,
                          val recentDays: List<DaySpend> = emptyList(), val spendingDays: Int = 0)
@@ -27,6 +28,16 @@ data class TripBudget(val trip: String, val currency: String, val minor: Long) {
 }
 
 object Insights {
+    /** Day inspection shares the canonical totals function, preserving refund attribution and currency/trip scope. */
+    fun dayDetails(s:Snapshot,currency:String,trip:String?,day:LocalDate,zone:ZoneId=ZoneId.systemDefault()):DayDetails {
+        val purchases=s.entries.filter { entry ->
+            val e=entry.canonical
+            e.currency==currency && (trip==null || e.trip==trip) && e.status==Status.SETTLED && e.kind.expense &&
+                Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()==day
+        }.sortedByDescending { it.canonical.epochMillis }
+        return DayDetails(Ledger.totals(s,currency,trip,day,day,zone),purchases)
+    }
+
     /** Single indexed pass: adjustments belong to the original purchase's date,
      * merchant, category and trip, never the date on the refund alert. */
     fun report(s: Snapshot, currency: String, trip: String?, period: Period, today: LocalDate,

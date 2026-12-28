@@ -143,7 +143,7 @@ internal enum class Glyph { OVERVIEW, HISTORY, REVIEW, ADD, VEHICLE, CAPTURE, RE
     val tint by animateColorAsState(if (newItem) heroInk else if (active) lime else muted,label="Navigation tint")
     val interaction=remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if(pressed) .92f else if(active) 1.05f else 1f, spring(dampingRatio=.78f,stiffness=460f),label="Navigation spring")
+    val scale by animateFloatAsState(if(pressed) .92f else if(active) 1.05f else 1f, FinMotion.press(),label="Navigation spring")
     val marker by animateColorAsState(if(newItem) lime else if(active) androidx.compose.ui.graphics.lerp(surface,lime,.2f) else Color.Transparent,label="Navigation marker")
     Column(Modifier.fillMaxWidth().heightIn(min=64.dp).clip(RoundedCornerShape(18.dp))
         .clickable(interactionSource=interaction,indication=null,role=Role.Tab,onClick=onClick).semantics { selected = active }.padding(vertical=6.dp),

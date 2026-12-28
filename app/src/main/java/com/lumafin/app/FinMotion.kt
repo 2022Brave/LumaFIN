@@ -1,0 +1,133 @@
+package com.lumafin.app
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+
+/** One finite, interruptible response per gesture. Compose's frame clock honors
+ * the Android animator duration scale (including disabled animations). */
+internal object FinMotion {
+    const val QUICK = 140
+    const val CHANGE = 220
+    const val PANEL = 280
+    const val CHART = 480
+    fun <T> change(): TweenSpec<T> = tween(CHANGE,easing=LumaEase)
+    fun <T> panel(): TweenSpec<T> = tween(PANEL,easing=LumaEase)
+    fun <T> chart(): TweenSpec<T> = tween(CHART,easing=LumaEase)
+    fun press(): SpringSpec<Float> = spring(dampingRatio=.85f,stiffness=550f)
+}
+
+internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClick:()->Unit):Modifier =
+    composed {
+        val interaction=remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val scale by animateFloatAsState(if(pressed && enabled) .975f else 1f,FinMotion.press(),label="Touch response")
+        this.clickable(interactionSource=interaction,indication=LocalIndication.current,enabled=enabled,role=role,onClick=onClick)
+            .graphicsLayer { scaleX=scale;scaleY=scale }
+    }
+
+@Composable internal fun FinPill(label:String,active:Boolean,onClick:()->Unit,modifier:Modifier=Modifier){
+    val fill by animateColorAsState(if(active) lime else raised,FinMotion.change(),label="Pill fill")
+    val ink by animateColorAsState(if(active) heroInk else ivory,FinMotion.change(),label="Pill ink")
+    Box(modifier.heightIn(min=48.dp).clip(RoundedCornerShape(50))
+        .background(fill).finPress(role=Role.RadioButton,onClick=onClick).semantics { selected=active }
+        .padding(horizontal=14.dp,vertical=8.dp),contentAlignment=Alignment.Center){
+        Text(label,style=MaterialTheme.typography.labelLarge,color=ink)
+    }
+}
+
+@Composable internal fun FinAction(
+    onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,
+    colors:ButtonColors=ButtonDefaults.buttonColors(),
+    content:@Composable RowScope.()->Unit
+){
+    val source=remember{MutableInteractionSource()}
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if(pressed&&enabled).965f else 1f,FinMotion.press(),label="Action press")
+    Button(onClick=onClick,modifier=modifier.heightIn(min=48.dp).graphicsLayer{scaleX=scale;scaleY=scale},
+        enabled=enabled,interactionSource=source,shape=RoundedCornerShape(18.dp),colors=colors,content=content)
+}
+
+@Composable internal fun FinChevron(expanded:Boolean){
+    val rotation by animateFloatAsState(if(expanded) 180f else 0f,FinMotion.change(),label="Disclosure")
+    FinGlyph(Glyph.CHEVRON,muted,Modifier.size(20.dp).graphicsLayer { rotationZ=rotation })
+}
+
+@Composable internal fun FinAmount(value:String,style:TextStyle,color:Color=ivory,modifier:Modifier=Modifier){
+    // Only show real formatted values, never interpolated financial amounts.
+    AnimatedContent(targetState=value,modifier=modifier,transitionSpec={
+        (fadeIn(tween(FinMotion.CHANGE))+slideInVertically(tween(FinMotion.CHANGE,easing=LumaEase)){it/5}) togetherWith
+            (fadeOut(tween(FinMotion.QUICK))+slideOutVertically(tween(FinMotion.QUICK)){ -it/5 })
+    },label="Exact amount") { text ->
+        Text(text,style=style,color=color,maxLines=2)
+    }
+}
+@Composable internal fun FinProgress(fraction:Float,tint:Color=lime,modifier:Modifier=Modifier){
+    val animated by animateFloatAsState(fraction.coerceIn(0f,1f),FinMotion.chart(),label="Recorded progress")
+    LinearProgressIndicator(progress={animated},modifier=modifier.fillMaxWidth().height(8.dp),color=tint,trackColor=raised)
+}
+
+internal enum class ReceiptPhase { IDLE, READING, SAVING, SAVED, LINKED, DUPLICATE, REVIEW, ERROR }
+internal data class ReceiptUi(val phase:ReceiptPhase=ReceiptPhase.IDLE,val detail:String=""){
+    val busy:Boolean get()=phase==ReceiptPhase.READING||phase==ReceiptPhase.SAVING
+}
+
+@Composable internal fun FinStatus(title:String,detail:String,tint:Color=lime,busy:Boolean=false,glyph:Glyph=Glyph.CHECK){
+    val animatedTint by animateColorAsState(tint,FinMotion.change(),label="Status color")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(raised)
+        .border(1.dp,animatedTint.copy(alpha=.32f),RoundedCornerShape(18.dp))
+        .semantics { liveRegion=LiveRegionMode.Polite }.padding(12.dp),
+        horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+        Box(Modifier.size(38.dp).background(animatedTint.copy(alpha=.12f),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){
+            if(busy) CircularProgressIndicator(Modifier.size(22.dp),color=animatedTint,strokeWidth=2.dp)
+            else FinGlyph(glyph,animatedTint,Modifier.size(23.dp))
+        }
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+            Text(title,style=MaterialTheme.typography.titleMedium,color=animatedTint)
+            Text(detail,style=MaterialTheme.typography.bodySmall,color=ivory)
+        }
+    }
+}
+
+@Composable internal fun ReceiptStatus(ui:ReceiptUi,retry:()->Unit,dismiss:()->Unit){
+    if(ui.phase==ReceiptPhase.IDLE)return
+    val (title,tint,glyph)=when(ui.phase){
+        ReceiptPhase.READING->Triple("Reading receipt",cyan,Glyph.RECEIPT)
+        ReceiptPhase.SAVING->Triple("Saving securely",cyan,Glyph.RECEIPT)
+        ReceiptPhase.SAVED->Triple("Transaction recorded",lime,Glyph.CHECK)
+        ReceiptPhase.LINKED->Triple("Matched existing payment",lime,Glyph.CHECK)
+        ReceiptPhase.DUPLICATE->Triple("Already saved",cyan,Glyph.RECEIPT)
+        ReceiptPhase.REVIEW->Triple("Receipt saved · check details",warm,Glyph.REVIEW)
+        ReceiptPhase.ERROR->Triple("Receipt not logged",warm,Glyph.REVIEW)
+        ReceiptPhase.IDLE->return
+    }
+    Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+        FinStatus(title,ui.detail,tint,ui.busy,glyph)
+        if(!ui.busy) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            if(ui.phase==ReceiptPhase.ERROR) TextButton(onClick=retry){Text("Choose image or PDF")}
+            TextButton(onClick=dismiss){Text("Dismiss")}
+        }
+    }
+}

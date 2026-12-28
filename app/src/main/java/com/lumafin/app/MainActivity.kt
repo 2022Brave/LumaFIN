@@ -30,6 +30,8 @@ import java.time.Instant
 import com.lumafin.app.vehicle.VehicleBluetooth
 import com.lumafin.app.car.CarSyncPanel
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,6 +62,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -140,13 +143,14 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
     private val shared = mutableStateOf<SharedReceipt?>(null)
-    private val importMessage = mutableStateOf("")
+    private val receiptUi = mutableStateOf(ReceiptUi())
+    private val receiptMutex = Mutex()
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var importJob: Job? = null
     private val documentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importReceipt(uri, contentResolver.getType(uri).orEmpty())
     }
-    fun chooseReceipt() { documentPicker.launch(arrayOf("image/*", "application/pdf")) }
+    fun chooseReceipt() { if (!receiptUi.value.busy) documentPicker.launch(arrayOf("image/*", "application/pdf")) }
+    fun dismissReceiptStatus() { if (!receiptUi.value.busy) receiptUi.value=ReceiptUi() }
     private val reportMessage = mutableStateOf("")
     val exportStatus: String get() = reportMessage.value
     private val csvPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> if(uri!=null) exportReport(uri,false) }
@@ -187,12 +191,15 @@ class MainActivity : ComponentActivity() {
         val source=if(receipt.fromDocument) Source.RECEIPT else Source.SHARED_TEXT
         val capture=ReceiptCapture(receipt.fingerprint,source,receipt.text,receipt.mime,capturedAt,
             ReceiptTimes.paymentTime(receipt.text,capturedAt),location)
+        receiptUi.value=ReceiptUi(ReceiptPhase.SAVING,"Recording details in the encrypted ledger.")
         val result=withContext(Dispatchers.IO) { store.transact { Ledger.captureReceipt(it,capture) } }
-        importMessage.value= when(result.outcome) {
-            Outcome.ADDED -> "Receipt and transaction saved automatically."
-            Outcome.ATTACHED -> "Receipt linked to existing transaction; counted once."
-            Outcome.DUPLICATE -> "Receipt already saved."
-            else -> "Receipt saved. Check Activity or Review for missing or uncertain details."
+        receiptUi.value= when(result.outcome) {
+            Outcome.ADDED -> ReceiptUi(ReceiptPhase.SAVED,"Receipt and transaction saved automatically.")
+            Outcome.ATTACHED -> if(result.snapshot.entries.any{entry->entry.evidence.any{it.source==capture.source&&it.sourceId==capture.fingerprint}})
+                ReceiptUi(ReceiptPhase.LINKED,"Receipt linked to existing transaction; counted once.")
+                else ReceiptUi(ReceiptPhase.REVIEW,"Original saved with an existing review or dismissed item.")
+            Outcome.DUPLICATE -> ReceiptUi(ReceiptPhase.DUPLICATE,"Receipt already saved.")
+            else -> ReceiptUi(ReceiptPhase.REVIEW,"Check Activity or Review for missing or uncertain details.")
         }
         smsRevision.intValue++
         shared.value=receipt
@@ -200,16 +207,19 @@ class MainActivity : ComponentActivity() {
     private fun importReceipt(uri: Uri, mime: String) {
         val capturedAt = System.currentTimeMillis()
         val location=ReceiptLocation.recent(this,capturedAt)
-        importMessage.value = "Reading and saving receipt locally…"
-        importJob = work.launch {
-            if (!mime.startsWith("image/") && mime != "application/pdf") {
-                importMessage.value = "Choose an image or PDF receipt."; return@launch
+        work.launch {
+            receiptMutex.withLock {
+                if (!mime.startsWith("image/") && mime != "application/pdf") {
+                    receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Choose an image or PDF receipt.")
+                    return@withLock
+                }
+                receiptUi.value=ReceiptUi(ReceiptPhase.READING,"Opening the original and extracting text on this device.")
+                try {
+                    val receipt=ReceiptReader.read(this@MainActivity, uri, mime)
+                    saveReceipt(receipt,capturedAt,location)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Could not save receipt. Try a clear image or PDF up to 3 pages / 20 MB.") }
             }
-            try {
-                val receipt=ReceiptReader.read(this@MainActivity, uri, mime)
-                saveReceipt(receipt,capturedAt,location)
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { importMessage.value = "Could not save receipt. Try a clear image or a PDF of at most 3 pages / 20 MB." }
         }
     }
     private lateinit var store: SecureStore
@@ -280,7 +290,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else LumaScreen(initial.getOrThrow(), shared.value, { shared.value = null }, store,
-                    smsRevision.intValue, smsMessage.value, this@MainActivity, importMessage.value, bluetoothRevision.intValue,
+                    smsRevision.intValue, smsMessage.value, this@MainActivity, receiptUi.value, bluetoothRevision.intValue,
                     palette = palette, choosePalette = { selected -> activeFinancePalette=selected; prefs.edit().putString("palette",selected.name).apply() },
                     requestSms = { senders, detect ->
                         SmsIngress.configure(this@MainActivity, true, senders,detect)
@@ -303,9 +313,11 @@ class MainActivity : ComponentActivity() {
             val capturedAt=System.currentTimeMillis()
             val location=ReceiptLocation.recent(this,capturedAt)
             work.launch {
-                try { saveReceipt(SharedReceipt(text,ReceiptParser.fingerprint(text.toByteArray(Charsets.UTF_8)),false),capturedAt,location) }
-                catch(e:CancellationException) { throw e }
-                catch(_:Exception) { importMessage.value="Could not save shared payment." }
+                receiptMutex.withLock {
+                    try { saveReceipt(SharedReceipt(text,ReceiptParser.fingerprint(text.toByteArray(Charsets.UTF_8)),false),capturedAt,location) }
+                    catch(e:CancellationException) { throw e }
+                    catch(_:Exception) { receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Could not save shared payment. Share the original text again.") }
+                }
             }
         } else if (mime.startsWith("image/") || mime == "application/pdf") {
             @Suppress("DEPRECATION")
@@ -319,7 +331,7 @@ private enum class Page(val label: String) { HOME("Overview"), HISTORY("History"
 
 @Composable
 private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () -> Unit, store: SecureStore,
-                       revision: Int, smsMessage: String, activity: MainActivity, importMessage: String, bluetoothRevision: Int,
+                       revision: Int, smsMessage: String, activity: MainActivity, receiptUi: ReceiptUi, bluetoothRevision: Int,
                        palette: FinancePalette, choosePalette:(FinancePalette)->Unit,
                        requestSms: (String,Boolean) -> Unit, stopSms: (String) -> Unit, scanSms: (Int) -> Unit) {
     var snapshot by remember { mutableStateOf(initial) }
@@ -399,7 +411,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                 }
             }
             if (message.isNotBlank()) Text(message, color = cyan)
-            if (importMessage.isNotBlank() && (page == Page.HISTORY || page == Page.ADD || importMessage.startsWith("Reading") || importMessage.startsWith("Could not"))) Text(importMessage, color = cyan)
+            ReceiptStatus(receiptUi,activity::chooseReceipt,activity::dismissReceiptStatus)
             AnimatedContent(targetState=page, transitionSpec = {
                 (fadeIn(tween(185)) + slideInVertically(tween(320,easing=LumaEase)) { it / 22 }) togetherWith fadeOut(tween(120))
             },label="Page transition") { shown ->
@@ -419,10 +431,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     FinSection("Overview", day.format(DateTimeFormatter.ofPattern("MMMM yyyy")))
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Period.entries.forEach { p ->
-                            FilterChip(selected = period == p, onClick = { period = p }, label = { Text(p.label) },
-                                shape = RoundedCornerShape(50),
-                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor=lime,selectedLabelColor=heroInk,
-                                    containerColor=surface,labelColor=muted))
+                            FinPill(p.label,period==p,{period=p})
                         }
                     }
                     SpendingHero(report, selectedCurrency, selectedTrip)
@@ -431,11 +440,11 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         Box(Modifier.weight(1.4f)) { Choice("Trip", listOf<String?>(null) + trips, selectedTrip, { it ?: "All expenses" }) { selectedTrip = it } }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { activity.chooseReceipt() }, colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ivory),
+                        FinAction(onClick = { activity.chooseReceipt() }, enabled=!receiptUi.busy, colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ivory),
                             modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
                             FinGlyph(Glyph.RECEIPT,lime,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Import receipt")
                         }
-                        Button(onClick = { draftText = null; correction = null; editingEntry=null; editingCapture=null; page = Page.ADD }, modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
+                        FinAction(onClick = { draftText = null; correction = null; editingEntry=null; editingCapture=null; page = Page.ADD }, modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
                             FinGlyph(Glyph.ADD,heroInk,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Expense")
                         }
                     }
@@ -456,7 +465,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range, onAll = {
                         historyQuery=""; recentReceipt=null; page=Page.HISTORY
                     }, onEdit = { item -> editingEntry=item; correction=null; editingCapture=null; draftText=null; page=Page.ADD })
-                    SpendingDashboard(report, selectedCurrency)
+                    SpendingDashboard(report, selectedCurrency,snapshot,selectedTrip)
                     MonthlyInsights(snapshot, selectedCurrency, selectedTrip, day)
                     if(selectedTrip==null) {
                         MonthlyBudgetPanel(snapshot,selectedCurrency,day) { category,amount ->
@@ -555,7 +564,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     })
                 }
                 Page.ADD -> key(draftText, correction?.id, editingEntry?.id) {
-                    if (draftText == null && correction == null && editingEntry == null) OutlinedButton(onClick = { activity.chooseReceipt() }, modifier = Modifier.fillMaxWidth()) { Text("Scan image / PDF receipt") }
+                    if (draftText == null && correction == null && editingEntry == null) OutlinedButton(onClick = { activity.chooseReceipt() }, enabled=!receiptUi.busy, modifier = Modifier.fillMaxWidth()) { Text("Scan image / PDF receipt") }
                     EntryForm(snapshot, draftText, correction, editingEntry, editingCapture) { evidence ->
                         // Corrections replace the unresolved review only after the new draft is checked and saved.
                         var outcome = Outcome.DUPLICATE
@@ -583,7 +592,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
 
 @Composable
 internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(surface).border(1.dp,outline,RoundedCornerShape(24.dp)).animateContentSize(tween(260)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(surface).border(1.dp,outline,RoundedCornerShape(24.dp)).animateContentSize(FinMotion.panel()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 @Composable
 internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -> String, onChange: (T) -> Unit) {
@@ -594,7 +603,7 @@ internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -
             Surface(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min=50.dp), shape = RoundedCornerShape(14.dp), color = raised, border = androidx.compose.foundation.BorderStroke(1.dp,outline)) {
                 Row(Modifier.padding(horizontal=12.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                     Text(display(value),modifier=Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
-                    FinGlyph(Glyph.CHEVRON,muted,Modifier.size(18.dp))
+                    FinChevron(expanded)
                 }
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -637,12 +646,14 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     if (raw != null) {
         var expanded by remember { mutableStateOf(false) }
         Panel {
-            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min=42.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress { expanded = !expanded },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 FinGlyph(Glyph.RECEIPT,lime)
                 Text(if(expanded) "Hide source text" else "View original receipt text",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-                FinGlyph(Glyph.CHEVRON,muted)
+                FinChevron(expanded)
             }
-            if(expanded) Text(raw.take(2000),color=muted,style=MaterialTheme.typography.bodySmall)
+            AnimatedVisibility(expanded,enter=fadeIn()+expandVertically(FinMotion.panel()),exit=fadeOut()+shrinkVertically(FinMotion.panel())) {
+                Text(raw.take(2000),color=muted,style=MaterialTheme.typography.bodySmall)
+            }
             Text("An invoice or amount due is not proof of payment. Nothing is saved until confirmed.", color=muted,style=MaterialTheme.typography.bodySmall)
         }
     }
@@ -671,6 +682,17 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
         if (kind.expense && category.equals("Fuel", true)) OutlinedTextField(volume, { volume = it.take(14) },
             label = { Text("Fuel purchased (litres, optional)") }, supportingText = { Text("Receipt quantity, not fuel consumed while driving.") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+        if(kind.expense && category.equals("Fuel",true) && volume.isNotBlank()){
+            val unitPrice=remember(amount,currency,volume){
+                runCatching {
+                    val minor=SharedText.minor(amount,currency)
+                    val millilitres=ReceiptDetails.millilitres(volume)
+                    val units=Currency.getInstance(currency).defaultFractionDigits
+                    BigDecimal.valueOf(minor,units).divide(BigDecimal.valueOf(millilitres,3),units,java.math.RoundingMode.HALF_UP).toPlainString()
+                }.getOrNull()
+            }
+            if(unitPrice!=null) FinAmount("$currency $unitPrice / L",MaterialTheme.typography.titleMedium,cyan)
+        }
         OutlinedTextField(trip, { trip = it.take(120) }, label = { Text("Trip name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
     val knownTrips = remember(snapshot) {
@@ -686,18 +708,21 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     }
     var showAdditional by remember { mutableStateOf(account.isNotBlank() || reference.isNotBlank()) }
     Panel {
-        Row(Modifier.fillMaxWidth().heightIn(min=42.dp).clickable { showAdditional = !showAdditional },
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress { showAdditional = !showAdditional },
             verticalAlignment=Alignment.CenterVertically) {
             Text("Account & payment reference", style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-            FinGlyph(Glyph.CHEVRON,muted)
+            FinChevron(showAdditional)
         }
-        if(showAdditional) {
+        AnimatedVisibility(showAdditional,enter=fadeIn()+expandVertically(FinMotion.panel()),exit=fadeOut()+shrinkVertically(FinMotion.panel())) {
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             OutlinedTextField(account, { account = it }, label = { Text("Account nickname (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(reference, { reference = it }, label = { Text("Verified reference (optional)") }, supportingText = { Text("Use the same namespace and unique ID, e.g. upi:123456789012. Never use card numbers.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        } else Text("Add a verified payment reference to help match duplicate evidence.",color=muted,style=MaterialTheme.typography.bodySmall)
+            }
+        }
+        if(!showAdditional) Text("Add a verified payment reference to help match duplicate evidence.",color=muted,style=MaterialTheme.typography.bodySmall)
     }
     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-    Button(onClick = {
+    FinAction(onClick = {
         try {
             require(kind != Kind.UNKNOWN) { "Choose the transaction type." }
             require(party.isNotBlank()) { "Enter the merchant or counterparty." }
@@ -710,7 +735,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
                 if (kind.expense && category.equals("Fuel", true) && volume.isNotBlank()) ReceiptDetails.millilitres(volume) else null)
             submit(e)
         } catch (_: Exception) { error = "Check type, amount, currency, merchant, date, reference, original purchase and any fuel quantity." }
-    }, modifier = Modifier.fillMaxWidth().heightIn(min=56.dp),shape=RoundedCornerShape(18.dp)) { FinGlyph(Glyph.CHECK,heroInk,Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(if(editing != null) "Save changes" else "Confirm & record") }
+    }, modifier = Modifier.fillMaxWidth().heightIn(min=56.dp)) { FinGlyph(Glyph.CHECK,heroInk,Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(if(editing != null) "Save changes" else "Confirm & record") }
 }
 
 @Composable
@@ -819,12 +844,7 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
             Text("Net spending", color=muted, style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
             FinChip(currency,lime)
         }
-        AnimatedContent(targetState=money(totals.net,currency),transitionSpec={
-            (fadeIn(tween(160)) + slideInVertically(tween(240,easing=LumaEase)) { it/4 }) togetherWith
-                (fadeOut(tween(100)) + slideOutVertically(tween(140)) { -it/4 })
-        },label="Amount change") { value ->
-            Text(value, color=ivory,style=MaterialTheme.typography.displayMedium,fontWeight=FontWeight.Bold,maxLines=2)
-        }
+        FinAmount(money(totals.net,currency),MaterialTheme.typography.displayMedium)
         Text(trip ?: "All expenses",color=muted,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
         if (report.trend.isNotEmpty() && totals.net > 0) {
             val cumulative = report.trend.runningFold(0L) { sum,b -> sum+b.minor }
@@ -878,7 +898,7 @@ private fun MetricTile(label: String, value: String, glyph: Glyph, tint: Color, 
 }
 
 @Composable
-private fun SpendingDashboard(report: InsightReport, currency: String) {
+private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:Snapshot,trip:String?) {
     val totals = report.totals
     var ready by remember(report) { mutableStateOf(false) }
     LaunchedEffect(report) { ready=true }
@@ -908,7 +928,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
             var selected by remember(report.trend) { mutableIntStateOf(report.trend.indices.maxByOrNull { report.trend[it].minor } ?: 0) }
             val max = report.trend.maxOf { it.minor }
             val current = report.trend[selected]
-            Text(money(current.minor, currency), style = MaterialTheme.typography.headlineSmall, color = lime, fontWeight = FontWeight.Bold)
+            FinAmount(money(current.minor,currency),MaterialTheme.typography.headlineSmall,lime)
             Text(rangeLabel(current), color = muted)
             Box(Modifier.fillMaxWidth().height(146.dp)) {
             Canvas(Modifier.matchParentSize()) { for (i in 0..4) { val y=size.height*i/4f; drawLine(outline,Offset(0f,y),Offset(size.width,y),1.dp.toPx()) } }
@@ -917,7 +937,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
                 report.trend.forEachIndexed { i, bucket ->
                     val fraction by animateFloatAsState((if(ready) (bucket.minor.toDouble() / max).toFloat().coerceIn(0f, 1f) else 0f),
                         animationSpec = tween(340,easing=LumaEase), label = "trend")
-                    Box(Modifier.weight(1f).fillMaxHeight().clickable { selected = i }
+                    Box(Modifier.weight(1f).fillMaxHeight().finPress(role=androidx.compose.ui.semantics.Role.RadioButton) { selected = i }
                         .semantics { contentDescription = "${rangeLabel(bucket)}, ${money(bucket.minor, currency)}" },
                         contentAlignment = Alignment.BottomCenter) {
                         val bar by animateColorAsState(if(i==selected) lime else androidx.compose.ui.graphics.lerp(raised,lime,.24f),label="Bar selection")
@@ -948,9 +968,10 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
             }
         }
     }
-    if (report.recentDays.isNotEmpty()) DailyHeatmap(report, currency)
+    if (report.recentDays.isNotEmpty()) DailyHeatmap(report, currency,snapshot,trip)
     val categories = if (report.categories.size <= 5) report.categories else
         report.categories.take(4) + Segment("Other categories", report.categories.drop(4).sumOf { it.minor })
+    var selectedCategory by remember(categories,currency){mutableStateOf<String?>(null)}
     Panel {
         Text("Category breakdown", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         if (report.categories.isEmpty()) Text("Record a settled purchase to see the breakdown.", color = muted)
@@ -963,18 +984,23 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
                     categories.forEachIndexed { i, segment ->
                         val sweep = (segment.minor.toDouble() / totals.net * 360).toFloat()
                         val gap = if (categories.size > 1) minOf(3f, sweep * .4f) else 0f
-                        drawArc(chartColors[i % chartColors.size], angle + gap/2, (sweep-gap)*chartReveal, false,
+                        drawArc(chartColors[i % chartColors.size].copy(alpha=if(selectedCategory==null||selectedCategory==segment.label)1f else .26f), angle + gap/2, (sweep-gap)*chartReveal, false,
                             topLeft = Offset(thickness / 2, thickness / 2), size = arcSize, style = Stroke(thickness))
                         angle += sweep
                     }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${report.categories.size}", style = MaterialTheme.typography.headlineMedium)
-                    Text("categories", style = MaterialTheme.typography.labelMedium, color = muted)
+                    val focused=categories.find{it.label==selectedCategory}
+                    Text(if(focused==null)"${report.categories.size}" else "${(focused.minor.toDouble()/totals.net*100).toInt()}%",style=MaterialTheme.typography.headlineMedium)
+                    Text(if(focused==null)"categories" else "of net spend",style=MaterialTheme.typography.labelMedium,color=muted)
                 }
             }
             categories.forEachIndexed { i, item ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val chosen=selectedCategory==item.label
+                val rowTint by animateColorAsState(if(chosen)raised else Color.Transparent,FinMotion.change(),label="Category focus")
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(10.dp)).background(rowTint)
+                    .finPress(role=androidx.compose.ui.semantics.Role.RadioButton){selectedCategory=if(chosen)null else item.label}
+                    .semantics{this.selected=chosen}.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
                     Box(Modifier.size(10.dp).background(chartColors[i % chartColors.size], RoundedCornerShape(3.dp)))
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) { Text(item.label, maxLines=2); Text("${(item.minor.toDouble()/totals.net*100).toInt()}%",color=muted,style=MaterialTheme.typography.labelMedium) }
@@ -995,51 +1021,84 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
                 Text(item.label, modifier = Modifier.weight(1f), maxLines = 2)
                 Text(money(item.minor, currency))
             }
-            LinearProgressIndicator(progress = { (item.minor.toDouble() / totals.net).toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(5.dp), color = chartColors[i % chartColors.size])
+            FinProgress((item.minor.toDouble()/totals.net).toFloat(),chartColors[i % chartColors.size])
         }
     }
 }
 
 @Composable
-private fun DailyHeatmap(report: InsightReport, currency: String) {
+private fun DailyHeatmap(report: InsightReport, currency: String,snapshot:Snapshot,trip:String?) {
     val days = report.recentDays
-    var selected by remember(days) { mutableStateOf(days.last()) }
+    var picked by remember { mutableStateOf(days.last().day) }
+    val selected = days.firstOrNull { it.day==picked } ?: days.last()
     val max = days.maxOf { it.minor }.coerceAtLeast(1L)
+    var details by remember { mutableStateOf(false) }
     Panel {
-        Text("Spending calendar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("${days.first().day.format(dateLabel)} – ${days.last().day.format(dateLabel)}", color = muted)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                AnimatedContent(targetState=money(selected.minor,currency),transitionSpec={fadeIn(tween(170)) togetherWith fadeOut(tween(100))},label="Selected calendar amount") {
-                    Text(it,color=lime,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-                }
-                Text(selected.day.format(dateLabel), color = muted)
+        Text("Spending calendar", style=MaterialTheme.typography.titleLarge)
+        Text("${days.first().day.format(dateLabel)} – ${days.last().day.format(dateLabel)}",color=muted)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                FinAmount(money(selected.minor,currency),MaterialTheme.typography.headlineSmall,lime)
+                Text(selected.day.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy")),color=muted)
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text("${report.spendingDays} spending days", fontWeight = FontWeight.Medium)
-                report.range?.let { Text("${money(report.totals.net / it.days, currency)}/day average", color = muted, style = MaterialTheme.typography.bodySmall) }
+            Text("${report.spendingDays} spending days",style=MaterialTheme.typography.labelMedium,color=muted)
+        }
+        val slots=List<DaySpend?>(days.first().day.dayOfWeek.value-1){null}+days
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+            listOf("M","T","W","T","F","S","S").forEach{label->
+                Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Text(label,color=muted,style=MaterialTheme.typography.labelSmall)}
             }
         }
-        days.chunked(7).forEach { week ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                week.forEach { day ->
-                    val fraction = (day.minor.toDouble() / max).toFloat().coerceIn(0f, 1f)
-                    val targetColor = if (day.minor == 0L) raised
-                        else androidx.compose.ui.graphics.lerp(raised, lime, fraction)
-                    val color by animateColorAsState(targetColor,tween(260,easing=LumaEase),label="Calendar intensity")
-                    val selectionColor by animateColorAsState(if(selected==day) ivory else Color.Transparent,tween(160,easing=LumaEase),label="Selected day")
-                    Box(Modifier.weight(1f).height(43.dp).clip(RoundedCornerShape(9.dp)).background(color).border(2.dp,selectionColor,RoundedCornerShape(9.dp))
-                        .clickable { selected = day }.semantics { contentDescription = "${day.day}: ${money(day.minor, currency)}" },
-                        contentAlignment = Alignment.Center) {
-                        Text(day.day.dayOfMonth.toString(), color = if (fraction > .5f) background else Color.White,
-                            fontWeight = if (selected == day) FontWeight.Black else FontWeight.Normal, style = MaterialTheme.typography.labelMedium)
+        slots.chunked(7).forEach { week ->
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                (week+List<DaySpend?>(7-week.size){null}).forEach { day ->
+                    if(day==null) Spacer(Modifier.weight(1f))
+                    else key(day.day) {
+                        val fraction=(day.minor.toDouble()/max).toFloat().coerceIn(0f,1f)
+                        val active=day.day==selected.day
+                        val fill by animateColorAsState(if(active) lime else if(day.minor==0L) raised else
+                            androidx.compose.ui.graphics.lerp(raised,lime,fraction*.75f),FinMotion.change(),label="Day fill")
+                        val ink by animateColorAsState(if(active||fraction>.65f) heroInk else ivory,FinMotion.change(),label="Day ink")
+                        val ring by animateColorAsState(if(active) ivory else Color.Transparent,FinMotion.change(),label="Day ring")
+                        Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(10.dp)).background(fill)
+                            .border(2.dp,ring,RoundedCornerShape(10.dp)).finPress(role=androidx.compose.ui.semantics.Role.RadioButton){picked=day.day;details=true}
+                            .semantics { contentDescription="${day.day}: ${money(day.minor,currency)}"; this.selected=active },
+                            contentAlignment=Alignment.Center){
+                            Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                Text(day.day.dayOfMonth.toString(),color=ink,style=MaterialTheme.typography.labelMedium,fontWeight=if(active)FontWeight.Bold else FontWeight.Normal)
+                                if(day.minor>0L) Box(Modifier.size(4.dp).background(ink,CircleShape))
+                            }
+                        }
                     }
                 }
-                repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        Text("Darker = lower spending · tap a day for details", color = muted, style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress { details=!details },verticalAlignment=Alignment.CenterVertically){
+            Text(if(details)"Hide day breakdown" else "View day breakdown",modifier=Modifier.weight(1f),color=lime)
+            FinChevron(details)
+        }
+        AnimatedVisibility(details,enter=fadeIn()+expandVertically(FinMotion.panel()),exit=fadeOut()+shrinkVertically(FinMotion.panel())){
+            val dayDetails=remember(snapshot,currency,trip,selected.day){Insights.dayDetails(snapshot,currency,trip,selected.day)}
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                HorizontalDivider(color=outline)
+                Text("${dayDetails.totals.count} settled purchase(s)",style=MaterialTheme.typography.titleMedium)
+                Text("Gross ${money(dayDetails.totals.gross,currency)} · returned ${money(dayDetails.totals.adjustments,currency)}",style=MaterialTheme.typography.bodySmall,color=muted)
+                if(dayDetails.purchases.isEmpty()) Text("No settled purchases on this day.",color=muted)
+                dayDetails.purchases.take(8).forEach { entry ->
+                    val e=entry.canonical
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        FinGlyph(categoryGlyph(e),cyan,Modifier.size(22.dp))
+                        Column(Modifier.weight(1f)){
+                            Text(e.party.ifBlank{e.kind.label},maxLines=2,overflow=TextOverflow.Ellipsis)
+                            Text(e.category,color=muted,style=MaterialTheme.typography.labelSmall)
+                        }
+                        Text(money(e.minor,currency),style=MaterialTheme.typography.titleSmall)
+                    }
+                }
+                if(dayDetails.purchases.size>8) Text("Showing 8 of ${dayDetails.purchases.size} purchases. All are included in the total.",color=muted,style=MaterialTheme.typography.bodySmall)
+                Text("Purchase amounts are before linked returns. Net spending above includes returns; card bills and transfers are excluded.",color=muted,style=MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 
@@ -1059,8 +1118,7 @@ private fun BudgetPanel(snapshot: Snapshot, currency: String, trip: String?, sav
             Text(money(if (remaining < 0) -remaining else remaining, currency), style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold, color = if (remaining < 0) Color(0xFFFFA28C) else lime)
             Text(if (remaining < 0) "Over budget" else "Remaining", color = muted)
-            LinearProgressIndicator(progress = { (spent.toDouble() / existing.minor).toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(11.dp), color = if (remaining < 0) Color(0xFFFFA28C) else lime)
+            FinProgress((spent.toDouble()/existing.minor).toFloat(),if(remaining<0) warm else lime)
             Text("${money(spent, currency)} of ${money(existing.minor, currency)} · All-time trip spending", color = muted)
         } else Text(if (trip == null) "Create a named trip with a budget, or select an existing trip."
             else "Set a budget for $trip. It will track all transactions assigned to this trip.", color = muted)
@@ -1107,22 +1165,25 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
         singleLine = true, modifier = Modifier.fillMaxWidth())
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
         listOf("" to "All", "pending" to "Pending", "purchase" to "Purchases", "credit card bill payment" to "Card bills", "refund" to "Refunds").forEach { (token,label) ->
-            FilterChip(selected=query == token,onClick={ change(token) },label={ Text(label) },shape=RoundedCornerShape(50))
+            FinPill(label,query==token,{change(token)})
         }
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected=!receiptOnly,onClick={ receiptOnly=false },label={ Text("Transactions") })
-        FilterChip(selected=receiptOnly,onClick={ receiptOnly=true },label={ Text("Receipts (${snapshot.receipts.size})") })
+        FinPill("Transactions",!receiptOnly,{receiptOnly=false},Modifier.weight(1f))
+        FinPill("Receipts (${snapshot.receipts.size})",receiptOnly,{receiptOnly=true},Modifier.weight(1f))
     }
     if (receiptOnly) {
         val captures=snapshot.receipts.sortedByDescending { it.capturedAt }.filter { query.isBlank() || it.text.contains(query,true) }
         if(captures.isEmpty()) Text("No saved receipts match this search.",color=muted)
+        if(captures.isNotEmpty()) ReceiptGalleryButton(activity,captures,captures.indexOfFirst{it.fingerprint==recentReceipt}.coerceAtLeast(0),"Browse receipts · ${captures.size}")
         captures.take(receiptLimit).forEach { capture ->
+            key(capture.fingerprint,capture.source){
             val linked=snapshot.entries.firstOrNull { e -> e.evidence.any { it.sourceId==capture.fingerprint && it.source==capture.source } }
             val queued=snapshot.reviews.any { it.evidence.sourceId==capture.fingerprint && it.evidence.source==capture.source }
             val dismissed=snapshot.dismissed.any { it.sourceId==capture.fingerprint && it.source==capture.source }
             Panel {
                 ReceiptLogCard(activity,capture,linked,queued,dismissed) { editReceipt(capture) }
+            }
             }
         }
         if(captures.size>receiptLimit) TextButton(onClick={ receiptLimit+=20 }) { Text("Show more receipts") }
@@ -1154,7 +1215,7 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
                     a.category in listOf("Transport","Tolls","Parking") -> Glyph.VEHICLE
                     else -> Glyph.RECEIPT
                 }
-                Row(Modifier.fillMaxWidth().clickable { expanded=!expanded }.semantics { contentDescription = if(expanded) "Collapse transaction details" else "Expand transaction details" }, verticalAlignment = Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress { expanded=!expanded }.semantics { contentDescription = if(expanded) "Collapse transaction details" else "Expand transaction details" }, verticalAlignment = Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(42.dp).background(tint.copy(alpha=.13f),RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center) { FinGlyph(glyph,tint) }
                     Column(Modifier.weight(1f)) {
                         Text(a.party.ifBlank { a.kind.label }, fontWeight = FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -1162,7 +1223,10 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
                     }
                     Column(horizontalAlignment=Alignment.End) {
                         Text(transactionAmount(a), style = MaterialTheme.typography.titleMedium,color=tint)
-                        Text(a.status.name.lowercase().replaceFirstChar { it.uppercase() }+"  "+if(expanded) "⌃" else "⌄",style=MaterialTheme.typography.labelSmall,color=muted)
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text(a.status.name.lowercase().replaceFirstChar { it.uppercase() },style=MaterialTheme.typography.labelSmall,color=muted)
+                            FinChevron(expanded)
+                        }
                     }
                 }
                 AnimatedVisibility(expanded,enter=fadeIn(tween(160))+expandVertically(tween(260,easing=LumaEase)),exit=fadeOut(tween(100))+shrinkVertically(tween(220,easing=LumaEase))) {
@@ -1173,7 +1237,7 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
                 Text(java.time.Instant.ofEpochMilli(a.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm:ss")) +
                     if (a.trip.isNotBlank()) " · ${a.trip}" else "", color = muted, style = MaterialTheme.typography.bodySmall)
                 val attached=snapshot.receipts.filter { capture -> entry.evidence.any { ev -> ev.sourceId==capture.fingerprint && ev.source==capture.source } }
-                attached.forEach { capture -> ReceiptAttachment(activity,capture); ReceiptCaptureMetadata(capture) }
+                if(attached.isNotEmpty()) ReceiptGalleryButton(activity,attached,0,"View saved receipts (${attached.size})")
                 AuditTrail(entry,undo)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick={ edit(entry) }) { Text("Edit log") }

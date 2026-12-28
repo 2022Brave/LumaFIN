@@ -55,7 +55,7 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
         entries.forEachIndexed { index,entry ->
             val e=entry.canonical
             val tint=if(e.status!=Status.SETTLED) warm else if(e.kind.expense) lime else cyan
-            Row(Modifier.fillMaxWidth().heightIn(min=57.dp).clickable { onEdit(entry) },
+            Row(Modifier.fillMaxWidth().heightIn(min=57.dp).finPress { onEdit(entry) },
                 horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.size(39.dp).background(tint.copy(alpha=.13f),RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center) {
                     FinGlyph(categoryGlyph(e),tint,Modifier.size(21.dp))
@@ -148,7 +148,10 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
 @Composable internal fun AuditTrail(entry: Entry, undo:(String)->Unit) {
     var show by remember { mutableStateOf(false) }
     var verify by remember { mutableStateOf(false) }
-    TextButton(onClick={show=!show}) { Text(if(show) "Hide evidence & edits" else "Evidence & edit history") }
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress { show=!show },verticalAlignment=Alignment.CenterVertically) {
+        Text(if(show) "Hide evidence & edits" else "Evidence & edit history",color=lime,modifier=Modifier.weight(1f))
+        FinChevron(show)
+    }
     AnimatedVisibility(show,enter=fadeIn()+expandVertically(tween(260,easing=LumaEase)),exit=fadeOut()+shrinkVertically()) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             entry.evidence.takeLast(20).forEach { e ->

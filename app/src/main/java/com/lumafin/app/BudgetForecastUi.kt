@@ -37,13 +37,12 @@ import java.time.format.DateTimeFormatter
         }
         if(progress.isEmpty())Text("Set a recurring monthly limit for any expense category.",color=muted)
         progress.forEach{p->
-            val fill by animateFloatAsState(p.fraction.toFloat().coerceIn(0f,1f),tween(420,easing=LumaEase),label="Budget progress")
             val tint=if(p.level>=100)warm else if(p.level>=80)cyan else lime
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text(p.budget.category,modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
                 Text(if(p.spent>p.budget.limitMinor)"Over limit" else if(p.level>=80)"Needs attention" else "Within limit",color=tint,style=MaterialTheme.typography.labelMedium)
             }
-            LinearProgressIndicator(progress={fill},modifier=Modifier.fillMaxWidth().height(8.dp),color=tint,trackColor=raised)
+            FinProgress(p.fraction.toFloat(),tint)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text(money(p.spent,currency)+" / "+money(p.budget.limitMinor,currency),color=muted,style=MaterialTheme.typography.bodySmall,modifier=Modifier.weight(1f))
                 TextButton(onClick={category=p.budget.category;limit=ReportRows.decimal(p.budget.limitMinor,currency);editing=true}){Text("Edit")}
@@ -80,7 +79,7 @@ import java.time.format.DateTimeFormatter
             Text("Not enough recorded spending history for a useful projection. Requires three prior months with regular spending and at least seven elapsed days this month.",color=muted,style=MaterialTheme.typography.bodySmall)
         }else{
             Text("Estimated net spending",color=muted,style=MaterialTheme.typography.labelLarge)
-            Text(money(forecast.expected,currency),style=MaterialTheme.typography.headlineMedium,color=lime)
+            FinAmount(money(forecast.expected,currency),MaterialTheme.typography.headlineMedium,lime)
             Text("Observed pace scenarios",color=muted,style=MaterialTheme.typography.labelMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text(money(forecast.low,currency),style=MaterialTheme.typography.titleSmall)

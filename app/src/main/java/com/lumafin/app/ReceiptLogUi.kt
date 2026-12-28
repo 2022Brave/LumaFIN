@@ -6,6 +6,13 @@ import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -58,26 +65,66 @@ private fun preview(context:Context,capture:ReceiptCapture):Bitmap? {
     while(maxOf(bounds.outWidth,bounds.outHeight)/sample>1600) sample*=2
     return BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply { inSampleSize=sample })
 }
-@Composable internal fun ReceiptAttachment(context:Context,capture:ReceiptCapture) {
-    var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth()) { Text(if(capture.hasAttachment) "View original receipt" else "View shared text") }
-    if(open) {
-        val bmp by produceState<Bitmap?>(null,capture.fingerprint) {
-            if(capture.hasAttachment) value=withContext(Dispatchers.IO) { runCatching { preview(context,capture) }.getOrNull() }
-        }
-        AlertDialog(onDismissRequest={open=false},title={Text("Saved receipt")},text={
-            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                if(capture.hasAttachment) {
-                    bmp?.let { Image(it.asImageBitmap(),contentDescription="Original receipt",modifier=Modifier.fillMaxWidth()) }
-                        ?: Text("Opening encrypted attachment… If it cannot be displayed, the extracted text is below.",color=muted)
-                    if(capture.mime=="application/pdf") Text("First page preview · original PDF retained",color=muted)
-                }
-                if(capture.text.isNotBlank()) Text(capture.text,style=MaterialTheme.typography.bodySmall)
-                ReceiptCaptureMetadata(capture)
+private sealed interface PreviewState {
+    data object Loading:PreviewState
+    data object Unavailable:PreviewState
+    data class Ready(val bitmap:Bitmap):PreviewState
+}
+
+@Composable private fun ReceiptPreviewPage(context:Context,capture:ReceiptCapture) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        if(capture.hasAttachment){
+            val previewState by produceState<PreviewState>(PreviewState.Loading,capture.fingerprint,capture.mime){
+                val image=withContext(Dispatchers.IO){runCatching{preview(context,capture)}.getOrNull()}
+                value=image?.let{PreviewState.Ready(it)}?:PreviewState.Unavailable
             }
-        },confirmButton={TextButton(onClick={open=false}) { Text("Close") }})
+            when(val state=previewState){
+                PreviewState.Loading->FinStatus("Opening original","Decrypting the saved receipt locally.",cyan,true,Glyph.RECEIPT)
+                PreviewState.Unavailable->FinStatus("Preview unavailable","The original could not be displayed. Any extracted text is below.",warm,false,Glyph.REVIEW)
+                is PreviewState.Ready->Image(state.bitmap.asImageBitmap(),contentDescription="Original receipt",modifier=Modifier.fillMaxWidth().heightIn(max=310.dp),contentScale=ContentScale.Fit)
+            }
+            if(capture.mime=="application/pdf") Text("First page preview · original PDF retained",color=muted,style=MaterialTheme.typography.bodySmall)
+        }
+        ReceiptCaptureMetadata(capture)
+        if(capture.text.isNotBlank()) Text(capture.text,style=MaterialTheme.typography.bodySmall)
+        else if(!capture.hasAttachment) Text("No extracted text is available.",color=muted)
     }
 }
+
+/** Lazy, bounded previews. Dialog closes and leaves composition when app protection locks. */
+@Composable internal fun ReceiptGalleryButton(context:Context,captures:List<ReceiptCapture>,start:Int=0,label:String="Browse receipts"){
+    if(captures.isEmpty())return
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(label)}
+    if(open){
+        val pager=rememberPagerState(initialPage=start.coerceIn(captures.indices),pageCount={captures.size})
+        val scope=rememberCoroutineScope()
+        Dialog(onDismissRequest={open=false}){
+            Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(24.dp),color=surface){
+                Column(Modifier.fillMaxWidth().heightIn(max=550.dp).padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text("Saved receipts",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+                        TextButton(onClick={open=false}){Text("Close")}
+                    }
+                    Text("${(pager.currentPage+1).coerceAtMost(captures.size)} / ${captures.size}",color=lime,style=MaterialTheme.typography.titleSmall)
+                    HorizontalPager(state=pager,modifier=Modifier.fillMaxWidth().weight(1f),key={index->captures[index].fingerprint+":"+captures[index].source.name}){index->
+                        val capture=captures[index]
+                        key(capture.fingerprint,capture.source){ReceiptPreviewPage(context,capture)}
+                    }
+                    if(captures.size>1){
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                            OutlinedButton(enabled=pager.currentPage>0,onClick={scope.launch{pager.animateScrollToPage((pager.currentPage-1).coerceAtLeast(0))}}){Text("Previous")}
+                            OutlinedButton(enabled=pager.currentPage<captures.lastIndex,onClick={scope.launch{pager.animateScrollToPage((pager.currentPage+1).coerceAtMost(captures.lastIndex))}}){Text("Next")}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+@Composable internal fun ReceiptAttachment(context:Context,capture:ReceiptCapture) =
+    ReceiptGalleryButton(context,listOf(capture),0,if(capture.hasAttachment)"View original receipt" else "View shared text")
+
 @Composable internal fun ReceiptLogCard(context:Context,capture:ReceiptCapture,linked:Entry?,queued:Boolean,dismissed:Boolean,edit:()->Unit) {
     val event=linked?.canonical ?: capture.evidence()
     Text(event?.party?.ifBlank { "Shared receipt" } ?: "Shared receipt",style=MaterialTheme.typography.titleLarge)
