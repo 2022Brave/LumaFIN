@@ -38,3 +38,8 @@ No cloud telemetry, uploaded financial data or paid SDK without an explicit deci
 - Explicit optional per-session INR fuel sharing; read-only OBD is the default.
 - Completed trip pull remains separate, with overlap protection against live recordings.
 - Do not merge until Android CI passes; still requires LumaOS releases and on-device validation.
+
+## v0.6.1 integration candidate
+- Reconcile the v0.6.0 design overhaul and receipt parser improvements with the existing live
+  car link branch. Preserve application identity and all live/completed journey safeguards.
+- Require successful CI and paired-device testing before production publication.

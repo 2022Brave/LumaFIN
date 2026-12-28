@@ -14,6 +14,18 @@ class ReceiptVehicleTest {
         assertEquals("", ReceiptParser.parse("Grand total USD 500").amount)
         assertEquals("", ReceiptParser.parse("Balance ₹500\nAmount due ₹300").amount)
     }
+    @Test fun explicitRupeesTransferLayoutPrefillsOnlyDraft() {
+        val raw = "Payment app\nMoney Sent Successfully\n30\nRupees Thirty Only\nTo: Example Parking\nUPI Ref No: 123456789012"
+        val draft = ReceiptParser.parse(raw)
+        assertEquals("30", draft.amount)
+        assertEquals(Status.PENDING, draft.status)
+        assertEquals(Kind.UNKNOWN, draft.kind)
+        assertEquals("Example Parking", ReceiptDetails.suggest(raw).merchant)
+        assertEquals("", ReceiptParser.parse(raw.replace("Rupees Thirty Only", "Account suffix")).amount)
+        assertEquals("", ReceiptParser.parse(raw + "\nPayment failed").amount)
+        assertEquals("", ReceiptParser.parse(raw + "\nMoney Sent Successfully\n50\nRupees Fifty Only").amount)
+        assertEquals("", ReceiptDetails.suggest("To: Example Parking\nBalance: 30").merchant)
+    }
     @Test fun fingerprintIsStableAndExactReceiptCannotDoubleCount() {
         val id = ReceiptParser.fingerprint(byteArrayOf(1,2,3))
         assertEquals(id, ReceiptParser.fingerprint(byteArrayOf(1,2,3)))
