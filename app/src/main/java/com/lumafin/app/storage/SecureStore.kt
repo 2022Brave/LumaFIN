@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import com.lumafin.app.ledger.*
 import com.lumafin.app.ledger.Result
+import com.lumafin.app.vehicle.VehicleCodec
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -86,6 +87,7 @@ object SnapshotJson {
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)
+        put("vehicleTrips", JSONArray().apply { s.vehicleTrips.forEach { put(VehicleCodec.encode(it)) } })
         put("entries", JSONArray().apply { s.entries.forEach { e -> put(JSONObject().apply {
             put("id", e.id); put("canonical", evidence(e.canonical))
             put("evidence", JSONArray().apply { e.evidence.forEach { put(evidence(it)) } })
@@ -111,7 +113,8 @@ object SnapshotJson {
             j.getJSONArray("dismissed").objects(::readEvidence),
             (j.optJSONArray("budgets") ?: JSONArray()).objects {
                 TripBudget(it.getString("trip"), it.getString("currency"), it.getLong("minor"))
-            }
+            },
+            (j.optJSONArray("vehicleTrips") ?: JSONArray()).objects { VehicleCodec.decode(it) }
         )
     }
 }

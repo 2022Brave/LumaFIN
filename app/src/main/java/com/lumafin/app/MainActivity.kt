@@ -3,6 +3,19 @@ package com.lumafin.app
 import android.Manifest
 import android.content.Intent
 import android.os.Bundle
+import android.os.Build
+import android.net.Uri
+import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.graphics.Brush
+import com.lumafin.app.receipt.ReceiptReader
+import com.lumafin.app.receipt.SharedReceipt
+import com.lumafin.app.vehicle.VehicleBluetooth
+import kotlinx.coroutines.*
+
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
@@ -58,7 +71,35 @@ private fun money(minor: Long, code: String): String = NumberFormat.getCurrencyI
 private fun decimal(minor: Long, code: String) = BigDecimal.valueOf(minor, Currency.getInstance(code).defaultFractionDigits).toPlainString()
 
 class MainActivity : ComponentActivity() {
-    private val shared = mutableStateOf<String?>(null)
+    private val shared = mutableStateOf<SharedReceipt?>(null)
+    private val importMessage = mutableStateOf("")
+    private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var importJob: Job? = null
+    private val documentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importReceipt(uri, contentResolver.getType(uri).orEmpty())
+    }
+    fun chooseReceipt() { documentPicker.launch(arrayOf("image/*", "application/pdf")) }
+    private val bluetoothRevision = mutableIntStateOf(0)
+    private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { bluetoothRevision.intValue++ }
+    fun requestBluetooth() {
+        if (Build.VERSION.SDK_INT >= 31) bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+    }
+    fun canBluetooth() = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+    override fun onDestroy() { work.cancel(); super.onDestroy() }
+    private fun importReceipt(uri: Uri, mime: String) {
+        importJob?.cancel()
+        importMessage.value = "Reading receipt locally…"
+        importJob = work.launch {
+            if (!mime.startsWith("image/") && mime != "application/pdf") {
+                importMessage.value = "Choose an image or PDF receipt."; return@launch
+            }
+            try {
+                shared.value = ReceiptReader.read(this@MainActivity, uri, mime)
+                importMessage.value = if (shared.value?.text.isNullOrBlank()) "No text detected. Enter the details manually." else "Receipt extracted. Verify before saving."
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { importMessage.value = "Could not read receipt. Try a clear image or a PDF of at most 3 pages / 20 MB." }
+        }
+    }
     private lateinit var store: SecureStore
     private val smsRevision = mutableIntStateOf(0)
     private val smsMessage = mutableStateOf("")
@@ -82,6 +123,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         smsRevision.intValue++
+        bluetoothRevision.intValue++
         if (SmsIngress.settings(this).enabled && SmsIngress.canRead(this)) scanSms(2)
     }
     override fun onStop() {
@@ -110,7 +152,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else LumaScreen(initial.getOrThrow(), shared.value, { shared.value = null }, store,
-                    smsRevision.intValue, smsMessage.value, this@MainActivity,
+                    smsRevision.intValue, smsMessage.value, this@MainActivity, importMessage.value, bluetoothRevision.intValue,
                     requestSms = { senders ->
                         SmsIngress.configure(this@MainActivity, true, senders)
                         smsRevision.intValue++
@@ -125,21 +167,31 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); acceptIntent(intent) }
     private fun acceptIntent(intent: Intent) {
-        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain")
-            shared.value = intent.getStringExtra(Intent.EXTRA_TEXT)?.take(8192)
+        if (intent.action != Intent.ACTION_SEND) return
+        val mime = intent.type.orEmpty()
+        if (mime == "text/plain") {
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(12000) ?: return
+            importJob?.cancel()
+            shared.value = SharedReceipt(text, ReceiptParser.fingerprint(text.toByteArray(Charsets.UTF_8)), false)
+            importMessage.value = "Shared payment received. Verify before saving."
+        } else if (mime.startsWith("image/") || mime == "application/pdf") {
+            @Suppress("DEPRECATION")
+            val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: intent.clipData?.getItemAt(0)?.uri
+            if (uri != null) importReceipt(uri, mime)
+        }
     }
 }
 
-private enum class Page(val label: String) { HOME("Overview"), HISTORY("History"), REVIEW("Review"), ADD("Add"), SMS("SMS") }
+private enum class Page(val label: String) { HOME("Overview"), HISTORY("History"), REVIEW("Review"), ADD("Add"), VEHICLE("Vehicle"), SMS("SMS") }
 
 @Composable
-private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, store: SecureStore,
-                       revision: Int, smsMessage: String, activity: MainActivity,
+private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () -> Unit, store: SecureStore,
+                       revision: Int, smsMessage: String, activity: MainActivity, importMessage: String, bluetoothRevision: Int,
                        requestSms: (String) -> Unit, stopSms: (String) -> Unit, scanSms: (Int) -> Unit) {
     var snapshot by remember { mutableStateOf(initial) }
     var page by remember { mutableStateOf(Page.HOME) }
     var message by remember { mutableStateOf("") }
-    var draftText by remember { mutableStateOf<String?>(null) }
+    var draftText by remember { mutableStateOf<SharedReceipt?>(null) }
     var correction by remember { mutableStateOf<Review?>(null) }
     var selectedCurrency by remember { mutableStateOf("INR") }
     var selectedTrip by remember { mutableStateOf<String?>(null) }
@@ -162,11 +214,11 @@ private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, 
         containerColor = background,
         bottomBar = {
             NavigationBar(containerColor = surface) {
-                Page.entries.forEach { p ->
+                Page.entries.filter { it != Page.SMS }.forEach { p ->
                     NavigationBarItem(selected = p == page, onClick = {
                         if (p == Page.ADD && page != Page.ADD) { draftText = null; correction = null }
                         page = p; message = ""
-                    }, icon = { Text(when(p) { Page.HOME -> "◉"; Page.HISTORY -> "≡"; Page.REVIEW -> "◇"; Page.ADD -> "+"; Page.SMS -> "✉" }, fontWeight = FontWeight.Bold) },
+                    }, icon = { Text(when(p) { Page.HOME -> "◉"; Page.HISTORY -> "≡"; Page.REVIEW -> "◇"; Page.ADD -> "+"; Page.VEHICLE -> "⌁"; Page.SMS -> "✉" }, fontWeight = FontWeight.Bold) },
                     label = { Text(if (p == Page.REVIEW && snapshot.reviews.isNotEmpty()) "Review (${snapshot.reviews.size})" else p.label) },
                     colors = NavigationBarItemDefaults.colors(indicatorColor = Color(0xFF31432B), selectedIconColor = lime, selectedTextColor = lime))
                 }
@@ -180,9 +232,12 @@ private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Luma", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
                 Text("FIN", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = lime)
-                Spacer(Modifier.weight(1f)); UpdateEntry(activity)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { page = Page.SMS }) { Text("SMS") }
+                UpdateEntry(activity)
             }
             if (message.isNotBlank()) Text(message, color = cyan)
+            if (importMessage.isNotBlank() && (page == Page.ADD || importMessage.startsWith("Reading") || importMessage.startsWith("Could not"))) Text(importMessage, color = cyan)
             when (page) {
                 Page.HOME -> {
                     val currencies = remember(snapshot) {
@@ -191,16 +246,31 @@ private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, 
                     val trips = remember(snapshot) {
                         (snapshot.entries.map { it.canonical.trip } + snapshot.budgets.map { it.trip }).filter { it.isNotBlank() }.distinct().sorted()
                     }
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        if (maxWidth >= 500.dp) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Box(Modifier.weight(1f)) { Choice("Currency", currencies, selectedCurrency, { it }) { selectedCurrency = it } }
-                            Box(Modifier.weight(1f)) { Choice("Trip", listOf<String?>(null) + trips, selectedTrip, { it ?: "All expenses" }) { selectedTrip = it } }
-                        } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Choice("Currency", currencies, selectedCurrency, { it }) { selectedCurrency = it }
-                            if (trips.isNotEmpty()) Choice("Trip", listOf<String?>(null) + trips, selectedTrip, { it ?: "All expenses" }) { selectedTrip = it }
+                    Text("Your finances", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = { activity.chooseReceipt() }, modifier = Modifier.weight(1f)) { Text("Import receipt") }
+                        Button(onClick = { draftText = null; correction = null; page = Page.ADD }, modifier = Modifier.weight(1f)) { Text("+ Expense") }
+                    }
+                    if (snapshot.reviews.isNotEmpty() || snapshot.entries.any { it.canonical.status == Status.PENDING }) {
+                        Panel {
+                            Text("Needs attention", fontWeight = FontWeight.Bold, color = lime)
+                            val pending = snapshot.entries.count { it.canonical.status == Status.PENDING }
+                            Text("${snapshot.reviews.size} to review · $pending pending. Not counted as settled spending.", color = muted)
+                            Row {
+                                TextButton(onClick = { page = Page.REVIEW }) { Text("Review") }
+                                TextButton(onClick = { page = Page.HISTORY; historyQuery = "pending" }) { Text("Pending") }
+                            }
                         }
                     }
-                    Choice("Period", Period.entries, period, { it.label }) { period = it }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.weight(1f)) { Choice("Currency", currencies, selectedCurrency, { it }) { selectedCurrency = it } }
+                        Box(Modifier.weight(1f)) { Choice("Trip", listOf<String?>(null) + trips, selectedTrip, { it ?: "All expenses" }) { selectedTrip = it } }
+                    }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Period.entries.forEach { p ->
+                            FilterChip(selected = period == p, onClick = { period = p }, label = { Text(p.label) })
+                        }
+                    }
                     val day = LocalDate.now()
                     val report = remember(snapshot, selectedCurrency, selectedTrip, period, day) {
                         Insights.report(snapshot, selectedCurrency, selectedTrip, period, day)
@@ -214,11 +284,9 @@ private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, 
                         if (ok) selectedTrip = trip
                         ok
                     }
-                    if (snapshot.reviews.isNotEmpty()) OutlinedButton(onClick = { page = Page.REVIEW }, modifier = Modifier.fillMaxWidth()) { Text("Resolve ${snapshot.reviews.size} uncounted items") }
-                    Button(onClick = { draftText = null; correction = null; page = Page.ADD }, modifier = Modifier.fillMaxWidth()) { Text("Record transaction") }
                 }
                 Page.HISTORY -> {
-                    HistoryPanel(snapshot, historyQuery, { historyQuery = it })
+                    HistoryPanel(snapshot, historyQuery, { historyQuery = it }) { id -> persist { Ledger.confirmPending(it, id) } }
                 }
                 Page.REVIEW -> {
                     Text("Needs review", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -243,7 +311,13 @@ private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, 
                     }
                 }
                 Page.SMS -> SmsPanel(activity, revision, smsMessage, requestSms, stopSms, scanSms)
+                Page.VEHICLE -> VehiclePanel(snapshot, activity, bluetoothRevision) { incoming ->
+                    persist { latest ->
+                        Result(latest.copy(vehicleTrips = VehicleTrips.merge(latest.vehicleTrips, incoming)), Outcome.ADDED, "Vehicle trips saved; balances unchanged.")
+                    }
+                }
                 Page.ADD -> key(draftText, correction?.id) {
+                    if (draftText == null && correction == null) OutlinedButton(onClick = { activity.chooseReceipt() }, modifier = Modifier.fillMaxWidth()) { Text("Scan image / PDF receipt") }
                     EntryForm(snapshot, draftText, correction) { evidence ->
                         // Corrections replace the unresolved review only after the new draft is checked and saved.
                         var outcome = Outcome.DUPLICATE
@@ -283,8 +357,15 @@ private fun <T> Choice(label: String, values: List<T>, value: T, display: (T) ->
     }
 }
 @Composable
-private fun EntryForm(snapshot: Snapshot, raw: String?, correction: Review?, submit: (Evidence) -> Unit) {
-    val parsed = remember(raw) { raw?.let(SharedText::parse) }
+private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: Review?, submit: (Evidence) -> Unit) {
+    val raw = receipt?.text
+    val parsed = remember(receipt) {
+        raw?.let { if (receipt?.fromDocument == true) ReceiptParser.parse(it) else {
+            val ranked = ReceiptParser.parse(it)
+            val general = SharedText.parse(it)
+            if (ranked.amount.isNotBlank()) ranked.copy(kind = general.kind, status = general.status) else general
+        } }
+    }
     val prior = correction?.evidence
     var amount by remember { mutableStateOf(prior?.let { decimal(it.minor, it.currency) } ?: parsed?.amount.orEmpty()) }
     var currency by remember { mutableStateOf(prior?.currency ?: "INR") }
@@ -298,13 +379,17 @@ private fun EntryForm(snapshot: Snapshot, raw: String?, correction: Review?, sub
     var reference by remember { mutableStateOf(prior?.reference.orEmpty()) }
     var original by remember { mutableStateOf(prior?.originalId) }
     var error by remember { mutableStateOf("") }
-    Text(if (raw != null) "Review shared payment" else if (prior != null) "Correct transaction" else "New transaction", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    Text(if (receipt?.fromDocument == true) "Review extracted receipt" else if (raw != null) "Review shared payment" else if (prior != null) "Correct transaction" else "New transaction", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
     if (prior?.source == Source.SMS) Text("Verify the alert in your SMS app. Enter the actual merchant or counterparty; a bank sender is not a merchant.", color = cyan)
-    if (raw != null) Text("Check every extracted field. Shared text is not automatically saved and may contain unrelated amounts.", color = cyan)
+    if (raw != null) Text("Verify amount, date, merchant and payment status. An invoice or due amount is not proof of payment. Nothing is saved until confirmed.", color = cyan)
     if (raw != null) Panel { Text(raw.take(500), color = muted, maxLines = 8) }
     Choice("Type", Kind.entries, kind, { it.label }) { kind = it }
-    Choice("Status", Status.entries, status, { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }) { status = it }
-    OutlinedTextField(amount, { amount = it }, label = { Text("Amount") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Status.entries.forEach { state -> FilterChip(selected = status == state, onClick = { status = state },
+            label = { Text(state.name.lowercase().replaceFirstChar { it.uppercase() }) }) }
+    }
+    if (status != Status.SETTLED) Text("Excluded from spending until payment is confirmed.", color = muted, style = MaterialTheme.typography.bodySmall)
+    OutlinedTextField(amount, { amount = it }, label = { Text("Amount") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(currency, { currency = it.uppercase(Locale.ROOT).take(3) }, label = { Text("Currency (ISO code)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(party, { party = it }, label = { Text("Merchant / counterparty") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(account, { account = it }, label = { Text("Account nickname (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -334,8 +419,8 @@ private fun EntryForm(snapshot: Snapshot, raw: String?, correction: Review?, sub
             val priorDay = prior?.let { java.time.Instant.ofEpochMilli(it.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate() }
             val epoch = if (prior != null && day == priorDay) prior.epochMillis
                 else if (day == LocalDate.now()) now else day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val e = Evidence(prior?.source ?: if (raw != null) Source.SHARED_TEXT else Source.MANUAL,
-                prior?.sourceId ?: UUID.randomUUID().toString(), kind, SharedText.minor(amount, currency), currency, party.trim(), account.trim(), epoch,
+            val e = Evidence(prior?.source ?: if (receipt?.fromDocument == true) Source.RECEIPT else if (raw != null) Source.SHARED_TEXT else Source.MANUAL,
+                prior?.sourceId ?: receipt?.fingerprint ?: UUID.randomUUID().toString(), kind, SharedText.minor(amount, currency), currency, party.trim(), account.trim(), epoch,
                 status, reference.trim(), if (kind.adjustment) original else null, trip.trim(), if (kind.expense) category else "Other")
             submit(e)
         } catch (_: Exception) { error = "Check the type, amount, currency, merchant, date, original purchase and reference format." }
@@ -361,6 +446,12 @@ private fun SmsPanel(activity: MainActivity, revision: Int, message: String,
         Button(onClick = { requestSms(senderText) }, enabled = approved.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
             Text("Save senders & enable capture")
         }
+        if (!canRead) {
+            Text("Android restricts SMS access at installation. If Allow is greyed out, use receipt sharing until an installer explicitly grants the restricted permission.", color = cyan)
+            OutlinedButton(onClick = {
+                activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + activity.packageName)))
+            }, modifier = Modifier.fillMaxWidth()) { Text("Open app permissions") }
+        }
         if (settings.enabled) OutlinedButton(onClick = { stopSms(senderText) }, modifier = Modifier.fillMaxWidth()) { Text("Pause automatic capture") }
     }
     Panel {
@@ -380,10 +471,11 @@ private fun rangeLabel(b: TrendBucket) = if (b.from == b.through) b.from.format(
 @Composable
 private fun SpendingDashboard(report: InsightReport, currency: String) {
     val totals = report.totals
-    Panel {
-        Text("ACTUAL SPENDING", color = muted, style = MaterialTheme.typography.labelMedium)
+    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF213C2D), Color(0xFF151C29))), RoundedCornerShape(28.dp)).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("NET SPENDING", color = muted, style = MaterialTheme.typography.labelMedium)
         Text(money(totals.net, currency), color = lime, style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            fontWeight = FontWeight.Black)
         report.range?.let { Text("${it.start} – ${it.end}", color = muted, style = MaterialTheme.typography.bodySmall) }
         Text("${totals.count} settled purchases · ${money(totals.adjustments, currency)} returned", color = muted)
         report.previousNet?.let { prior ->
@@ -398,6 +490,13 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.weight(1f)) { Panel { Text("Income", color = muted); Text(money(totals.income, currency), color = cyan, style = MaterialTheme.typography.titleMedium) } }
         Box(Modifier.weight(1f)) { Panel { Text("Money movement", color = muted); Text(money(totals.movement, currency), style = MaterialTheme.typography.titleMedium); Text("Not spending", color = muted, style = MaterialTheme.typography.labelSmall) } }
+    }
+    if (totals.count == 0) {
+        Panel {
+            Text("Your spending insights", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Record or confirm a paid transaction to unlock trends, categories and merchants. Pending payments, card bill payments and transfers never inflate spending.", color = muted)
+        }
+        return
     }
     Panel {
         Text("Spending over time", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -427,8 +526,17 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
                 Text(report.trend.last().through.format(dateLabel), color = muted, style = MaterialTheme.typography.labelSmall)
             }
             Text("Tap a bar to inspect its value.", color = muted, style = MaterialTheme.typography.bodySmall)
+            Text("Cumulative spending", fontWeight = FontWeight.SemiBold)
+            val cumulative = report.trend.runningFold(0L) { sum, b -> sum + b.minor }
+            Canvas(Modifier.fillMaxWidth().height(72.dp).semantics { contentDescription = "Cumulative spending rises to " + money(totals.net, currency) }) {
+                val points = cumulative.mapIndexed { i, value -> Offset(size.width * i / (cumulative.size - 1),
+                    (size.height - 5.dp.toPx()) * (1f - (value.toDouble() / totals.net).toFloat()) + 2.dp.toPx()) }
+                for (i in 1 until points.size) drawLine(cyan, points[i-1], points[i], 3.dp.toPx())
+            }
         }
     }
+    val categories = if (report.categories.size <= 5) report.categories else
+        report.categories.take(4) + Segment("Other categories", report.categories.drop(4).sumOf { it.minor })
     Panel {
         Text("Category breakdown", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         if (report.categories.isEmpty()) Text("Record a settled purchase to see the breakdown.", color = muted)
@@ -438,7 +546,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
                     val thickness = 18.dp.toPx()
                     val arcSize = Size(size.width - thickness, size.height - thickness)
                     var angle = -90f
-                    report.categories.forEachIndexed { i, segment ->
+                    categories.forEachIndexed { i, segment ->
                         val sweep = (segment.minor.toDouble() / totals.net * 360).toFloat()
                         drawArc(chartColors[i % chartColors.size], angle, sweep, false,
                             topLeft = Offset(thickness / 2, thickness / 2), size = arcSize, style = Stroke(thickness))
@@ -450,7 +558,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
                     Text("categories", style = MaterialTheme.typography.labelSmall, color = muted)
                 }
             }
-            report.categories.forEachIndexed { i, item ->
+            categories.forEachIndexed { i, item ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).background(chartColors[i % chartColors.size], RoundedCornerShape(3.dp)))
                     Spacer(Modifier.width(8.dp))
@@ -520,7 +628,8 @@ private fun BudgetPanel(snapshot: Snapshot, currency: String, trip: String?, sav
 }
 
 @Composable
-private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> Unit) {
+private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> Unit, confirm: (String) -> Unit) {
+    var confirming by remember { mutableStateOf<Entry?>(null) }
     var applied by remember { mutableStateOf(query) }
     var historyPage by remember { mutableIntStateOf(0) }
     LaunchedEffect(query) { delay(220); applied = query; historyPage = 0 }
@@ -530,6 +639,7 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
     Text("Activity", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
     OutlinedTextField(query, { change(it.take(120)) }, label = { Text("Search merchant, trip, category or type") },
         singleLine = true, modifier = Modifier.fillMaxWidth())
+    if (query.isNotBlank()) TextButton(onClick = { change("") }) { Text("Clear search") }
     Text("${entries.size} transaction(s)", color = muted)
     if (entries.isEmpty()) Text(if (applied.isBlank()) "No transactions yet." else "No matching transactions. Try another search.", color = muted)
     entries.drop(visiblePage * 40).take(40).forEach { entry ->
@@ -543,15 +653,134 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
                 }
                 Text("${a.status.name.lowercase().replaceFirstChar { it.uppercase() }} · " +
                     when { a.status != Status.SETTLED -> "Excluded"; a.kind.expense -> "Expense"; a.kind.adjustment -> "Linked adjustment"; a.kind == Kind.INCOME -> "Income"; else -> "Not spending" } +
-                    " · ${entry.evidence.size} record(s)", color = muted, style = MaterialTheme.typography.bodySmall)
+                    " · ${entry.evidence.size} record(s) · " + entry.evidence.map { it.source.name.lowercase().replace("_", " ") }.distinct().joinToString(", "), color = muted, style = MaterialTheme.typography.bodySmall)
                 Text(java.time.Instant.ofEpochMilli(a.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate().toString() +
                     if (a.trip.isNotBlank()) " · ${a.trip}" else "", color = muted, style = MaterialTheme.typography.bodySmall)
+                if (a.status == Status.PENDING) OutlinedButton(onClick = { confirming = entry }) { Text("Confirm settled") }
             }
         }
+    }
+    confirming?.let { entry ->
+        AlertDialog(onDismissRequest = { confirming = null }, title = { Text("Confirm payment settled?") },
+            text = { Text("Only confirm after verifying actual payment. ${money(entry.canonical.minor, entry.canonical.currency)} · ${entry.canonical.party}.") },
+            confirmButton = { Button(onClick = { confirm(entry.id); confirming = null }) { Text("Confirm settled") } },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } })
     }
     if (lastPage > 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         OutlinedButton(onClick = { historyPage = visiblePage - 1 }, enabled = visiblePage > 0) { Text("Previous") }
         Text("${visiblePage + 1} / ${lastPage + 1}", color = muted)
         OutlinedButton(onClick = { historyPage = visiblePage + 1 }, enabled = visiblePage < lastPage) { Text("Next") }
+    }
+}
+
+@Composable
+private fun VehiclePanel(snapshot: Snapshot, activity: MainActivity, revision: Int,
+                         save: (List<VehicleTrip>) -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var peers by remember(revision) { mutableStateOf(runCatching { VehicleBluetooth.peers(activity) }.getOrDefault(emptyList())) }
+    var peer by remember { mutableStateOf<VehicleBluetooth.Peer?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var incoming by remember { mutableStateOf<List<VehicleTrip>?>(null) }
+    var tripTag by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
+    var distance by remember { mutableStateOf("") }
+    var fuel by remember { mutableStateOf("") }
+    var manualLabel by remember { mutableStateOf("") }
+    val trips = snapshot.vehicleTrips
+    val knownTags = (snapshot.entries.map { it.canonical.trip } + snapshot.budgets.map { it.trip }).filter { it.isNotBlank() }.distinct().sorted()
+    val allMeasured = trips.isNotEmpty() && trips.all { it.fuelMillilitres != null && it.fuelMillilitres > 0 }
+    val totalDistance = trips.sumOf { it.distanceMetres }
+    val totalFuel = trips.sumOf { it.fuelMillilitres ?: 0 }
+    fun fmt(n: Double) = String.format(Locale.ENGLISH, "%.1f", n)
+    Text("Vehicle & trips", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    Panel {
+        Text("DISTANCE LOGGED", color = muted, style = MaterialTheme.typography.labelMedium)
+        Text("${fmt(totalDistance / 1000.0)} km", style = MaterialTheme.typography.displaySmall, color = lime, fontWeight = FontWeight.Black)
+        Text("${trips.size} recorded journeys", color = muted)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Fuel used", color = muted)
+                Text(if (allMeasured) "${fmt(totalFuel / 1000.0)} L" else "—", style = MaterialTheme.typography.titleLarge)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Average efficiency", color = muted)
+                Text(if (allMeasured && totalFuel > 0 && totalDistance > 0) "${fmt(totalDistance.toDouble() / totalFuel)} km/L" else "—", style = MaterialTheme.typography.titleLarge)
+            }
+        }
+        if (!allMeasured) Text("Efficiency requires measured fuel for every included trip. No guessed OBD values.", color = muted)
+    }
+    Panel {
+        Text("LumaOS connection", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Sync completed journeys over secure Bluetooth from a paired LumaOS device with a compatible exporter. Pair in Android settings first.", color = muted)
+        if (!activity.canBluetooth()) Button(onClick = { activity.requestBluetooth() }, modifier = Modifier.fillMaxWidth()) { Text("Allow nearby devices") }
+        else {
+            OutlinedButton(onClick = {
+                peers = runCatching { VehicleBluetooth.peers(activity) }.getOrDefault(emptyList())
+                peer = null
+            }, enabled = !working, modifier = Modifier.fillMaxWidth()) { Text("Refresh paired devices") }
+            Choice("Device", listOf<VehicleBluetooth.Peer?>(null) + peers, peer, { it?.name ?: "Select paired LumaOS device" }) { peer = it }
+            Button(enabled = peer != null && !working, onClick = {
+                val selected = peer ?: return@Button
+                working = true; incoming = null; message = "Connecting to ${selected.name}…"
+                scope.launch {
+                    try {
+                        incoming = VehicleBluetooth.fetch(activity, selected.address)
+                        message = "${incoming?.size ?: 0} received. Verify before importing."
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { message = "No compatible LumaOS exporter responded. Check pairing and exporter version." }
+                    finally { working = false }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (working) "Connecting…" else "Fetch trips") }
+        }
+        incoming?.let { data ->
+            Text("${data.size} journeys · ${fmt(data.sumOf { it.distanceMetres } / 1000.0)} km", fontWeight = FontWeight.Bold)
+            Button(onClick = { if (save(data)) { incoming = null; message = "Imported without creating expenses." } },
+                enabled = data.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Confirm import") }
+            TextButton(onClick = { incoming = null }) { Text("Cancel") }
+        }
+        if (message.isNotBlank()) Text(message, color = cyan)
+    }
+    Panel {
+        Text("Trip expense analysis", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Choice("Ledger trip", listOf("") + knownTags, tripTag, { it.ifBlank { "Select a named expense trip" } }) { tripTag = it }
+        if (tripTag.isNotBlank()) {
+            val related = trips.filter { it.label == tripTag }
+            val km = related.sumOf { it.distanceMetres } / 1000.0
+            val currencies = snapshot.entries.filter { it.canonical.trip == tripTag }.map { it.canonical.currency }.distinct()
+            currencies.forEach { currency ->
+                val cost = Ledger.totals(snapshot, currency, tripTag).net
+                Text(money(cost, currency), color = lime, style = MaterialTheme.typography.headlineSmall)
+                Text(if (related.isNotEmpty() && km > 0) "${money((cost / km).toLong(), currency)} / km · ${fmt(km)} km matched" else "Assign matching trip labels to calculate cost/km", color = muted)
+            }
+            if (currencies.isEmpty()) Text("No expenses tagged to this trip.", color = muted)
+        }
+        Text("Mileage is measured telemetry; trip cost uses settled ledger expenses only, separately by currency.", color = muted)
+    }
+    Panel {
+        Text("Drive log", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+        OutlinedButton(onClick = { editing = !editing }, modifier = Modifier.fillMaxWidth()) { Text(if (editing) "Cancel" else "Add manual drive") }
+        if (editing) {
+            OutlinedTextField(manualLabel, { manualLabel = it.take(120) }, label = { Text("Ledger trip name (optional)") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(distance, { distance = it.take(14) }, label = { Text("Distance (km)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(fuel, { fuel = it.take(14) }, label = { Text("Fuel consumed (L, optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            Button(onClick = {
+                val new = runCatching {
+                    val now = System.currentTimeMillis()
+                    VehicleTrip(UUID.randomUUID().toString(), now, now, BigDecimal(distance).movePointRight(3).longValueExact(),
+                        fuel.takeIf { it.isNotBlank() }?.let { BigDecimal(it).movePointRight(3).longValueExact() }, manualLabel.trim(), "Manual")
+                }.getOrNull()
+                if (new == null) message = "Enter valid nonnegative distance and fuel."
+                else if (save(listOf(new))) { editing = false; distance = ""; fuel = ""; manualLabel = "" }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Save drive") }
+        }
+        if (trips.isEmpty()) Text("No journeys yet. Import LumaOS data or add actual measurements manually.", color = muted)
+        trips.take(50).forEach { t ->
+            HorizontalDivider(color = muted.copy(alpha = .2f))
+            Text(t.label.ifBlank { "Journey" }, fontWeight = FontWeight.SemiBold)
+            Text("${fmt(t.kilometre)} km · ${t.kilometresPerLitre?.let { "${fmt(it)} km/L" } ?: "Fuel unknown"} · ${t.source}", color = muted)
+            Text(java.time.Instant.ofEpochMilli(t.startedAt).atZone(ZoneId.systemDefault()).toLocalDate().toString(), color = muted)
+        }
+        if (trips.size > 50) Text("Showing the latest 50 of ${trips.size} drives.", color = muted)
     }
 }
