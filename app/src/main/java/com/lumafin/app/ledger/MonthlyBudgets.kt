@@ -13,6 +13,9 @@ data class CategoryBudget(val category:String,val currency:String,val limitMinor
 }
 data class BudgetProgress(val budget:CategoryBudget,val spent:Long){
     val fraction get()=spent.toDouble()/budget.limitMinor
+    val ringFraction get()=fraction.toFloat().coerceIn(0f,1f)
+    val remainingMinor get()=(budget.limitMinor-spent).coerceAtLeast(0L)
+    val overMinor get()=(spent-budget.limitMinor).coerceAtLeast(0L)
     val level:Int get()=when {
         spent>=budget.limitMinor -> 100
         BigInteger.valueOf(spent).multiply(BigInteger.valueOf(100))>=BigInteger.valueOf(budget.limitMinor).multiply(BigInteger.valueOf(80)) -> 80

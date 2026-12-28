@@ -7,6 +7,18 @@ import java.time.temporal.ChronoUnit
 import java.util.Currency
 import java.util.Locale
 
+enum class HistoryFilter(val label:String){
+    ALL("All"),PENDING("Pending"),PURCHASES("Expenses"),CARD_BILLS("Card bills"),REFUNDS("Returns"),MOVEMENT("Money movement"),FAILED("Failed");
+    fun matches(e:Evidence):Boolean=when(this){
+        ALL->true
+        PENDING->e.status==Status.PENDING
+        PURCHASES->e.kind.expense
+        CARD_BILLS->e.kind==Kind.CARD_SETTLEMENT
+        REFUNDS->e.kind.adjustment
+        MOVEMENT->!e.kind.expense&&!e.kind.adjustment&&e.kind!=Kind.INCOME&&e.kind!=Kind.UNKNOWN
+        FAILED->e.status==Status.FAILED
+    }
+}
 enum class Period(val label: String) { WEEK("7 days"), MONTH("30 days"), THIS_MONTH("This month"), ALL("All time") }
 data class DateRange(val start: LocalDate, val end: LocalDate) {
     init { require(!end.isBefore(start)) }
@@ -111,6 +123,25 @@ object Insights {
         val new = amount?.let { TripBudget(trip, currency, it) }
         return s.copy(budgets = s.budgets.filterNot { it.trip == trip && it.currency == currency } + listOfNotNull(new),
             activeTrip = s.activeTrip?.takeUnless { amount == null && it.trip == trip && it.currency == currency })
+    }
+
+    fun filteredHistory(s:Snapshot,query:String,filter:HistoryFilter):List<Entry> =
+        history(s,query,null,null).filter{filter.matches(it.canonical)}
+
+    /** Receipt text stays searchable after a linked transaction is corrected.
+     * Build one evidence index, then filter locally without interpreting a
+     * transaction type chip as receipt search text. */
+    fun receiptHistory(s:Snapshot,query:String):List<ReceiptCapture> {
+        val tokens=query.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter{it.isNotBlank()}
+        if(tokens.isEmpty())return s.receipts.sortedByDescending{it.capturedAt}
+        val linked=mutableMapOf<String,Evidence>()
+        s.entries.forEach{entry->entry.evidence.forEach{ev->linked[ev.key]=entry.canonical}}
+        return s.receipts.filter{capture->
+            val e=linked[capture.source.name+":"+capture.fingerprint]
+            val fields=listOf(capture.text,e?.party.orEmpty(),e?.category.orEmpty(),e?.kind?.label.orEmpty(),e?.trip.orEmpty(),e?.currency.orEmpty())
+                .map{it.lowercase(Locale.ROOT)}
+            tokens.all{token->fields.any{token in it}}
+        }.sortedByDescending{it.capturedAt}
     }
 
     /** History includes all statuses and kinds; no data is removed by a filter. */

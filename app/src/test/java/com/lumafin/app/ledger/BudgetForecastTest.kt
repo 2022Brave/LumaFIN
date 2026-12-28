@@ -29,6 +29,18 @@ class BudgetForecastTest {
         assertEquals(40000L,MonthlyBudgets.progress(refund,"INR",today,zone).single().spent)
         assertEquals(0L,MonthlyBudgets.progress(final,"INR",today.plusMonths(1),zone).single().spent)
     }
+    @Test fun budgetRingSaturatesWithoutLosingOverspend() {
+        val budget=CategoryBudget("Fuel","INR",50000)
+        val over=BudgetProgress(budget,75000)
+        assertEquals(1f,over.ringFraction,0f)
+        assertEquals(25000L,over.overMinor)
+        assertEquals(0L,over.remainingMinor)
+        val under=BudgetProgress(budget,12500)
+        assertEquals(.25f,under.ringFraction,0f)
+        assertEquals(37500L,under.remainingMinor)
+        assertEquals(0L,under.overMinor)
+        assertEquals(0f,BudgetProgress(budget,0).ringFraction,0f)
+    }
     @Test fun budgetDeletionAndIndependentCurrencies(){
         var s=MonthlyBudgets.save(Snapshot(),"Food","INR",50000)
         s=MonthlyBudgets.save(s,"Food","USD",6000)

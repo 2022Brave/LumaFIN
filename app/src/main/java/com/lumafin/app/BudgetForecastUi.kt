@@ -36,6 +36,9 @@ import java.time.format.DateTimeFormatter
             TextButton(onClick={editing=!editing;error=""}){Text(if(editing)"Close" else "Manage")}
         }
         if(progress.isEmpty())Text("Set a recurring monthly limit for any expense category.",color=muted)
+        BudgetFocus(progress,currency){p->
+            category=p.budget.category;limit=ReportRows.decimal(p.budget.limitMinor,currency);editing=true;error=""
+        }
         progress.forEach{p->
             val tint=if(p.level>=100)warm else if(p.level>=80)cyan else lime
             Row(verticalAlignment=Alignment.CenterVertically){
