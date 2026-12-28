@@ -103,7 +103,9 @@ class InsightsTest {
         assertEquals(listOf("wait"),Insights.filteredHistory(s,"",HistoryFilter.PENDING).map{it.id})
         assertEquals(listOf("failed"),Insights.filteredHistory(s,"",HistoryFilter.FAILED).map{it.id})
         assertEquals(listOf("returned"),Insights.filteredHistory(s,"",HistoryFilter.REFUNDS).map{it.id})
-        assertEquals(listOf("shop"),Insights.filteredHistory(s,"Pending Purchase",HistoryFilter.PURCHASES).map{it.id})
+        assertEquals(listOf("shop"),Insights.filteredHistory(s,"card bill",HistoryFilter.PURCHASES).map{it.id})
+        // Free text also searches status and type, so both are legitimate matches.
+        assertEquals(setOf("shop","wait"),Insights.filteredHistory(s,"Pending Purchase",HistoryFilter.PURCHASES).map{it.id}.toSet())
     }
     @Test fun receiptsSearchOriginalTextAndCorrectedLinkedMerchantIndependently() {
         val capture=ReceiptCapture("a".repeat(64),Source.RECEIPT,"Original OCR total 500","image/png",1000)
