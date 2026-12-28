@@ -60,10 +60,11 @@ import com.lumafin.app.update.UpdateEntry
     Card(colors=CardDefaults.cardColors(containerColor=surface)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("App updates",style=MaterialTheme.typography.titleLarge)
-            Text("Installed v0.8.0",color=muted)
+            Text("Installed v0.9.0",color=muted)
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.9.0 — Device lock, encrypted portable backup, category limits, private alerts, spending projections, adaptive refresh and experimental live CarLink.",color=muted)
             Text("v0.8.0 — Dashboard redesign, eight themes, animated charts, reference matching, category learning, trip tagging, export and edit history.",color=muted)
             Text("v0.7.0 — Auto receipt log & encrypted original, editable transactions, improved SMS capture, trip budgets in Vehicle, six themes and native motion.",color=muted)
             Text("v0.6.0 — New dashboard, analytics and navigation.",color=muted)
@@ -78,6 +79,7 @@ import com.lumafin.app.update.UpdateEntry
         }
         if(activity.exportStatus.isNotBlank()) Text(activity.exportStatus,color=cyan)
     }
+    ProtectionSettings(activity)
     Text("Privacy & storage",style=MaterialTheme.typography.titleLarge)
     Text("Transaction data and original receipt files are encrypted on this device. SMS bodies are not retained. Location is optional; no financial data is sent during update checks.",color=muted)
 }

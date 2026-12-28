@@ -1,0 +1,99 @@
+package com.lumafin.app
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.lumafin.app.ledger.*
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+@Composable internal fun MonthlyBudgetPanel(s:Snapshot,currency:String,today:LocalDate,save:(String,Long?)->Boolean){
+    val progress=remember(s,currency,today){MonthlyBudgets.progress(s,currency,today)}
+    var editing by remember(currency){mutableStateOf(false)}
+    val categories=remember(s,currency){ (listOf("Food","Fuel","Tolls","Parking","Stay","Shopping","Transport","Subscriptions","Fees","Other")+
+        s.entries.filter{it.canonical.currency==currency&&it.canonical.kind.expense}.map{it.canonical.category}+
+        progress.map{it.budget.category}).filter{it.isNotBlank()}.distinct().sorted()}
+    var category by remember(currency){mutableStateOf(categories.first())}
+    var limit by remember(currency){mutableStateOf("")}
+    var error by remember(currency){mutableStateOf("")}
+    Panel {
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                Text("Monthly budgets",style=MaterialTheme.typography.titleLarge)
+                Text(today.format(DateTimeFormatter.ofPattern("MMMM yyyy"))+" · "+currency,color=muted,style=MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick={editing=!editing;error=""}){Text(if(editing)"Close" else "Manage")}
+        }
+        if(progress.isEmpty())Text("Set a recurring monthly limit for any expense category.",color=muted)
+        progress.forEach{p->
+            val fill by animateFloatAsState(p.fraction.toFloat().coerceIn(0f,1f),tween(420,easing=LumaEase),label="Budget progress")
+            val tint=if(p.level>=100)warm else if(p.level>=80)cyan else lime
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text(p.budget.category,modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                Text(if(p.spent>p.budget.limitMinor)"Over limit" else if(p.level>=80)"Needs attention" else "Within limit",color=tint,style=MaterialTheme.typography.labelMedium)
+            }
+            LinearProgressIndicator(progress={fill},modifier=Modifier.fillMaxWidth().height(8.dp),color=tint,trackColor=raised)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text(money(p.spent,currency)+" / "+money(p.budget.limitMinor,currency),color=muted,style=MaterialTheme.typography.bodySmall,modifier=Modifier.weight(1f))
+                TextButton(onClick={category=p.budget.category;limit=ReportRows.decimal(p.budget.limitMinor,currency);editing=true}){Text("Edit")}
+            }
+        }
+        AnimatedVisibility(editing,enter=fadeIn()+expandVertically(tween(290,easing=LumaEase)),exit=fadeOut()+shrinkVertically()){
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Choice("Category",categories,category,{it}){selected->
+                    category=selected
+                    limit=progress.find{it.budget.category==selected}?.let{ReportRows.decimal(it.budget.limitMinor,currency)}.orEmpty()
+                    error=""
+                }
+                OutlinedTextField(limit,{limit=it.take(20);error=""},label={Text("Monthly limit ($currency)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth())
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Button(onClick={
+                        val amount=runCatching{SharedText.minor(limit,currency)}.getOrNull()
+                        if(amount==null)error="Enter a positive amount."
+                        else if(save(category,amount)){editing=false;error=""}
+                    },modifier=Modifier.weight(1f)){Text("Save limit")}
+                    OutlinedButton(enabled=progress.any{it.budget.category==category},onClick={if(save(category,null)){editing=false;limit="";error=""}},modifier=Modifier.weight(1f)){Text("Remove")}
+                }
+                if(error.isNotBlank())Text(error,color=warm)
+                Text("Limits reset each calendar month. Linked returns reduce the original purchase month; transfers are excluded.",color=muted,style=MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable internal fun ForecastPanel(s:Snapshot,currency:String,today:LocalDate){
+    val forecast=remember(s,currency,today){SpendingForecast.estimate(s,currency,today)}
+    Panel{
+        Text("Month-end projection",style=MaterialTheme.typography.titleLarge)
+        if(forecast==null){
+            Text("Not enough recorded spending history for a useful projection. Requires three prior months with regular spending and at least seven elapsed days this month.",color=muted,style=MaterialTheme.typography.bodySmall)
+        }else{
+            Text("Estimated net spending",color=muted,style=MaterialTheme.typography.labelLarge)
+            Text(money(forecast.expected,currency),style=MaterialTheme.typography.headlineMedium,color=lime)
+            Text("Observed pace scenarios",color=muted,style=MaterialTheme.typography.labelMedium)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Text(money(forecast.low,currency),style=MaterialTheme.typography.titleSmall)
+                Text(money(forecast.high,currency),style=MaterialTheme.typography.titleSmall)
+            }
+            val range=(forecast.high-forecast.low).coerceAtLeast(1L)
+            val marker by animateFloatAsState(((forecast.expected-forecast.low).toDouble()/range).toFloat().coerceIn(0f,1f),tween(500,easing=LumaEase),label="Forecast position")
+            BoxWithConstraints(Modifier.fillMaxWidth().height(18.dp),contentAlignment=Alignment.CenterStart){
+                Box(Modifier.fillMaxWidth().height(8.dp).background(raised,RoundedCornerShape(8.dp)))
+                Box(Modifier.offset(x=(maxWidth-14.dp)*marker).size(14.dp).background(lime,RoundedCornerShape(5.dp)))
+            }
+            Text("So far: "+money(forecast.recorded,currency)+" · ${forecast.remainingDays} days remaining.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Text("Estimate uses three complete recorded months and this month's pace. The range shows pace scenarios, not a confidence interval. Missing payments can change the result.",color=muted,style=MaterialTheme.typography.bodySmall)
+        }
+    }
+}

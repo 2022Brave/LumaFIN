@@ -1,6 +1,9 @@
 package com.lumafin.app
 
 import android.Manifest
+import android.view.MotionEvent
+import com.lumafin.app.storage.BackupArchive
+import com.lumafin.app.storage.BudgetAlerts
 import android.content.Intent
 import android.os.Bundle
 import android.os.Build
@@ -25,6 +28,7 @@ import androidx.compose.foundation.Image
 import java.time.LocalTime
 import java.time.Instant
 import com.lumafin.app.vehicle.VehicleBluetooth
+import com.lumafin.app.car.CarSyncPanel
 import kotlinx.coroutines.*
 
 import androidx.activity.ComponentActivity
@@ -86,6 +90,55 @@ internal fun money(minor: Long, code: String): String = NumberFormat.getCurrency
 private fun decimal(minor: Long, code: String) = BigDecimal.valueOf(minor, Currency.getInstance(code).defaultFractionDigits).toPlainString()
 
 class MainActivity : ComponentActivity() {
+    internal lateinit var protection:AppProtection
+        private set
+    internal lateinit var refresh:RefreshControl
+        private set
+    private var backupPassword:CharArray?=null
+    var backupBusy by mutableStateOf(false)
+        private set
+    var backupStatus by mutableStateOf("")
+        private set
+    private val backupSave=registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){ uri -> finishBackupPicker(uri,false) }
+    private val backupOpen=registerForActivityResult(ActivityResultContracts.OpenDocument()){ uri -> finishBackupPicker(uri,true) }
+    var budgetNotificationsEnabled by mutableStateOf(false)
+        private set
+    private val alertPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){
+        budgetNotificationsEnabled=BudgetAlerts.enabled(this)
+    }
+    fun configureBudgetAlerts(value:Boolean){
+        BudgetAlerts.setEnabled(this,value);budgetNotificationsEnabled=value
+        if(value&&Build.VERSION.SDK_INT>=33&&!BudgetAlerts.permitted(this))alertPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    fun chooseBackup(restore:Boolean,password:CharArray){
+        if(backupBusy || (protection.enabled&&!protection.unlocked)){password.fill('\u0000');return}
+        backupPassword?.fill('\u0000');backupPassword=password;backupBusy=true;backupStatus=""
+        try{
+            if(restore)backupOpen.launch(arrayOf("application/octet-stream","*/*"))
+            else backupSave.launch("LumaFIN-${LocalDate.now()}.lfinbackup")
+        }catch(_:Exception){backupPassword?.fill('\u0000');backupPassword=null;backupBusy=false;backupStatus="File picker unavailable."}
+    }
+    private fun finishBackupPicker(uri:Uri?,restore:Boolean){
+        val password=backupPassword;backupPassword=null
+        if(uri==null||password==null){password?.fill('\u0000');backupBusy=false;backupStatus=if(uri==null) "Cancelled." else "Session expired; choose the backup again.";return}
+        work.launch {
+            backupStatus=if(restore)"Authenticating archive and restoring…" else "Encrypting backup…"
+            try{
+                val count=withContext(Dispatchers.IO){
+                    if(restore)contentResolver.openInputStream(uri)?.use{BackupArchive.restore(this@MainActivity,store,it,password)}?:error("File unavailable")
+                    else {contentResolver.openOutputStream(uri,"w")?.use{BackupArchive.write(this@MainActivity,store,it,password)}?:error("File unavailable");0}
+                }
+                backupStatus=if(restore)"Restored $count transaction(s) and saved originals." else "Encrypted backup saved."
+                if(restore)smsRevision.intValue++
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){backupStatus=if(restore)"Restore not completed. Check passphrase, archive and that the ledger is empty. Existing ledger was not replaced." else "Backup failed. Remove the incomplete file and retry."}
+            finally{password.fill('\u0000');backupBusy=false}
+        }
+    }
+    override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+        if(event.actionMasked in setOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE))refresh.boost()
+        return super.dispatchTouchEvent(event)
+    }
     private val shared = mutableStateOf<SharedReceipt?>(null)
     private val importMessage = mutableStateOf("")
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -121,7 +174,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 31) bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
     }
     fun canBluetooth() = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-    override fun onDestroy() { work.cancel(); super.onDestroy() }
+    override fun onDestroy() { protection.destroy(); refresh.stop(); backupPassword?.fill('\u0000'); work.cancel(); super.onDestroy() }
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         smsRevision.intValue++
     }
@@ -182,18 +235,26 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        refresh.boost()
         smsRevision.intValue++
         bluetoothRevision.intValue++
         if (SmsIngress.settings(this).enabled && SmsIngress.canRead(this)) scanSms(2)
     }
+    override fun onPause() {
+        protection.lock();refresh.stop();super.onPause()
+    }
     override fun onStop() {
+        protection.lock(); refresh.stop()
         SmsIngress.removeListener(smsListener)
         PaymentNotifications.removeListener(smsListener)
         super.onStop()
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        protection=AppProtection(this); refresh=RefreshControl(this)
         enableEdgeToEdge()
+        protection.configureWindow()
+        budgetNotificationsEnabled=BudgetAlerts.enabled(this)
         store = SecureStore(this)
         if (savedInstanceState == null) acceptIntent(intent)
         val initial = runCatching { store.load() }
@@ -208,7 +269,8 @@ class MainActivity : ComponentActivity() {
                 outline = outline, outlineVariant = outline, secondaryContainer = androidx.compose.ui.graphics.lerp(surface,lime,.20f),
                 onSecondaryContainer = lime, surfaceContainer = raised, surfaceContainerHigh = raised
             ), typography = FinanceTypography, shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp))) {
-                if (initial.isFailure) {
+                if(protection.enabled&&!protection.unlocked) LockedScreen(protection)
+                else if (initial.isFailure) {
                     Surface(Modifier.fillMaxSize()) {
                         Box(Modifier.safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -262,6 +324,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                        requestSms: (String,Boolean) -> Unit, stopSms: (String) -> Unit, scanSms: (Int) -> Unit) {
     var snapshot by remember { mutableStateOf(initial) }
     var page by remember { mutableStateOf(Page.HOME) }
+    var liveVehicle by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
     var draftText by remember { mutableStateOf<SharedReceipt?>(null) }
     var correction by remember { mutableStateOf<Review?>(null) }
@@ -395,6 +458,12 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     }, onEdit = { item -> editingEntry=item; correction=null; editingCapture=null; draftText=null; page=Page.ADD })
                     SpendingDashboard(report, selectedCurrency)
                     MonthlyInsights(snapshot, selectedCurrency, selectedTrip, day)
+                    if(selectedTrip==null) {
+                        MonthlyBudgetPanel(snapshot,selectedCurrency,day) { category,amount ->
+                            persist { latest -> Result(MonthlyBudgets.save(latest,category,selectedCurrency,amount),Outcome.ADDED,if(amount==null)"Monthly limit removed" else "Monthly limit saved") }
+                        }
+                        ForecastPanel(snapshot,selectedCurrency,day)
+                    }
 
                 }
                 Page.HISTORY -> {
@@ -464,11 +533,20 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                             Result(ActiveTrips.start(latest,trip,selectedCurrency,System.currentTimeMillis(),days),Outcome.ADDED,"Trip capture started.")
                         } } },
                         stop={ persist { Result(ActiveTrips.stop(it),Outcome.ADDED,"Trip capture stopped.") } })
-                    VehiclePanel(snapshot, activity, bluetoothRevision,
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = liveVehicle, onClick = { liveVehicle = true }, label = { Text("Live car link · test") }, modifier = Modifier.weight(1f))
+                        FilterChip(selected = !liveVehicle, onClick = { liveVehicle = false }, label = { Text("Completed trips") }, modifier = Modifier.weight(1f))
+                    }
+                    if (liveVehicle) CarSyncPanel(store, snapshot)
+                    else VehiclePanel(snapshot, activity, bluetoothRevision,
                     save = { incoming ->
-                        persist { latest ->
-                            Result(latest.copy(vehicleTrips = VehicleTrips.merge(latest.vehicleTrips, incoming)), Outcome.ADDED, "Vehicle trips saved; balances unchanged.")
+                        var overlaps = false
+                        val ok = persist { latest ->
+                            overlaps = incoming.any { candidate -> latest.carTrips.any { live -> overlapsRecordedJourney(candidate, live) } }
+                            if (overlaps) Result(latest, Outcome.REVIEW, "Import not saved: a completed journey overlaps a live recording. Verify which log to keep.")
+                            else Result(latest.copy(vehicleTrips = VehicleTrips.merge(latest.vehicleTrips, incoming)), Outcome.ADDED, "Vehicle trips saved; balances unchanged.")
                         }
+                        ok && !overlaps
                     }, rename = { id, label ->
                         persist { latest ->
                             val updated = latest.vehicleTrips.map { if (it.id == id) it.copy(label = label.trim()) else it }
@@ -508,7 +586,7 @@ internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(surface).border(1.dp,outline,RoundedCornerShape(24.dp)).animateContentSize(tween(260)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 @Composable
-private fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -> String, onChange: (T) -> Unit) {
+internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -> String, onChange: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Column {
         Text(label, color = muted, style = MaterialTheme.typography.labelMedium)
@@ -933,7 +1011,9 @@ private fun DailyHeatmap(report: InsightReport, currency: String) {
         Text("${days.first().day.format(dateLabel)} – ${days.last().day.format(dateLabel)}", color = muted)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
-                Text(money(selected.minor, currency), color = lime, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                AnimatedContent(targetState=money(selected.minor,currency),transitionSpec={fadeIn(tween(170)) togetherWith fadeOut(tween(100))},label="Selected calendar amount") {
+                    Text(it,color=lime,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                }
                 Text(selected.day.format(dateLabel), color = muted)
             }
             Column(horizontalAlignment = Alignment.End) {
@@ -945,9 +1025,11 @@ private fun DailyHeatmap(report: InsightReport, currency: String) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 week.forEach { day ->
                     val fraction = (day.minor.toDouble() / max).toFloat().coerceIn(0f, 1f)
-                    val color = if (day.minor == 0L) Color(0xFF293443)
-                        else androidx.compose.ui.graphics.lerp(Color(0xFF364A37), lime, fraction)
-                    Box(Modifier.weight(1f).height(43.dp).clip(RoundedCornerShape(9.dp)).background(color).border(if(selected == day) 2.dp else 0.dp, if(selected == day) ivory else Color.Transparent,RoundedCornerShape(9.dp))
+                    val targetColor = if (day.minor == 0L) raised
+                        else androidx.compose.ui.graphics.lerp(raised, lime, fraction)
+                    val color by animateColorAsState(targetColor,tween(260,easing=LumaEase),label="Calendar intensity")
+                    val selectionColor by animateColorAsState(if(selected==day) ivory else Color.Transparent,tween(160,easing=LumaEase),label="Selected day")
+                    Box(Modifier.weight(1f).height(43.dp).clip(RoundedCornerShape(9.dp)).background(color).border(2.dp,selectionColor,RoundedCornerShape(9.dp))
                         .clickable { selected = day }.semantics { contentDescription = "${day.day}: ${money(day.minor, currency)}" },
                         contentAlignment = Alignment.Center) {
                         Text(day.day.dayOfMonth.toString(), color = if (fraction > .5f) background else Color.White,
@@ -1161,8 +1243,8 @@ private fun VehiclePanel(snapshot: Snapshot, activity: MainActivity, revision: I
         if (!allMeasured) Text("Efficiency requires measured fuel for every included trip. No guessed OBD values.", color = muted)
     }
     Panel {
-        Text("LumaOS connection", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Sync completed journeys over secure Bluetooth from a paired LumaOS device with a compatible exporter. Pair in Android settings first.", color = muted)
+        Text("Completed journey sync", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Sync completed journeys over secure Bluetooth from a paired LumaOS device with a compatible exporter. Pair in Android settings first. Do not also import a journey recorded live.", color = muted)
         if (!activity.canBluetooth()) Button(onClick = { activity.requestBluetooth() }, modifier = Modifier.fillMaxWidth()) { Text("Allow nearby devices") }
         else {
             OutlinedButton(onClick = {

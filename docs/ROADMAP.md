@@ -31,3 +31,15 @@ No cloud telemetry, uploaded financial data or paid SDK without an explicit deci
 - Named-trip fuel snapshot export with user confirmation, refund-aware totals, no non-fuel data;
   v1 read-only trip pull remains supported. LumaOS companion v2 exporter is required.
 - Manual linking of imported journey to ledger trip. Physical testing and background/internet sync remain pending.
+
+## Reconciled v0.5.1 candidate
+- Incorporate the existing PIN-authenticated live car-link implementation for LumaOS PR #81,
+  keeping v0.5.0 notification capture, receipt hints, fuel quantity, spending calendar and trip labels.
+- Explicit optional per-session INR fuel sharing; read-only OBD is the default.
+- Completed trip pull remains separate, with overlap protection against live recordings.
+- Do not merge until Android CI passes; still requires LumaOS releases and on-device validation.
+
+## v0.6.1 integration candidate
+- Reconcile the v0.6.0 design overhaul and receipt parser improvements with the existing live
+  car link branch. Preserve application identity and all live/completed journey safeguards.
+- Require successful CI and paired-device testing before production publication.

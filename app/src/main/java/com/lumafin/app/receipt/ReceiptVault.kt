@@ -31,6 +31,9 @@ object ReceiptVault {
         require(bytes.size in 1..20*1024*1024)
         val target=file(context,fingerprint)
         if(target.baseFile.exists()) return
+        writeEncrypted(target,fingerprint,bytes)
+    }
+    private fun writeEncrypted(target:AtomicFile,fingerprint:String,bytes:ByteArray) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE,key()); updateAAD(fingerprint.toByteArray()) }
         val stream=target.startWrite()
         try { stream.write(cipher.iv + cipher.doFinal(bytes)); target.finishWrite(stream) }
@@ -44,4 +47,30 @@ object ReceiptVault {
         }
         return cipher.doFinal(raw.copyOfRange(12,raw.size))
     }
+    /** Restore stages encrypted originals in a separate private directory.
+     * Only publish after the full archive authenticates and the ledger is empty. */
+    class RestoreStage(private val context:Context):AutoCloseable {
+        private val dir=File(context.noBackupFilesDir,"restore-"+java.util.UUID.randomUUID()).apply { check(mkdir()) }
+        private val fingerprints=mutableListOf<String>()
+        fun add(fingerprint:String,bytes:ByteArray) {
+            require(fingerprint.matches(Regex("[a-f0-9]{64}")) && fingerprint !in fingerprints)
+            require(bytes.size in 1..20*1024*1024)
+            require(com.lumafin.app.ledger.ReceiptParser.fingerprint(bytes)==fingerprint){"Receipt fingerprint mismatch"}
+            writeEncrypted(AtomicFile(File(dir,"$fingerprint.enc")),fingerprint,bytes)
+            fingerprints.add(fingerprint)
+        }
+        fun publish() = synchronized(ReceiptVault) {
+            for(fingerprint in fingerprints) {
+                val target=file(context,fingerprint)
+                val source=File(dir,"$fingerprint.enc")
+                if(target.baseFile.exists()) {
+                    val current=read(context,fingerprint)
+                    try{require(com.lumafin.app.ledger.ReceiptParser.fingerprint(current)==fingerprint){"Existing receipt differs"}}
+                    finally{current.fill(0)}
+                } else check(source.renameTo(target.baseFile)){"Could not restore receipt"}
+            }
+        }
+        override fun close(){dir.deleteRecursively()}
+    }
+
 }

@@ -7,6 +7,7 @@ import android.util.AtomicFile
 import com.lumafin.app.ledger.*
 import com.lumafin.app.ledger.Result
 import com.lumafin.app.vehicle.VehicleCodec
+import com.luma.shared.carlink.TripTotals
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -17,6 +18,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class SecureStore(context: Context) {
+    private val app=context.applicationContext
     private val file = AtomicFile(File(context.noBackupFilesDir, "ledger-v1.enc"))
     // Legacy on-disk cryptographic identifiers are deliberately stable across the rebrand.
     private val alias = "lumastats-ledger-aes-v1"
@@ -26,8 +28,19 @@ class SecureStore(context: Context) {
     fun transact(change: (Snapshot) -> Result): Result = synchronized(lock) {
         val before = load()
         val result = change(before)
-        if (result.snapshot != before) save(result.snapshot)
+        if (result.snapshot != before) {
+            save(result.snapshot)
+            // A notification failure must never turn an already committed transaction into a reported failure.
+            runCatching { BudgetAlerts.onChange(app,before,result.snapshot) }
+        }
         result
+    }
+    /** Restore cannot replace an existing ledger, even if capture raced with the restore.
+     * Install originals immediately before atomically publishing authenticated metadata. */
+    fun restoreEmpty(snapshot:Snapshot, publishOriginals:()->Unit) = synchronized(lock) {
+        require(load()==Snapshot()){"Restore requires an empty ledger; existing data is untouched"}
+        publishOriginals()
+        save(snapshot.copy(activeTrip=null))
     }
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -89,6 +102,9 @@ object SnapshotJson {
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)
+        put("categoryBudgets",JSONArray().apply { s.categoryBudgets.forEach { b -> put(JSONObject().apply {
+            put("category",b.category); put("currency",b.currency); put("limitMinor",b.limitMinor)
+        }) } })
         s.activeTrip?.let { t -> put("activeTrip", JSONObject().apply {
             put("trip", t.trip); put("currency", t.currency); put("startedAt", t.startedAt); put("endsAt", t.endsAt)
         }) }
@@ -99,6 +115,17 @@ object SnapshotJson {
                 put("latitude",l.latitude); put("longitude",l.longitude); put("accuracy",l.accuracyMetres.toDouble()); put("observedAt",l.observedAt)
             }) }
         }) } })
+        put("carTrips", JSONArray().apply { s.carTrips.forEach { trip ->
+            require(trip.valid())
+            put(JSONObject().apply {
+                put("id", trip.id); put("startedMs", trip.startedMs); put("endedMs", trip.endedMs)
+                put("priceMinor", trip.priceMinor ?: JSONObject.NULL); put("label", trip.label)
+                val t = trip.totals
+                put("durationMs", t.durationMs); put("speedCoverageMs", t.speedCoverageMs); put("fuelCoverageMs", t.fuelCoverageMs)
+                put("commonCoverageMs", t.commonCoverageMs); put("distanceKm", t.distanceKm); put("fuelLitres", t.fuelLitres)
+                put("commonKm", t.commonKm); put("commonLitres", t.commonLitres)
+            })
+        } })
         put("vehicleTrips", JSONArray().apply { s.vehicleTrips.forEach { put(VehicleCodec.encode(it)) } })
         put("entries", JSONArray().apply { s.entries.forEach { e -> put(JSONObject().apply {
             put("id", e.id); put("canonical", evidence(e.canonical))
@@ -138,7 +165,17 @@ object SnapshotJson {
                     r.getLong("capturedAt"),if(r.isNull("paymentAt")) null else r.getLong("paymentAt"),
                     r.optJSONObject("location")?.let { l -> CaptureLocation(l.getDouble("latitude"),l.getDouble("longitude"),l.getDouble("accuracy").toFloat(),l.getLong("observedAt")) })
             },
-            activeTrip = j.optJSONObject("activeTrip")?.let { t -> ActiveTrip(t.getString("trip"), t.getString("currency"), t.getLong("startedAt"), t.getLong("endsAt")) }
+            carTrips = (j.optJSONArray("carTrips") ?: JSONArray()).objects {
+                RecordedCarTrip(it.getString("id"), it.getLong("startedMs"), it.getLong("endedMs"),
+                    if (it.isNull("priceMinor")) null else it.getLong("priceMinor"),
+                    TripTotals(it.getLong("durationMs"), it.getLong("speedCoverageMs"), it.getLong("fuelCoverageMs"),
+                        it.getLong("commonCoverageMs"), it.getDouble("distanceKm"), it.getDouble("fuelLitres"), it.getDouble("commonKm"), it.getDouble("commonLitres")),
+                    it.optString("label", "")).also { trip -> require(trip.valid()) }
+            },
+            activeTrip = j.optJSONObject("activeTrip")?.let { t -> ActiveTrip(t.getString("trip"), t.getString("currency"), t.getLong("startedAt"), t.getLong("endsAt")) },
+            categoryBudgets = (j.optJSONArray("categoryBudgets") ?: JSONArray()).objects { b ->
+                CategoryBudget(b.getString("category"),b.getString("currency"),b.getLong("limitMinor"))
+            }
         )
     }
 }
