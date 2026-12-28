@@ -38,7 +38,12 @@ private val labels=mapOf(
     0x5E to ("Fuel rate" to "L/h"),0x0A to ("Fuel pressure" to "kPa"),0x1F to ("Engine runtime" to "s"),
     0x21 to ("Distance with MIL on" to "km"),0x23 to ("Fuel rail pressure" to "kPa"),0x31 to ("Distance since codes cleared" to "km"),
     0x3C to ("Catalyst temperature" to "°C"),0x45 to ("Relative throttle" to "%"),0x49 to ("Accelerator pedal D" to "%"),
-    0x4A to ("Accelerator pedal E" to "%"),0x52 to ("Ethanol" to "%"),0x5B to ("Hybrid battery remaining life" to "%")
+    0x4A to ("Accelerator pedal E" to "%"),0x52 to ("Ethanol" to "%"),0x5B to ("Hybrid battery remaining life" to "%"),
+    0x08 to ("Short fuel trim 2" to "%"),0x09 to ("Long fuel trim 2" to "%"),0x2C to ("Commanded EGR" to "%"),
+    0x2D to ("EGR error" to "%"),0x2E to ("Commanded purge" to "%"),0x30 to ("Warm-ups since codes cleared" to "count"),
+    0x43 to ("Absolute load" to "%"),0x44 to ("Commanded equivalence ratio" to "ratio"),0x4C to ("Commanded throttle" to "%"),
+    0x4D to ("Time with MIL on" to "min"),0x4E to ("Time since codes cleared" to "min"),0x59 to ("Absolute rail pressure" to "kPa"),
+    0x5A to ("Relative accelerator" to "%"),0x61 to ("Driver demand torque" to "%"),0x62 to ("Actual engine torque" to "%"),0x63 to ("Reference torque" to "Nm")
 )
 private fun fmt(v:Double?)=v?.let{String.format(Locale.getDefault(),"%.2f",it)}?:"—"
 private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).movePointRight(2).longValueExact().takeIf{it in 1..100000}}.getOrNull()
@@ -126,7 +131,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
             val minor=Ledger.totals(snapshot,currency,tag).net
             val divisor=java.math.BigDecimal.TEN.pow(java.util.Currency.getInstance(currency).defaultFractionDigits)
             val cost=java.math.BigDecimal.valueOf(minor).divide(divisor).toDouble()
-            Text("$currency ${fmt(cost)} confirmed net spending"+if(km>0&&duration>0&&covered==duration)" · ${fmt(cost/km)} $currency/km" else " · cost/km requires complete speed coverage")
+            Text("$currency ${fmt(cost)} confirmed net spending"+if(km>0&&duration>0&&covered.toDouble()/duration>=0.95)" · ${fmt(cost/km)} $currency/observed km (${covered*100/duration}% coverage)" else " · cost/km needs at least 95% speed coverage")
         }
     }
     trips.sortedByDescending{it.startedMs}.take(30).forEach{trip->
