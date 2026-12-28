@@ -54,6 +54,8 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     var revision by remember{mutableIntStateOf(0)}
     var selected by remember{mutableStateOf("")}
     var code by remember{mutableStateOf("")}
+    var shareFuel by remember{mutableStateOf(false)}
+    var confirmShare by remember{mutableStateOf(false)}
     var litrePrice by remember{mutableStateOf("")}
     var tripLabel by remember{mutableStateOf("")}
     var tagExpanded by remember{mutableStateOf(false)}
@@ -71,7 +73,11 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     Text(state.detail,color=MaterialTheme.colorScheme.primary)
     if(!state.running){
         Text("Park first. In LumaOS, open Vehicle → Vehicle hub → LumaFIN, select this phone and start sync. Choose the paired head unit below and enter its code.")
-        Text("Connecting shares the latest 200 confirmed INR Fuel purchases (net of linked refunds). No SMS, accounts, merchants or unrelated transactions are transmitted.")
+        Text("Read-only OBD is available without sharing spending. Opt in below to sync the latest 200 confirmed INR fuel purchases, net of linked refunds. No SMS, account, merchant or other spending data is transmitted.")
+        Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+            Checkbox(checked=shareFuel,onCheckedChange={shareFuel=it})
+            Text("Share confirmed INR fuel purchases during this session",modifier=Modifier.weight(1f))
+        }
         if(!CarPeers.permitted(context)&&Build.VERSION.SDK_INT>=31)Button(onClick={permission.launch(Manifest.permission.BLUETOOTH_CONNECT)}){Text("Allow Nearby devices")}
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             OutlinedButton(onClick={runCatching{context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))}}){Text("Pair head unit")}
@@ -80,8 +86,13 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
         peers.forEach{p->FilterChip(selected=selected==p.address,onClick={selected=p.address},label={Text(p.name)})}
         OutlinedTextField(code,{code=it.filter{c->c in '0'..'9'}.take(6)},label={Text("LumaOS pairing code")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
         Button(enabled=CarPeers.permitted(context)&&peers.any{it.address==selected}&&code.length==6,onClick={
-            message=if(CarSync.connect(context,selected,code)){code="";""} else "Connection could not start"
-        },modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text("Connect & sync fuel")}
+            if(shareFuel)confirmShare=true
+            else message=if(CarSync.connect(context,selected,code,false)){code="";""} else "Connection could not start"
+        },modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(shareFuel)"Review fuel sharing & connect" else "Connect read-only OBD")}
+        if(confirmShare)AlertDialog(onDismissRequest={confirmShare=false},title={Text("Share confirmed fuel payments?")},
+            text={Text("The selected LumaOS device will receive the latest eligible INR fuel purchases and updated net amounts while this connection is active. Disconnect to stop sharing.")},
+            confirmButton={Button(onClick={confirmShare=false;message=if(CarSync.connect(context,selected,code,true)){code="";""}else"Connection could not start"}){Text("Confirm & connect")}},
+            dismissButton={TextButton(onClick={confirmShare=false}){Text("Cancel")}})
     }else{
         state.fuelSent?.let{Text("Synced $it of ${state.fuelTotal?:it} eligible fuel payments")}
         Button(onClick={CarSync.disconnect(context)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Disconnect & finish trip")}

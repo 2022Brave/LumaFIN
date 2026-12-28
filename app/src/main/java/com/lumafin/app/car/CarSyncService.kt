@@ -30,9 +30,9 @@ object CarSync{
     val state=mutable.asStateFlow()
     internal val commands=AtomicReference<TripCommand?>(null)
     @Volatile internal var owner:CarSyncService?=null
-    fun connect(c:Context,peer:String,code:String)=runCatching{
+    fun connect(c:Context,peer:String,code:String,shareFuel:Boolean=false)=runCatching{
         require(!state.value.running&&CarPeers.permitted(c)&&CarPeers.list(c).any{it.address==peer}&&code.matches(Regex("[0-9]{6}")))
-        ContextCompat.startForegroundService(c,Intent(c,CarSyncService::class.java).putExtra("peer",peer).putExtra("code",code));true
+        ContextCompat.startForegroundService(c,Intent(c,CarSyncService::class.java).putExtra("peer",peer).putExtra("code",code).putExtra("shareFuel",shareFuel));true
     }.getOrDefault(false)
     fun disconnect(c:Context){c.stopService(Intent(c,CarSyncService::class.java))}
     fun startTrip(priceMinor:Long?,label:String)=state.value.connected&&!state.value.recording&&(priceMinor==null||priceMinor in 1..100000)&&commands.compareAndSet(null,TripCommand.Start(priceMinor,label.trim().take(120)))
@@ -50,13 +50,14 @@ class CarSyncService:Service(){
         if(worker!=null)return START_NOT_STICKY
         val peer=intent?.getStringExtra("peer").orEmpty()
         val code=intent?.getStringExtra("code").orEmpty()
+        val shareFuel=intent?.getBooleanExtra("shareFuel",false)==true
         if(!CarPeers.permitted(this)||peer.isBlank()||!code.matches(Regex("[0-9]{6}"))){stopSelf();return START_NOT_STICKY}
         try{
             getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("car-sync","Car data sync",NotificationManager.IMPORTANCE_LOW))
             val open=PendingIntent.getActivity(this,530,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val stop=PendingIntent.getService(this,531,Intent(this,CarSyncService::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE)
             val notification=Notification.Builder(this,"car-sync").setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("LumaFIN · car sync").setContentText("Fuel payments and read-only OBD data · tap to manage")
+                .setContentTitle("LumaFIN · car sync").setContentText(if(shareFuel)"Fuel payments and read-only OBD data · tap to manage" else "Read-only OBD data · tap to manage")
                 .setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
             if(Build.VERSION.SDK_INT>=29)startForeground(530,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)else startForeground(530,notification)
         }catch(_:Exception){CarSync.mutable.value=ClientCarState(detail="Could not start sync; check Nearby devices permissions.");stopSelf();return START_NOT_STICKY}
@@ -79,6 +80,7 @@ class CarSyncService:Service(){
                 val saved=if(record.valid()&&(totals.speedCoverageMs>0||totals.fuelCoverageMs>0))runCatching{
                     store.transact{latest->
                         require(latest.carTrips.size<5000){"Trip history full"}
+                        require(latest.vehicleTrips.none{overlapsRecordedJourney(it,record)}){"Overlaps a completed journey"}
                         Result(latest.copy(carTrips=latest.carTrips+record),Outcome.ADDED,"Car trip saved")
                     };true
                 }.getOrDefault(false) else false
@@ -91,11 +93,11 @@ class CarSyncService:Service(){
                 val input=DataInputStream(socket.inputStream);val output=DataOutputStream(socket.outputStream)
                 link.deadline(10000){CarLinkProtocol.write(output,CarLinkProtocol.Hello(code));require(CarLinkProtocol.read(input)==CarLinkProtocol.Ready)}
                 if(stopping)return@Thread
-                update(current.copy(connected=true,detail="Connected · checking fuel payments"))
+                update(current.copy(connected=true,detail=if(shareFuel)"Connected · checking fuel payments" else "Connected · read-only OBD"))
                 var lastSent:FuelBatch?=null;var pending:FuelBatch?=null;var nextLoad=0L
                 while(!stopping){
                     val now=SystemClock.elapsedRealtime()
-                    if(now>=nextLoad){
+                    if(shareFuel&&now>=nextLoad){
                         // Never replace the head-unit snapshot with empty data after a ledger read failure.
                         val next=runCatching{exportCarFuel(store.load())}.getOrNull()
                         if(next!=null&&next!=lastSent)pending=next

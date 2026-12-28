@@ -36,3 +36,9 @@ data class RecordedCarTrip(val id:String=UUID.randomUUID().toString(),val starte
             label.length<=120&&t.commonKm<=t.distanceKm+0.000001&&t.commonLitres<=t.fuelLitres+0.000001
     }
 }
+
+
+/** Completed exporter and live recorder may describe the same drive. Half-open
+ * time windows distinguish adjacent drives; overlap is quarantined rather than summed. */
+fun overlapsRecordedJourney(completed: VehicleTrip, live: RecordedCarTrip): Boolean =
+    completed.source == "LumaOS" && completed.startedAt < live.endedMs && live.startedMs < completed.endedAt

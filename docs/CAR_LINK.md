@@ -12,3 +12,11 @@ Both apps use identical bounded version-1 frames and a dedicated UUID. Only the 
 
 ## Validation
 Unit tests cover framing, invalid frames, fuel eligibility/refunds, and trip integration with missing readings or gaps. On real devices verify pairing, wrong code, disconnect, repeated sync, empty snapshot, stale readings, Bluetooth media in parallel, scanner direct/relay, and no external-screen takeover. Confirm actual scanner PIDs with the vehicle; do not infer unsupported values.
+
+## Reconciled v0.5.1
+The live PIN-authenticated connection is the selected two-way protocol shared with LumaOS PR #81.
+Fuel transmission is **off by default**. Enabling it and confirming explicitly authorizes the latest
+200 confirmed INR fuel purchases for the active session; read-only OBD works without sharing any
+spending. The separate completed-journey importer uses the earlier v1 pull, and the app checks
+overlap against locally recorded live trips before saving. The named-trip v2 fuel snapshot prototype
+in v0.5.0 is not the current live protocol and is not exposed in this reconciled UI.

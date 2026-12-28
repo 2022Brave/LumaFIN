@@ -6,8 +6,8 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import com.lumafin.app.ledger.*
 import com.lumafin.app.ledger.Result
-import com.luma.shared.carlink.TripTotals
 import com.lumafin.app.vehicle.VehicleCodec
+import com.luma.shared.carlink.TripTotals
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -79,27 +79,28 @@ object SnapshotJson {
         put("minor", e.minor); put("currency", e.currency); put("party", e.party); put("account", e.account)
         put("epochMillis", e.epochMillis); put("status", e.status.name); put("reference", e.reference)
         put("originalId", e.originalId ?: JSONObject.NULL); put("trip", e.trip); put("category", e.category)
+        put("fuelPurchasedMillilitres", e.fuelPurchasedMillilitres ?: JSONObject.NULL)
     }
     private fun readEvidence(j: JSONObject) = Evidence(
         Source.valueOf(j.getString("source")), j.getString("sourceId"), Kind.valueOf(j.getString("kind")),
         j.getLong("minor"), j.getString("currency"), j.getString("party"), j.getString("account"),
         j.getLong("epochMillis"), Status.valueOf(j.getString("status")), j.getString("reference"),
-        if (j.isNull("originalId")) null else j.getString("originalId"), j.getString("trip"), j.getString("category")
+        if (j.isNull("originalId")) null else j.getString("originalId"), j.getString("trip"), j.getString("category"),
+        if (j.isNull("fuelPurchasedMillilitres")) null else j.getLong("fuelPurchasedMillilitres")
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)
         put("carTrips", JSONArray().apply { s.carTrips.forEach { trip ->
             require(trip.valid())
             put(JSONObject().apply {
-                put("id",trip.id);put("startedMs",trip.startedMs);put("endedMs",trip.endedMs)
-                put("priceMinor",trip.priceMinor ?: JSONObject.NULL);put("label",trip.label)
-                val t=trip.totals
-                put("durationMs",t.durationMs);put("speedCoverageMs",t.speedCoverageMs);put("fuelCoverageMs",t.fuelCoverageMs)
-                put("commonCoverageMs",t.commonCoverageMs);put("distanceKm",t.distanceKm);put("fuelLitres",t.fuelLitres)
-                put("commonKm",t.commonKm);put("commonLitres",t.commonLitres)
+                put("id", trip.id); put("startedMs", trip.startedMs); put("endedMs", trip.endedMs)
+                put("priceMinor", trip.priceMinor ?: JSONObject.NULL); put("label", trip.label)
+                val t = trip.totals
+                put("durationMs", t.durationMs); put("speedCoverageMs", t.speedCoverageMs); put("fuelCoverageMs", t.fuelCoverageMs)
+                put("commonCoverageMs", t.commonCoverageMs); put("distanceKm", t.distanceKm); put("fuelLitres", t.fuelLitres)
+                put("commonKm", t.commonKm); put("commonLitres", t.commonLitres)
             })
         } })
-
         put("vehicleTrips", JSONArray().apply { s.vehicleTrips.forEach { put(VehicleCodec.encode(it)) } })
         put("entries", JSONArray().apply { s.entries.forEach { e -> put(JSONObject().apply {
             put("id", e.id); put("canonical", evidence(e.canonical))
@@ -129,11 +130,11 @@ object SnapshotJson {
             },
             (j.optJSONArray("vehicleTrips") ?: JSONArray()).objects { VehicleCodec.decode(it) },
             (j.optJSONArray("carTrips") ?: JSONArray()).objects {
-                RecordedCarTrip(it.getString("id"),it.getLong("startedMs"),it.getLong("endedMs"),
-                    if(it.isNull("priceMinor"))null else it.getLong("priceMinor"),
-                    TripTotals(it.getLong("durationMs"),it.getLong("speedCoverageMs"),it.getLong("fuelCoverageMs"),
-                        it.getLong("commonCoverageMs"),it.getDouble("distanceKm"),it.getDouble("fuelLitres"),it.getDouble("commonKm"),it.getDouble("commonLitres")),it.optString("label",""))
-                    .also{trip->require(trip.valid())}
+                RecordedCarTrip(it.getString("id"), it.getLong("startedMs"), it.getLong("endedMs"),
+                    if (it.isNull("priceMinor")) null else it.getLong("priceMinor"),
+                    TripTotals(it.getLong("durationMs"), it.getLong("speedCoverageMs"), it.getLong("fuelCoverageMs"),
+                        it.getLong("commonCoverageMs"), it.getDouble("distanceKm"), it.getDouble("fuelLitres"), it.getDouble("commonKm"), it.getDouble("commonLitres")),
+                    it.optString("label", "")).also { trip -> require(trip.valid()) }
             }
         )
     }
