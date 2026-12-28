@@ -21,6 +21,34 @@ class AutomaticCaptureTest {
         assertEquals(Outcome.DUPLICATE,Ledger.captureReceipt(r.snapshot,c).outcome)
         assertEquals(1,r.snapshot.receipts.size)
     }
+    @Test fun batchReceiptOutcomesDoNotDoubleCountOrAbandonValidItems() {
+        var s=Snapshot()
+        val original=capture()
+        val recorded=Ledger.captureReceipt(s,original)
+        s=recorded.snapshot
+        assertEquals(Outcome.ADDED,recorded.outcome)
+        val duplicate=Ledger.captureReceipt(s,original)
+        s=duplicate.snapshot
+        assertEquals(Outcome.DUPLICATE,duplicate.outcome)
+        val unclear=Ledger.captureReceipt(s,capture("Unclear image"))
+        s=unclear.snapshot
+        assertEquals(Outcome.REVIEW,unclear.outcome)
+        // An unreadable original is still saved for correction; an invalid
+        // document fails at ingestion and never changes the ledger.
+        val counts=ReceiptBatchCounts().add(ReceiptImportOutcome.RECORDED)
+            .add(ReceiptImportOutcome.DUPLICATE).add(ReceiptImportOutcome.REVIEW)
+            .add(ReceiptImportOutcome.FAILED)
+        assertEquals(4,counts.completed)
+        assertEquals(1,counts.recorded)
+        assertEquals(1,counts.duplicate)
+        assertEquals(1,counts.review)
+        assertEquals(1,counts.failed)
+        assertEquals(0,counts.linked)
+        assertEquals(4200L,Ledger.totals(s,"INR").net)
+        assertEquals(2,s.receipts.size)
+        assertEquals(1,s.entries.size)
+        assertEquals(5,counts.add(ReceiptImportOutcome.LINKED).completed)
+    }
     @Test fun unknownOrUnreadableReceiptStillSavedWithoutSpending() {
         val transfer=capture(screenshot.replace("Food Edit","Money Transfer"))
         val s=Ledger.captureReceipt(Snapshot(),transfer).snapshot

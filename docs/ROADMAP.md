@@ -57,3 +57,8 @@ No cloud telemetry, uploaded financial data or paid SDK without an explicit deci
 - Four native analytics views, cached palette-aware gradients, equal-period comparison and real budget ring with explicit overspend.
 - Typed transaction filters and separate receipt search that includes corrected log details.
 - Build on v0.10.0's receipt gallery, ledger safeguards, protection, and adaptive refresh without changing the package, schema or signing setup.
+
+### v0.12.0 — Batch receipt capture
+- Native multi-document picker and Android multiple-share. Sequential, bounded per-document validation and encrypted reconciliation with real completed-count progress.
+- Independent recorded, matched, duplicate, review and failed outcomes; one navigation to receipt gallery when batch finishes.
+- Preserve automatic single receipt, SMS, bill-payment and refund accounting. Physical share-provider testing remains pending.

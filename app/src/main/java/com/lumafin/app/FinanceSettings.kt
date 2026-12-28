@@ -64,10 +64,11 @@ import com.lumafin.app.update.UpdateEntry
     Card(colors=CardDefaults.cardColors(containerColor=surface)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("App updates",style=MaterialTheme.typography.titleLarge)
-            Text("Installed v0.11.0",color=muted)
+            Text("Installed v0.12.0",color=muted)
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.12.0 — Import up to ten receipts at once, real document-level progress and independent save, match, duplicate, review and failure outcomes.",color=muted)
             Text("v0.11.0 — Focused analytics views, money activity and equal-period comparison, interactive budget ring, palette-aware gradient hero, exact transaction filters and independent receipt search.",color=muted)
             Text("v0.10.0 — Native D3Motion-inspired control responses, day drill-down, swipeable saved receipts, real import states, animated budget and fuel values.",color=muted)
             Text("v0.9.0 — Device lock, encrypted portable backup, category limits, private alerts, spending projections, adaptive refresh and experimental live CarLink.",color=muted)

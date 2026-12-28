@@ -23,6 +23,7 @@ object ReceiptReader {
     private const val MAX_DIMENSION = 2400
     suspend fun read(context: Context, uri: Uri, mime: String): SharedReceipt = withContext(Dispatchers.IO) {
         require(uri.scheme == "content") { "Share a content document." }
+        require(mime.startsWith("image/")||mime=="application/pdf")
         val file = File.createTempFile("receipt-", ".tmp", context.cacheDir)
         try {
             val input = requireNotNull(context.contentResolver.openInputStream(uri))
@@ -35,9 +36,21 @@ object ReceiptReader {
                     output.write(buffer, 0, count)
                 }
             } }
-            val original = file.readBytes()
-            val fingerprint = ReceiptParser.fingerprint(original)
-            ReceiptVault.put(context,fingerprint,original)
+            // A valid but unreadable document belongs in Review; an invalid or
+            // oversized/page-limited file is a failed import, not a receipt.
+            if(mime=="application/pdf"){
+                ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use{descriptor->
+                    PdfRenderer(descriptor).use{pdf->require(pdf.pageCount in 1..3){"Use a receipt PDF of at most three pages."}}
+                }
+            }else{
+                val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                BitmapFactory.decodeFile(file.path,bounds)
+                require(bounds.outWidth>0&&bounds.outHeight>0){"Invalid image."}
+            }
+            val original=file.readBytes()
+            val fingerprint=try{
+                ReceiptParser.fingerprint(original).also{ReceiptVault.put(context,it,original)}
+            }finally{original.fill(0)}
             val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             fun recognize(bitmap: Bitmap): String = try {
                 Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)), 25, TimeUnit.SECONDS).text

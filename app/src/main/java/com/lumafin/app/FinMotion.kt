@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.lumafin.app.ledger.ReceiptBatchCounts
 
 /** One finite, interruptible response per gesture. Compose's frame clock honors
  * the Android animator duration scale (including disabled animations). */
@@ -89,9 +90,9 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
     LinearProgressIndicator(progress={animated},modifier=modifier.fillMaxWidth().height(8.dp),color=tint,trackColor=raised)
 }
 
-internal enum class ReceiptPhase { IDLE, READING, SAVING, SAVED, LINKED, DUPLICATE, REVIEW, ERROR }
-internal data class ReceiptUi(val phase:ReceiptPhase=ReceiptPhase.IDLE,val detail:String=""){
-    val busy:Boolean get()=phase==ReceiptPhase.READING||phase==ReceiptPhase.SAVING
+internal enum class ReceiptPhase { IDLE, READING, SAVING, SAVED, LINKED, DUPLICATE, REVIEW, ERROR, BATCH_READING, BATCH_DONE }
+internal data class ReceiptUi(val phase:ReceiptPhase=ReceiptPhase.IDLE,val detail:String="",val batch:ReceiptBatchCounts?=null,val total:Int=0){
+    val busy:Boolean get()=phase==ReceiptPhase.READING||phase==ReceiptPhase.SAVING||phase==ReceiptPhase.BATCH_READING
 }
 
 @Composable internal fun FinStatus(title:String,detail:String,tint:Color=lime,busy:Boolean=false,glyph:Glyph=Glyph.CHECK){
@@ -121,12 +122,19 @@ internal data class ReceiptUi(val phase:ReceiptPhase=ReceiptPhase.IDLE,val detai
         ReceiptPhase.DUPLICATE->Triple("Already saved",cyan,Glyph.RECEIPT)
         ReceiptPhase.REVIEW->Triple("Receipt saved · check details",warm,Glyph.REVIEW)
         ReceiptPhase.ERROR->Triple("Receipt not logged",warm,Glyph.REVIEW)
+        ReceiptPhase.BATCH_READING->Triple("Importing receipts",cyan,Glyph.RECEIPT)
+        ReceiptPhase.BATCH_DONE->if((ui.batch?.failed?:0)>0||(ui.batch?.review?:0)>0)
+            Triple("Batch finished · check results",warm,Glyph.REVIEW) else Triple("Batch finished",lime,Glyph.CHECK)
         ReceiptPhase.IDLE->return
     }
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
         FinStatus(title,ui.detail,tint,ui.busy,glyph)
+        if(ui.phase==ReceiptPhase.BATCH_READING&&ui.total>0){
+            FinProgress((ui.batch?.completed?:0).toFloat()/ui.total,cyan)
+            Text("${ui.batch?.completed?:0} / ${ui.total} documents processed",color=muted,style=MaterialTheme.typography.labelMedium)
+        }
         if(!ui.busy) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            if(ui.phase==ReceiptPhase.ERROR) TextButton(onClick=retry){Text("Choose image or PDF")}
+            if(ui.phase==ReceiptPhase.ERROR||(ui.batch?.failed?:0)>0) TextButton(onClick=retry){Text("Choose image or PDF")}
             TextButton(onClick=dismiss){Text("Dismiss")}
         }
     }
