@@ -147,10 +147,14 @@ class MainActivity : ComponentActivity() {
     private val receiptUi = mutableStateOf(ReceiptUi())
     private val receiptMutex = Mutex()
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val documentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) importReceipt(uri, contentResolver.getType(uri).orEmpty())
+    private val documentPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if(uris.isNotEmpty()) importReceipts(uris)
     }
-    fun chooseReceipt() { if (!receiptUi.value.busy) documentPicker.launch(arrayOf("image/*", "application/pdf")) }
+    fun chooseReceipt() {
+        if(receiptUi.value.busy)return
+        try{documentPicker.launch(arrayOf("image/*","application/pdf"))}
+        catch(_:Exception){receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Document picker unavailable. Share a receipt from another app.")}
+    }
     fun dismissReceiptStatus() { if (!receiptUi.value.busy) receiptUi.value=ReceiptUi() }
     private val reportMessage = mutableStateOf("")
     val exportStatus: String get() = reportMessage.value
@@ -188,38 +192,88 @@ class MainActivity : ComponentActivity() {
         if(enabled && !ReceiptLocation.allowed(this)) locationPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION))
         smsRevision.intValue++
     }
-    private suspend fun saveReceipt(receipt: SharedReceipt, capturedAt:Long, location:CaptureLocation?) {
-        val source=if(receipt.fromDocument) Source.RECEIPT else Source.SHARED_TEXT
+    private suspend fun persistReceipt(receipt:SharedReceipt,capturedAt:Long,location:CaptureLocation?):ReceiptUi {
+        val source=if(receipt.fromDocument)Source.RECEIPT else Source.SHARED_TEXT
         val capture=ReceiptCapture(receipt.fingerprint,source,receipt.text,receipt.mime,capturedAt,
             ReceiptTimes.paymentTime(receipt.text,capturedAt),location)
-        receiptUi.value=ReceiptUi(ReceiptPhase.SAVING,"Recording details in the encrypted ledger.")
-        val result=withContext(Dispatchers.IO) { store.transact { Ledger.captureReceipt(it,capture) } }
-        receiptUi.value= when(result.outcome) {
-            Outcome.ADDED -> ReceiptUi(ReceiptPhase.SAVED,"Receipt and transaction saved automatically.")
-            Outcome.ATTACHED -> if(result.snapshot.entries.any{entry->entry.evidence.any{it.source==capture.source&&it.sourceId==capture.fingerprint}})
+        val result=withContext(Dispatchers.IO){store.transact{Ledger.captureReceipt(it,capture)}}
+        return when(result.outcome){
+            Outcome.ADDED->ReceiptUi(ReceiptPhase.SAVED,"Receipt and transaction saved automatically.")
+            Outcome.ATTACHED->if(result.snapshot.entries.any{entry->entry.evidence.any{it.source==capture.source&&it.sourceId==capture.fingerprint}})
                 ReceiptUi(ReceiptPhase.LINKED,"Receipt linked to existing transaction; counted once.")
                 else ReceiptUi(ReceiptPhase.REVIEW,"Original saved with an existing review or dismissed item.")
-            Outcome.DUPLICATE -> ReceiptUi(ReceiptPhase.DUPLICATE,"Receipt already saved.")
-            else -> ReceiptUi(ReceiptPhase.REVIEW,"Check Activity or Review for missing or uncertain details.")
+            Outcome.DUPLICATE->ReceiptUi(ReceiptPhase.DUPLICATE,"Receipt already saved.")
+            else->ReceiptUi(ReceiptPhase.REVIEW,"Check Activity or Review for missing or uncertain details.")
         }
+    }
+    private suspend fun saveReceipt(receipt:SharedReceipt,capturedAt:Long,location:CaptureLocation?){
+        receiptUi.value=ReceiptUi(ReceiptPhase.SAVING,"Recording details in the encrypted ledger.")
+        receiptUi.value=persistReceipt(receipt,capturedAt,location)
         smsRevision.intValue++
         shared.value=receipt
     }
-    private fun importReceipt(uri: Uri, mime: String) {
-        val capturedAt = System.currentTimeMillis()
+
+    /** One bounded sequential import, not a combined OCR document. Holding the
+     * same mutex as shared text keeps results and capture navigation ordered. */
+    private fun importReceipts(input:List<Uri>,declaredMime:String=""){
+        val capturedAt=System.currentTimeMillis()
         val location=ReceiptLocation.recent(this,capturedAt)
-        work.launch {
-            receiptMutex.withLock {
-                if (!mime.startsWith("image/") && mime != "application/pdf") {
-                    receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Choose an image or PDF receipt.")
+        work.launch{
+            receiptMutex.withLock{
+                val uris=input.distinct()
+                if(uris.isEmpty()||input.size>10){
+                    receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Choose 1–10 distinct image or PDF receipts at a time.")
                     return@withLock
                 }
-                receiptUi.value=ReceiptUi(ReceiptPhase.READING,"Opening the original and extracting text on this device.")
-                try {
-                    val receipt=ReceiptReader.read(this@MainActivity, uri, mime)
-                    saveReceipt(receipt,capturedAt,location)
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Could not save receipt. Try a clear image or PDF up to 3 pages / 20 MB.") }
+                val batch=uris.size>1
+                var counts=ReceiptBatchCounts()
+                var lastSaved:SharedReceipt?=null
+                fun progress(detail:String){
+                    receiptUi.value=ReceiptUi(ReceiptPhase.BATCH_READING,detail,counts,uris.size)
+                }
+                for((index,uri) in uris.withIndex()){
+                    if(batch)progress("Reading document ${index+1} of ${uris.size} locally.")
+                    else receiptUi.value=ReceiptUi(ReceiptPhase.READING,"Opening the original and extracting text on this device.")
+                    val outcome=try{
+                        val mime=withContext(Dispatchers.IO){
+                            require(uri.scheme=="content")
+                            val resolved=contentResolver.getType(uri)
+                            val type=resolved?.takeUnless{it=="*/*"}?:declaredMime
+                            require(type.startsWith("image/")||type=="application/pdf")
+                            type
+                        }
+                        val receipt=ReceiptReader.read(this@MainActivity,uri,mime)
+                        if(batch){
+                            progress("Saving document ${index+1} of ${uris.size} securely.")
+                            val result=persistReceipt(receipt,capturedAt,location)
+                            lastSaved=receipt
+                            when(result.phase){
+                                ReceiptPhase.SAVED->ReceiptImportOutcome.RECORDED
+                                ReceiptPhase.LINKED->ReceiptImportOutcome.LINKED
+                                ReceiptPhase.DUPLICATE->ReceiptImportOutcome.DUPLICATE
+                                ReceiptPhase.REVIEW->ReceiptImportOutcome.REVIEW
+                                else->ReceiptImportOutcome.FAILED
+                            }
+                        }else{
+                            saveReceipt(receipt,capturedAt,location)
+                            return@withLock
+                        }
+                    }catch(e:CancellationException){throw e}
+                    catch(_:Exception){
+                        if(!batch){
+                            receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Could not import. Choose a valid image or PDF up to 3 pages / 20 MB.")
+                            return@withLock
+                        }
+                        ReceiptImportOutcome.FAILED
+                    }
+                    counts=counts.add(outcome)
+                    progress("${counts.completed} of ${uris.size} documents processed.")
+                }
+                receiptUi.value=ReceiptUi(ReceiptPhase.BATCH_DONE,
+                    "${counts.recorded} recorded · ${counts.linked} matched · ${counts.duplicate} already saved · ${counts.review} need review · ${counts.failed} failed.",
+                    counts,uris.size)
+                // Navigate to saved receipts once, not after every document.
+                if(lastSaved!=null){smsRevision.intValue++;shared.value=lastSaved}
             }
         }
     }
@@ -307,6 +361,23 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); acceptIntent(intent) }
     private fun acceptIntent(intent: Intent) {
+        if(intent.action==Intent.ACTION_SEND_MULTIPLE){
+            val uris=runCatching{
+                @Suppress("DEPRECATION")
+                val streams:List<*>?=intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                val items:List<*> = if(!streams.isNullOrEmpty())streams else intent.clipData?.let{clip->
+                    require(clip.itemCount in 1..10)
+                    (0 until clip.itemCount).map{clip.getItemAt(it).uri}
+                }?:emptyList<Uri>()
+                require(items.size in 1..10&&items.all{it is Uri})
+                items.map{it as Uri}
+            }.getOrNull()
+            if(uris!=null)importReceipts(uris,intent.type.orEmpty())
+            else work.launch{receiptMutex.withLock{
+                receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Share 1–10 valid image or PDF documents, or use Import receipts.")
+            }}
+            return
+        }
         if (intent.action != Intent.ACTION_SEND) return
         val mime = intent.type.orEmpty()
         if (mime == "text/plain") {
@@ -321,9 +392,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         } else if (mime.startsWith("image/") || mime == "application/pdf") {
-            @Suppress("DEPRECATION")
-            val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: intent.clipData?.getItemAt(0)?.uri
-            if (uri != null) importReceipt(uri, mime)
+            val uri = runCatching{
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: intent.clipData?.takeIf{it.itemCount>0}?.getItemAt(0)?.uri
+            }.getOrNull()
+            if (uri != null) importReceipts(listOf(uri),mime)
         }
     }
 }
@@ -452,7 +525,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         FinAction(onClick = { activity.chooseReceipt() }, enabled=!receiptUi.busy, colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ivory),
                                             modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
-                                            FinGlyph(Glyph.RECEIPT,lime,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Import receipt")
+                                            FinGlyph(Glyph.RECEIPT,lime,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Import receipts")
                                         }
                                         FinAction(onClick = { draftText = null; correction = null; editingEntry=null; editingCapture=null; page = Page.ADD }, modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
                                             FinGlyph(Glyph.ADD,heroInk,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Expense")
@@ -585,7 +658,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     })
                 }
                 Page.ADD -> key(draftText, correction?.id, editingEntry?.id) {
-                    if (draftText == null && correction == null && editingEntry == null) OutlinedButton(onClick = { activity.chooseReceipt() }, enabled=!receiptUi.busy, modifier = Modifier.fillMaxWidth()) { Text("Scan image / PDF receipt") }
+                    if (draftText == null && correction == null && editingEntry == null) OutlinedButton(onClick = { activity.chooseReceipt() }, enabled=!receiptUi.busy, modifier = Modifier.fillMaxWidth()) { Text("Import images / PDFs") }
                     EntryForm(snapshot, draftText, correction, editingEntry, editingCapture) { evidence ->
                         // Corrections replace the unresolved review only after the new draft is checked and saved.
                         var outcome = Outcome.DUPLICATE
