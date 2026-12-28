@@ -95,6 +95,27 @@ class InsightsTest {
         assertEquals(listOf("pending"), Insights.history(s, "fuel pending", null, null).map { it.id })
         assertEquals(3, Insights.history(s, "", null, null).size)
     }
+    @Test fun typedFiltersNeverMatchUnrelatedMerchantWords() {
+        val s=Snapshot(listOf(entry("shop",500,party="Pending Purchase credit card bill payment"),
+            entry("bill",500,kind=Kind.CARD_SETTLEMENT),entry("wait",200,status=Status.PENDING),
+            entry("failed",100,status=Status.FAILED),entry("returned",100,kind=Kind.REFUND,original="shop")))
+        assertEquals(listOf("bill"),Insights.filteredHistory(s,"",HistoryFilter.CARD_BILLS).map{it.id})
+        assertEquals(listOf("wait"),Insights.filteredHistory(s,"",HistoryFilter.PENDING).map{it.id})
+        assertEquals(listOf("failed"),Insights.filteredHistory(s,"",HistoryFilter.FAILED).map{it.id})
+        assertEquals(listOf("returned"),Insights.filteredHistory(s,"",HistoryFilter.REFUNDS).map{it.id})
+        assertEquals(listOf("shop"),Insights.filteredHistory(s,"Pending Purchase",HistoryFilter.PURCHASES).map{it.id})
+    }
+    @Test fun receiptsSearchOriginalTextAndCorrectedLinkedMerchantIndependently() {
+        val capture=ReceiptCapture("a".repeat(64),Source.RECEIPT,"Original OCR total 500","image/png",1000)
+        val original=entry("original",500).canonical.copy(source=Source.RECEIPT,sourceId=capture.fingerprint,party="Unclear")
+        val corrected=original.copy(party="Corrected Fuel Station")
+        val other=ReceiptCapture("b".repeat(64),Source.SHARED_TEXT,"Other receipt","text/plain",2000)
+        val s=Snapshot(entries=listOf(Entry("id",corrected,listOf(original))),receipts=listOf(capture,other))
+        assertEquals(listOf(capture),Insights.receiptHistory(s,"corrected fuel"))
+        assertEquals(listOf(capture),Insights.receiptHistory(s,"ocr station"))
+        assertEquals(listOf(other,capture),Insights.receiptHistory(s,""))
+        assertTrue(Insights.receiptHistory(s,"credit card bill").isEmpty())
+    }
     @Test fun batchSmsDeduplicatesPreviouslySeenAndSameBatch() {
         val a = entry("a", 100).canonical.copy(source = Source.SMS)
         val b = entry("b", 100).canonical.copy(source = Source.SMS)

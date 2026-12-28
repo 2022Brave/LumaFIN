@@ -52,3 +52,8 @@ No cloud telemetry, uploaded financial data or paid SDK without an explicit deci
 - Price per litre derived from entered fuel purchase amount and litres; never substitutes for measured consumption.
 - Real CarLink and backup state indicators. Existing adaptive display refresh and Android animation-scale policy remain in control.
 - Physical testing remains: Samsung S24+ and OPPO Find X10, 60/120/144 Hz where exposed, rapid taps, RTL/large text, secure screen locking, actual receipt shares, OBD link and signed OTA.
+
+### v0.11.0 — Focused native analytics
+- Four native analytics views, cached palette-aware gradients, equal-period comparison and real budget ring with explicit overspend.
+- Typed transaction filters and separate receipt search that includes corrected log details.
+- Build on v0.10.0's receipt gallery, ledger safeguards, protection, and adaptive refresh without changing the package, schema or signing setup.
