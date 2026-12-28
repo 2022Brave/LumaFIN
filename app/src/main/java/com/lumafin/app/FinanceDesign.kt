@@ -36,12 +36,14 @@ import androidx.compose.ui.unit.sp
 
 internal data class FinancePalette(val name:String,val accent:Color,val secondary:Color,val base:Color,val card:Color)
 internal val FinancePalettes = listOf(
-    FinancePalette("Luma Lime",Color(0xFFCBF77A),Color(0xFF78DED5),Color(0xFF0B0D0D),Color(0xFF171B19)),
+    FinancePalette("Luma Lime",Color(0xFFC0FF15),Color(0xFF75E1CC),Color(0xFF0A1014),Color(0xFF182228)),
     FinancePalette("Midnight Emerald",Color(0xFF70ECC0),Color(0xFFB8DA91),Color(0xFF07100D),Color(0xFF11241C)),
     FinancePalette("Cyber Abyss",Color(0xFF65DCF8),Color(0xFFB6A7F9),Color(0xFF090E16),Color(0xFF141E2B)),
     FinancePalette("Solar Flare",Color(0xFFFFCD82),Color(0xFFFFA9A0),Color(0xFF140D09),Color(0xFF2A1D14)),
     FinancePalette("Neon Requiem",Color(0xFFCBB0FF),Color(0xFF8DD9FF),Color(0xFF100C18),Color(0xFF20182D)),
-    FinancePalette("Chrome Storm",Color(0xFFE2E6EC),Color(0xFF8BCDED),Color(0xFF0C0E10),Color(0xFF1D2125))
+    FinancePalette("Chrome Storm",Color(0xFFE2E6EC),Color(0xFF8BCDED),Color(0xFF0C0E10),Color(0xFF1D2125)),
+    FinancePalette("Luma Cobalt",Color(0xFF98AFFF),Color(0xFF73E1FF),Color(0xFF080D1B),Color(0xFF182034)),
+    FinancePalette("Copper Ember",Color(0xFFFF965B),Color(0xFFFFC777),Color(0xFF120E0D),Color(0xFF241A16))
 )
 internal var activeFinancePalette by mutableStateOf(FinancePalettes.first())
 internal val background get() = activeFinancePalette.base
@@ -55,8 +57,9 @@ internal val ivory = Color(0xFFF3F5F4)
 internal val warm = Color(0xFFFFCB9B)
 internal val heroInk = Color(0xFF111717)
 
-private fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) =
-    TextStyle(fontFamily = FontFamily.SansSerif, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight)
+internal fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) =
+    TextStyle(fontFamily = FontFamily.SansSerif, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight,
+        fontFeatureSettings = "tnum")
 
 internal val FinanceTypography = Typography(
     displayLarge = type(48, 54, FontWeight.Bold),
@@ -140,12 +143,12 @@ internal enum class Glyph { OVERVIEW, HISTORY, REVIEW, ADD, VEHICLE, CAPTURE, RE
     val tint by animateColorAsState(if (newItem) heroInk else if (active) lime else muted,label="Navigation tint")
     val interaction=remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if(pressed) .88f else if(active) 1.05f else 1f, spring(),label="Navigation spring")
+    val scale by animateFloatAsState(if(pressed) .92f else if(active) 1.05f else 1f, spring(dampingRatio=.78f,stiffness=460f),label="Navigation spring")
     val marker by animateColorAsState(if(newItem) lime else if(active) androidx.compose.ui.graphics.lerp(surface,lime,.2f) else Color.Transparent,label="Navigation marker")
     Column(Modifier.fillMaxWidth().heightIn(min=64.dp).clip(RoundedCornerShape(18.dp))
         .clickable(interactionSource=interaction,indication=null,role=Role.Tab,onClick=onClick).semantics { selected = active }.padding(vertical=6.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
-        Box(Modifier.size(width=42.dp,height=32.dp)
+        Box(Modifier.size(width=if(newItem) 44.dp else 42.dp,height=if(newItem) 40.dp else 32.dp)
             .graphicsLayer { scaleX=scale; scaleY=scale }
             .background(marker,
                 if(newItem) CircleShape else RoundedCornerShape(12.dp)),

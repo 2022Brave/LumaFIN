@@ -1,0 +1,173 @@
+package com.lumafin.app
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.lumafin.app.ledger.*
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+internal val LumaEase = CubicBezierEasing(.22f,1f,.36f,1f)
+internal fun transactionAmount(e: Evidence): String = when {
+    e.status != Status.SETTLED -> money(e.minor,e.currency)
+    e.kind.expense -> "−"+money(e.minor,e.currency)
+    e.kind.adjustment || e.kind == Kind.INCOME -> "+"+money(e.minor,e.currency)
+    else -> money(e.minor,e.currency)
+}
+internal fun categoryGlyph(e: Evidence): Glyph = when {
+    e.kind.adjustment || e.kind==Kind.INCOME -> Glyph.DOWN
+    !e.kind.expense -> Glyph.TRANSFER
+    e.category=="Fuel" -> Glyph.FUEL
+    e.category=="Food" -> Glyph.FOOD
+    e.category=="Stay" -> Glyph.STAY
+    e.category=="Shopping" -> Glyph.SHOP
+    e.category in listOf("Transport","Tolls","Parking") -> Glyph.VEHICLE
+    else -> Glyph.RECEIPT
+}
+
+@Composable internal fun RecentActivity(s: Snapshot, currency: String, trip: String?, range: DateRange?, onAll:()->Unit,onEdit:(Entry)->Unit) {
+    val entries=remember(s,currency,trip,range) {
+        Insights.history(s,"",currency,trip).filter {
+            range==null || Instant.ofEpochMilli(it.canonical.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate() in range
+        }.take(4)
+    }
+    if(entries.isEmpty()) return
+    Panel {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("Recent activity",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+            TextButton(onClick=onAll) { Text("View all") }
+        }
+        entries.forEachIndexed { index,entry ->
+            val e=entry.canonical
+            val tint=if(e.status!=Status.SETTLED) warm else if(e.kind.expense) lime else cyan
+            Row(Modifier.fillMaxWidth().heightIn(min=57.dp).clickable { onEdit(entry) },
+                horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                Box(Modifier.size(39.dp).background(tint.copy(alpha=.13f),RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center) {
+                    FinGlyph(categoryGlyph(e),tint,Modifier.size(21.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(e.party.ifBlank { e.kind.label },fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · HH:mm"))+
+                        " · "+if(e.status==Status.SETTLED) (if(e.kind.expense) e.category else e.kind.label) else e.status.name.lowercase(),
+                        color=muted,style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
+                Text(transactionAmount(e),color=if(e.kind.adjustment || e.kind==Kind.INCOME) cyan else ivory,style=MaterialTheme.typography.titleMedium)
+            }
+            if(index!=entries.lastIndex) HorizontalDivider(color=outline.copy(alpha=.65f))
+        }
+    }
+}
+
+@Composable internal fun MonthlyInsights(s: Snapshot, currency:String, trip:String?, today:LocalDate) {
+    val months=remember(s,currency,trip,today) { AdvancedInsights.months(s,currency,trip,today) }
+    val recurring=remember(s,currency,today,trip) { if(trip==null) AdvancedInsights.recurring(s,currency,today) else emptyList() }
+    if(months.all { it.count==0 }) return
+    val max=months.maxOf { it.net }.coerceAtLeast(1L)
+    var selected by remember(months) { mutableIntStateOf(months.lastIndex) }
+    var entered by remember(months) { mutableStateOf(false) }
+    LaunchedEffect(months) { entered=true }
+    Panel {
+        Text("Six-month trend",style=MaterialTheme.typography.titleLarge)
+        val current=months[selected]
+        AnimatedContent(targetState=money(current.net,currency),transitionSpec={fadeIn(tween(180)) togetherWith fadeOut(tween(100))},label="Month amount") {
+            Text(it,color=lime,style=MaterialTheme.typography.headlineMedium)
+        }
+        Text(current.month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))+if(selected==months.lastIndex) " · month to date" else "",color=muted)
+        Row(Modifier.fillMaxWidth().height(126.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            months.forEachIndexed { i,m ->
+                val fraction by animateFloatAsState(if(entered) (m.net.toDouble()/max).toFloat().coerceIn(0f,1f) else 0f,
+                    tween(400+35*i,easing=LumaEase),label="Monthly bar")
+                val tint by androidx.compose.animation.animateColorAsState(if(i==selected) lime else raised,label="Month selection")
+                Column(Modifier.weight(1f).fillMaxHeight().clickable { selected=i }.semantics { contentDescription=m.month.toString()+": "+money(m.net,currency) },
+                    horizontalAlignment=Alignment.CenterHorizontally) {
+                    Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.BottomCenter) {
+                        Box(Modifier.fillMaxWidth(.68f).fillMaxHeight(fraction).background(tint,RoundedCornerShape(topStart=7.dp,topEnd=7.dp)))
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(m.month.format(DateTimeFormatter.ofPattern("MMM")),color=if(i==selected) lime else muted,style=MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        Text("Tap a month. Returns reduce the original purchase month.",color=muted,style=MaterialTheme.typography.bodySmall)
+    }
+    if(recurring.isNotEmpty()) Panel {
+        Text("Possible recurring payments",style=MaterialTheme.typography.titleLarge)
+        Text("Three monthly, equal-amount subscription purchases. Check the merchant before treating these as recurring.",color=muted,style=MaterialTheme.typography.bodySmall)
+        recurring.forEach { hint ->
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(hint.merchant,fontWeight=FontWeight.SemiBold)
+                    Text("Last: "+hint.lastDate.format(DateTimeFormatter.ofPattern("d MMM")),style=MaterialTheme.typography.labelMedium,color=muted)
+                }
+                Text(money(hint.amount,currency),color=ivory,fontWeight=FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable internal fun ActiveTripPanel(s:Snapshot, selected:String?,currency:String,start:(Int)->Unit,stop:()->Unit) {
+    val active=s.activeTrip
+    val now=System.currentTimeMillis()
+    val isActive=active!=null && now<active.endsAt
+    var days by remember { mutableIntStateOf(2) }
+    Panel {
+        Text("Automatic trip tagging",style=MaterialTheme.typography.titleLarge)
+        if(isActive && active!=null) {
+            FinChip("Active",lime)
+            Text(active.trip+" · "+active.currency,style=MaterialTheme.typography.titleMedium)
+            Text("Until "+Instant.ofEpochMilli(active.endsAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · HH:mm")),color=muted)
+            OutlinedButton(onClick=stop,modifier=Modifier.fillMaxWidth()) { Text("Stop automatic tagging") }
+        } else {
+            Text("New, settled expenses in the chosen currency will be tagged during the trip. Receipts without a known payment time are not auto-tagged.",color=muted,style=MaterialTheme.typography.bodySmall)
+            if(selected==null || s.budgets.none { it.trip==selected && it.currency==currency }) Text("Select a saved trip budget first.",color=muted)
+            else {
+                Row(horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                    listOf(1,2,3,7).forEach { n -> FilterChip(days==n,onClick={days=n},label={Text("$n d")}) }
+                }
+                Button(onClick={start(days)},modifier=Modifier.fillMaxWidth()) { Text("Start tagging · $selected",maxLines=2) }
+            }
+        }
+    }
+}
+
+@Composable internal fun AuditTrail(entry: Entry, undo:(String)->Unit) {
+    var show by remember { mutableStateOf(false) }
+    var verify by remember { mutableStateOf(false) }
+    TextButton(onClick={show=!show}) { Text(if(show) "Hide evidence & edits" else "Evidence & edit history") }
+    AnimatedVisibility(show,enter=fadeIn()+expandVertically(tween(260,easing=LumaEase)),exit=fadeOut()+shrinkVertically()) {
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            entry.evidence.takeLast(20).forEach { e ->
+                Text(e.source.name.lowercase().replace('_',' ').replaceFirstChar { it.uppercase() }+" · "+e.kind.label+" · "+money(e.minor,e.currency)+" · "+e.status.name.lowercase(),
+                    color=muted,style=MaterialTheme.typography.bodySmall)
+            }
+            if(entry.revisions.isNotEmpty()) Text("Recorded corrections",fontWeight=FontWeight.SemiBold)
+            entry.revisions.takeLast(10).asReversed().forEach { r ->
+                Text(Instant.ofEpochMilli(r.editedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · HH:mm:ss"))+
+                    if(r.undo) " · Undo" else " · Edited",color=cyan,style=MaterialTheme.typography.labelMedium)
+                Text(r.before.kind.label+" · "+money(r.before.minor,r.before.currency)+" · "+r.before.category+" → "+
+                    r.after.kind.label+" · "+money(r.after.minor,r.after.currency)+" · "+r.after.category,color=muted,style=MaterialTheme.typography.bodySmall)
+            }
+            val revision=entry.revisions.lastOrNull()
+            if(revision!=null && !revision.undo && revision.after==entry.canonical) OutlinedButton(onClick={verify=true}) { Text("Undo last edit") }
+        }
+    }
+    if(verify) AlertDialog(onDismissRequest={verify=false},title={Text("Restore previous transaction?")},
+        text={Text("The original evidence and edit history stay saved. Existing refund and duplicate checks still apply.")},
+        confirmButton={Button(onClick={undo(entry.id);verify=false}) {Text("Restore")}},
+        dismissButton={TextButton(onClick={verify=false}) {Text("Cancel")}})
+}

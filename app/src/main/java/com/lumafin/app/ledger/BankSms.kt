@@ -50,7 +50,7 @@ object BankSms {
                 Regex("(?i)\\b(?:card|account|otp|pin|balance|bank)\\b|\\d{6,}|@|https?").containsMatchIn(it)
             } else null
         return Evidence(Source.SMS, sourceId, type, minor, draft.currency,
-            party = merchant ?: "Alert from $normalizedSender", epochMillis = receivedAt, status = draft.status,
+            party = merchant ?: "Alert from $normalizedSender", epochMillis = receivedAt, status = draft.status, reference = PaymentReference.extract(primary),
             category = when (type) { Kind.TOLL -> "Tolls"; Kind.FEE -> "Fees"; else -> "Other" })
     }
 }

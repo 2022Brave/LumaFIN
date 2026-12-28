@@ -17,6 +17,9 @@ import com.lumafin.app.receipt.ReceiptLocation
 import com.lumafin.app.receipt.ReceiptVault
 import androidx.compose.animation.*
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.animateColorAsState
+import com.lumafin.app.storage.Reports
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.Image
 import java.time.LocalTime
@@ -51,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.contentDescription
@@ -75,7 +79,7 @@ import java.util.Locale
 import java.util.UUID
 
 private val chartColors: List<Color> get() = listOf(lime, cyan, Color(0xFFC4ADF3), Color(0xFFFFA28C), Color(0xFFFFD379))
-private fun money(minor: Long, code: String): String = NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
+internal fun money(minor: Long, code: String): String = NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
     currency = Currency.getInstance(code)
     minimumFractionDigits = currency.defaultFractionDigits
     maximumFractionDigits = currency.defaultFractionDigits
@@ -91,6 +95,27 @@ class MainActivity : ComponentActivity() {
         if (uri != null) importReceipt(uri, contentResolver.getType(uri).orEmpty())
     }
     fun chooseReceipt() { documentPicker.launch(arrayOf("image/*", "application/pdf")) }
+    private val reportMessage = mutableStateOf("")
+    val exportStatus: String get() = reportMessage.value
+    private val csvPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> if(uri!=null) exportReport(uri,false) }
+    private val pdfPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri -> if(uri!=null) exportReport(uri,true) }
+    fun chooseReport(pdf:Boolean) {
+        val date=LocalDate.now().toString()
+        if(pdf) pdfPicker.launch("LumaFIN-$date.pdf") else csvPicker.launch("LumaFIN-$date.csv")
+    }
+    private fun exportReport(uri:Uri,pdf:Boolean) {
+        work.launch {
+            reportMessage.value="Preparing report…"
+            try {
+                withContext(Dispatchers.IO) {
+                    val ledger=store.load()
+                    contentResolver.openOutputStream(uri,"w")?.use { if(pdf) Reports.pdf(ledger,it) else Reports.csv(ledger,it) } ?: error("File unavailable")
+                }
+                reportMessage.value="Report saved to your chosen location."
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { reportMessage.value="Export failed. The ledger is unchanged; check the selected file." }
+        }
+    }
     private val bluetoothRevision = mutableIntStateOf(0)
     private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { bluetoothRevision.intValue++ }
     fun requestBluetooth() {
@@ -246,7 +271,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     var editingCapture by remember { mutableStateOf<ReceiptCapture?>(null) }
     var selectedCurrency by remember { mutableStateOf("INR") }
     var selectedTrip by remember { mutableStateOf<String?>(null) }
-    var period by remember { mutableStateOf(Period.ALL) }
+    var period by remember { mutableStateOf(Period.THIS_MONTH) }
     var historyQuery by remember { mutableStateOf("") }
     var recentReceipt by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(shared) {
@@ -315,7 +340,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             if (message.isNotBlank()) Text(message, color = cyan)
             if (importMessage.isNotBlank() && (page == Page.HISTORY || page == Page.ADD || importMessage.startsWith("Reading") || importMessage.startsWith("Could not"))) Text(importMessage, color = cyan)
             AnimatedContent(targetState=page, transitionSpec = {
-                (fadeIn(tween(210)) + slideInVertically(tween(270)) { it / 14 }) togetherWith fadeOut(tween(120))
+                (fadeIn(tween(185)) + slideInVertically(tween(320,easing=LumaEase)) { it / 22 }) togetherWith fadeOut(tween(120))
             },label="Page transition") { shown ->
             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(15.dp)) {
             when (shown) {
@@ -330,7 +355,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     val report = remember(snapshot, selectedCurrency, selectedTrip, period, day) {
                         Insights.report(snapshot, selectedCurrency, selectedTrip, period, day)
                     }
-                    FinSection("Your spending", "Only confirmed spending")
+                    FinSection("Overview", day.format(DateTimeFormatter.ofPattern("MMMM yyyy")))
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Period.entries.forEach { p ->
                             FilterChip(selected = period == p, onClick = { period = p }, label = { Text(p.label) },
@@ -367,12 +392,17 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                             }
                         }
                     }
+                    RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range, onAll = {
+                        historyQuery=""; recentReceipt=null; page=Page.HISTORY
+                    }, onEdit = { item -> editingEntry=item; correction=null; editingCapture=null; draftText=null; page=Page.ADD })
                     SpendingDashboard(report, selectedCurrency)
+                    MonthlyInsights(snapshot, selectedCurrency, selectedTrip, day)
 
                 }
                 Page.HISTORY -> {
                     HistoryPanel(snapshot, historyQuery, { historyQuery = it }, activity, recentReceipt,
                         openReview={ page=Page.REVIEW }, confirm = { id -> persist { Ledger.confirmPending(it,id) } },
+                        undo = { id -> persist { Ledger.undoEdit(it,id) } },
                         edit = { item -> editingEntry=item; correction=null; editingCapture=null; draftText=null; page=Page.ADD },
                         editReceipt = { capture ->
                             val existing=snapshot.entries.find { entry -> entry.evidence.any { it.sourceId==capture.fingerprint && it.source==capture.source } }
@@ -431,6 +461,11 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         if (ok) selectedTrip = trip
                         ok
                     }
+                    ActiveTripPanel(snapshot,selectedTrip,selectedCurrency,
+                        start={ days -> selectedTrip?.let { trip -> persist { latest ->
+                            Result(ActiveTrips.start(latest,trip,selectedCurrency,System.currentTimeMillis(),days),Outcome.ADDED,"Trip capture started.")
+                        } } },
+                        stop={ persist { Result(ActiveTrips.stop(it),Outcome.ADDED,"Trip capture stopped.") } })
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = liveVehicle, onClick = { liveVehicle = true }, label = { Text("Live car link") }, modifier = Modifier.weight(1f))
                         FilterChip(selected = !liveVehicle, onClick = { liveVehicle = false }, label = { Text("Completed trips") }, modifier = Modifier.weight(1f))
@@ -480,7 +515,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
 }
 
 @Composable
-private fun Panel(content: @Composable ColumnScope.() -> Unit) {
+internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(surface).border(1.dp,outline,RoundedCornerShape(24.dp)).animateContentSize(tween(260)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 @Composable
@@ -707,57 +742,61 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
     val totals = report.totals
     var ready by remember(report) { mutableStateOf(false) }
     LaunchedEffect(report) { ready=true }
-    val chartReveal by animateFloatAsState(if(ready) 1f else 0f,tween(500),label="Hero chart grow")
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp))
-        .background(Brush.linearGradient(listOf(androidx.compose.ui.graphics.lerp(lime,Color.White,.25f), lime, androidx.compose.ui.graphics.lerp(lime,background,.13f))))
-        .padding(20.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
+    val chartReveal by animateFloatAsState(if(ready) 1f else 0f,tween(520,easing=LumaEase),label="Hero chart sweep")
+    val glow=androidx.compose.ui.graphics.lerp(surface,lime,.19f)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+        .background(Brush.linearGradient(listOf(glow,surface,background)))
+        .border(1.dp,lime.copy(alpha=.33f),RoundedCornerShape(26.dp))
+        .padding(20.dp), verticalArrangement=Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text("Net spending", color=heroInk, style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-            Text(currency,color=heroInk,style=MaterialTheme.typography.labelLarge,
-                modifier=Modifier.background(Color.White.copy(alpha=.38f),RoundedCornerShape(50)).padding(horizontal=10.dp,vertical=6.dp))
+            Text("Net spending", color=muted, style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+            FinChip(currency,lime)
         }
-        Text(money(totals.net,currency), color=heroInk,style=MaterialTheme.typography.displayMedium,fontWeight=FontWeight.Bold)
-        Text(trip ?: "All expenses",color=heroInk,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-        if (report.trend.isNotEmpty()) {
-            val trend = report.trend
-            val maximum = trend.maxOf { it.minor }.coerceAtLeast(1)
-            Canvas(Modifier.fillMaxWidth().height(52.dp).semantics { contentDescription = "Spending trend for selected period" }) {
-                val step = size.width / trend.size
-                val base = size.height-3.dp.toPx()
-                drawLine(heroInk.copy(alpha=.25f), Offset(0f,base),Offset(size.width,base),1.dp.toPx())
-                trend.forEachIndexed { i, bucket ->
-                    val height = (base * (bucket.minor.toDouble()/maximum).toFloat()*chartReveal).coerceIn(0f,base)
-                    if(height>0) {
-                        val width = (step*.48f).coerceAtMost(14.dp.toPx())
-                        drawRoundRect(heroInk.copy(alpha=if(i==trend.lastIndex) .92f else .56f),
-                            Offset(step*(i+.5f)-width/2,base-height),Size(width,height),
-                            androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
-                    }
+        AnimatedContent(targetState=money(totals.net,currency),transitionSpec={
+            (fadeIn(tween(160)) + slideInVertically(tween(240,easing=LumaEase)) { it/4 }) togetherWith
+                (fadeOut(tween(100)) + slideOutVertically(tween(140)) { -it/4 })
+        },label="Amount change") { value ->
+            Text(value, color=ivory,style=MaterialTheme.typography.displayMedium,fontWeight=FontWeight.Bold,maxLines=2)
+        }
+        Text(trip ?: "All expenses",color=muted,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+        if (report.trend.isNotEmpty() && totals.net > 0) {
+            val cumulative = report.trend.runningFold(0L) { sum,b -> sum+b.minor }
+            Canvas(Modifier.fillMaxWidth().height(75.dp).semantics { contentDescription = "Cumulative net spending: "+money(totals.net,currency) }) {
+                val points=cumulative.mapIndexed { i,v ->
+                    Offset(size.width*i/(cumulative.size-1),size.height-4.dp.toPx()-(size.height-8.dp.toPx())*(v.toDouble()/totals.net).toFloat())
+                }
+                val path=androidx.compose.ui.graphics.Path().apply {
+                    moveTo(points.first().x,size.height)
+                    points.forEach { lineTo(it.x,it.y) }
+                    lineTo(points.last().x,size.height); close()
+                }
+                clipRect(right=size.width*chartReveal) {
+                    drawPath(path,Brush.verticalGradient(listOf(lime.copy(alpha=.23f),Color.Transparent)))
+                    for(i in 1 until points.size) drawLine(lime,points[i-1],points[i],2.5.dp.toPx(),StrokeCap.Round)
+                    if(chartReveal>=.99f) drawCircle(lime,3.5.dp.toPx(),points.last())
                 }
             }
-        } else {
-            Text("No confirmed spending yet", color=heroInk, style=MaterialTheme.typography.bodyMedium)
+        } else Text("No confirmed net spending",color=muted,style=MaterialTheme.typography.bodySmall)
+        report.previousNet?.let { prior ->
+            val difference=totals.net-prior
+            Text(when {
+                difference>0 -> "+${money(difference,currency)} vs previous equal period"
+                difference<0 -> "−${money(-difference,currency)} vs previous equal period"
+                else -> "Same as previous equal period"
+            },color=if(difference>0) warm else cyan,style=MaterialTheme.typography.bodySmall)
         }
-        HorizontalDivider(color=heroInk.copy(alpha=.22f))
+        HorizontalDivider(color=outline)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Purchases",color=heroInk,style=MaterialTheme.typography.labelMedium)
-                Text("${totals.count}",color=heroInk,style=MaterialTheme.typography.titleLarge)
+                Text("Purchases",color=muted,style=MaterialTheme.typography.labelMedium)
+                Text("${totals.count}",color=ivory,style=MaterialTheme.typography.titleLarge)
             }
             Column(Modifier.weight(1.25f)) {
-                Text("Returned",color=heroInk,style=MaterialTheme.typography.labelMedium)
-                Text(money(totals.adjustments,currency),color=heroInk,style=MaterialTheme.typography.titleLarge)
+                Text("Returned",color=muted,style=MaterialTheme.typography.labelMedium)
+                Text(money(totals.adjustments,currency),color=ivory,style=MaterialTheme.typography.titleLarge)
             }
         }
-        report.range?.let { Text("${it.start.format(dateLabel)} – ${it.end.format(dateLabel)} ${it.end.year}",style=MaterialTheme.typography.labelMedium,color=heroInk) }
-        report.previousNet?.let { prior ->
-            val difference = totals.net - prior
-            Text(when {
-                difference > 0 -> "${money(difference,currency)} more than previous equal period"
-                difference < 0 -> "${money(-difference,currency)} less than previous equal period"
-                else -> "Unchanged from previous equal period"
-            }, color=heroInk,style=MaterialTheme.typography.bodySmall)
-        }
+        report.range?.let { Text("${it.start.format(dateLabel)} – ${it.end.format(dateLabel)} ${it.end.year}",style=MaterialTheme.typography.labelMedium,color=muted) }
     }
 }
 @Composable
@@ -776,7 +815,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
     val totals = report.totals
     var ready by remember(report) { mutableStateOf(false) }
     LaunchedEffect(report) { ready=true }
-    val chartReveal by animateFloatAsState(if(ready) 1f else 0f,tween(720),label="Chart reveal")
+    val chartReveal by animateFloatAsState(if(ready) 1f else 0f,tween(600,easing=LumaEase),label="Chart reveal")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.weight(1f)) { MetricTile("Income",money(totals.income,currency),Glyph.DOWN,cyan,"Money received") }
         Box(Modifier.weight(1f)) { MetricTile("Money movement",money(totals.movement,currency),Glyph.TRANSFER,warm,"Not spending") }
@@ -809,13 +848,14 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
             Row(Modifier.fillMaxWidth().fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.Bottom) {
                 report.trend.forEachIndexed { i, bucket ->
-                    val fraction by animateFloatAsState((bucket.minor.toDouble() / max).toFloat().coerceIn(0f, 1f),
-                        animationSpec = tween(270), label = "trend")
+                    val fraction by animateFloatAsState((if(ready) (bucket.minor.toDouble() / max).toFloat().coerceIn(0f, 1f) else 0f),
+                        animationSpec = tween(340,easing=LumaEase), label = "trend")
                     Box(Modifier.weight(1f).fillMaxHeight().clickable { selected = i }
                         .semantics { contentDescription = "${rangeLabel(bucket)}, ${money(bucket.minor, currency)}" },
                         contentAlignment = Alignment.BottomCenter) {
+                        val bar by animateColorAsState(if(i==selected) lime else androidx.compose.ui.graphics.lerp(raised,lime,.24f),label="Bar selection")
                         Box(Modifier.fillMaxWidth().fillMaxHeight(fraction)
-                            .background(if (i == selected) lime else Color(0xFF5E876B), RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp)))
+                            .background(bar, RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp)))
                     }
                 }
             }
@@ -849,8 +889,8 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
         if (report.categories.isEmpty()) Text("Record a settled purchase to see the breakdown.", color = muted)
         else {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(164.dp).semantics { contentDescription = "Category spending chart; exact values listed below" }) {
-                    val thickness = 24.dp.toPx()
+                Canvas(Modifier.size(128.dp).semantics { contentDescription = "Category spending chart; exact values listed below" }) {
+                    val thickness = 17.dp.toPx()
                     val arcSize = Size(size.width - thickness, size.height - thickness)
                     var angle = -90f
                     categories.forEachIndexed { i, segment ->
@@ -974,7 +1014,7 @@ private fun BudgetPanel(snapshot: Snapshot, currency: String, trip: String?, sav
 }
 
 @Composable
-private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> Unit, activity:MainActivity, recentReceipt:String?, openReview:()->Unit, confirm: (String) -> Unit, edit:(Entry)->Unit, editReceipt:(ReceiptCapture)->Unit) {
+private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> Unit, activity:MainActivity, recentReceipt:String?, openReview:()->Unit, confirm: (String) -> Unit, undo:(String)->Unit, edit:(Entry)->Unit, editReceipt:(ReceiptCapture)->Unit) {
     var confirming by remember { mutableStateOf<Entry?>(null) }
     var receiptOnly by remember { mutableStateOf(recentReceipt != null) }
     LaunchedEffect(recentReceipt) { if(recentReceipt!=null) receiptOnly=true }
@@ -1023,9 +1063,14 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
         Text(if (applied.isBlank()) "No transactions yet." else "No matching transactions",style=MaterialTheme.typography.titleLarge)
         Text(if(applied.isBlank()) "Share a receipt or add a transaction to get started." else "Try another search.",color=muted)
     }
-    entries.drop(visiblePage * 40).take(40).forEach { entry ->
+    val pageEntries=entries.drop(visiblePage * 40).take(40)
+    pageEntries.forEachIndexed { index, entry ->
         key(entry.id) {
             val a = entry.canonical
+            val date=Instant.ofEpochMilli(a.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+            if(index==0 || Instant.ofEpochMilli(pageEntries[index-1].canonical.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()!=date)
+                Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMM yyyy")),style=MaterialTheme.typography.labelLarge,color=muted)
+            var expanded by remember { mutableStateOf(false) }
             Panel {
                 val tint = if(a.status != Status.SETTLED) warm else if(a.kind.expense) lime else cyan
                 val glyph = when {
@@ -1038,14 +1083,19 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
                     a.category in listOf("Transport","Tolls","Parking") -> Glyph.VEHICLE
                     else -> Glyph.RECEIPT
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { expanded=!expanded }.semantics { contentDescription = if(expanded) "Collapse transaction details" else "Expand transaction details" }, verticalAlignment = Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(42.dp).background(tint.copy(alpha=.13f),RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center) { FinGlyph(glyph,tint) }
                     Column(Modifier.weight(1f)) {
                         Text(a.party.ifBlank { a.kind.label }, fontWeight = FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                         Text(if(a.kind.expense) a.category else a.kind.label, color = muted,style=MaterialTheme.typography.bodySmall,maxLines=2)
                     }
-                    Text(money(a.minor, a.currency), style = MaterialTheme.typography.titleMedium,color=tint)
+                    Column(horizontalAlignment=Alignment.End) {
+                        Text(transactionAmount(a), style = MaterialTheme.typography.titleMedium,color=tint)
+                        Text(a.status.name.lowercase().replaceFirstChar { it.uppercase() }+"  "+if(expanded) "⌃" else "⌄",style=MaterialTheme.typography.labelSmall,color=muted)
+                    }
                 }
+                AnimatedVisibility(expanded,enter=fadeIn(tween(160))+expandVertically(tween(260,easing=LumaEase)),exit=fadeOut(tween(100))+shrinkVertically(tween(220,easing=LumaEase))) {
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 FinChip(a.status.name.lowercase().replaceFirstChar { it.uppercase() },tint)
                 Text(when { a.status != Status.SETTLED -> "Excluded"; a.kind.expense -> "Expense"; a.kind.adjustment -> "Linked adjustment"; a.kind == Kind.INCOME -> "Income"; else -> "Not spending" } +
                     " · ${entry.evidence.size} record(s) · " + entry.evidence.map { it.source.name.lowercase().replace("_", " ") }.distinct().joinToString(", "), color = muted, style = MaterialTheme.typography.bodySmall)
@@ -1053,9 +1103,12 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
                     if (a.trip.isNotBlank()) " · ${a.trip}" else "", color = muted, style = MaterialTheme.typography.bodySmall)
                 val attached=snapshot.receipts.filter { capture -> entry.evidence.any { ev -> ev.sourceId==capture.fingerprint && ev.source==capture.source } }
                 attached.forEach { capture -> ReceiptAttachment(activity,capture); ReceiptCaptureMetadata(capture) }
+                AuditTrail(entry,undo)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick={ edit(entry) }) { Text("Edit log") }
                     if (a.status == Status.PENDING) OutlinedButton(onClick = { confirming = entry }) { Text("Confirm settled") }
+                }
+                }
                 }
             }
         }
