@@ -18,12 +18,18 @@ object ReceiptDetails {
         "Tolls" to Regex("(?i)\\b(?:toll plaza|toll fee|toll deduction)\\b"),
         "Stay" to Regex("(?i)\\b(?:hotel room|room tariff|room booking|accommodation)\\b"),
         "Food" to Regex("(?i)\\b(?:food order|restaurant bill|dine.in|food and beverage)\\b"),
-        "Transport" to Regex("(?i)\\b(?:cab fare|train ticket|bus ticket|ride fare)\\b")
+        "Transport" to Regex("(?i)\\b(?:cab fare|train ticket|bus ticket|ride fare)\\b"),
+        "Parking" to Regex("(?i)\\b(?:parking fee|parking charge|parking receipt|office parking|car parking)\\b")
     )
     private val volume = Regex("(?i)^\\s*(?:fuel\\s+(?:quantity|qty|dispensed)|volume|quantity|qty)\\s*[:=]?\\s*(\\d{1,5}(?:\\.\\d{1,3})?)\\s*(?:L|LTRS?|LITRES?|LITERS?)\\s*$")
     fun suggest(text: String, today: LocalDate = LocalDate.now()): ReceiptHints {
         val lines = text.take(12000).lines()
-        val merchants = lines.mapNotNull { merchantLabel.matchEntire(it)?.groupValues?.get(1)?.trim() }
+        // "To:" is only a recipient suggestion on the specific receipts identified by the amount-layout rule.
+        val confirmedLayout = ReceiptParser.explicitTransferAmounts(text).size == 1
+        val recipientLabel = Regex("(?i)^\\s*to\\s*:\\s*(.{2,100})$")
+        val merchants = lines.mapNotNull { line ->
+            (merchantLabel.matchEntire(line) ?: if (confirmedLayout) recipientLabel.matchEntire(line) else null)?.groupValues?.get(1)?.trim()
+        }
             .filter { it.any(Char::isLetter) && !privateValue.containsMatchIn(it) }.distinct()
         val inr = Regex("(?i)₹|\\b(?:INR|Rs\\.?)\\b").containsMatchIn(text)
         val dates = lines.mapNotNull { line ->

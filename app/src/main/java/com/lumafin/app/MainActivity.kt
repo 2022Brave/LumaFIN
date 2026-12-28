@@ -24,6 +24,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -58,12 +65,7 @@ import java.util.Currency
 import java.util.Locale
 import java.util.UUID
 
-private val background = Color(0xFF080B12)
-private val surface = Color(0xFF151C29)
-private val lime = Color(0xFFB9F66B)
-private val muted = Color(0xFFA4AFC1)
-private val cyan = Color(0xFF65DDE8)
-private val chartColors = listOf(lime, cyan, Color(0xFFC1A6FF), Color(0xFFFFA28C), Color(0xFFFFD379))
+private val chartColors = listOf(lime, cyan, Color(0xFFC4ADF3), Color(0xFFFFA28C), Color(0xFFFFD379))
 private fun money(minor: Long, code: String): String = NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
     currency = Currency.getInstance(code)
     minimumFractionDigits = currency.defaultFractionDigits
@@ -141,10 +143,12 @@ class MainActivity : ComponentActivity() {
         val initial = runCatching { store.load() }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
-                primary = lime, onPrimary = background, secondary = cyan,
-                background = background, surface = surface, onSurface = Color.White,
-                onBackground = Color.White, surfaceVariant = Color(0xFF222C3A), onSurfaceVariant = muted
-            )) {
+                primary = lime, onPrimary = heroInk, secondary = cyan,
+                background = background, surface = surface, onSurface = ivory,
+                onBackground = ivory, surfaceVariant = raised, onSurfaceVariant = muted,
+                outline = outline, outlineVariant = outline, secondaryContainer = Color(0xFF35472B),
+                onSecondaryContainer = lime, surfaceContainer = raised, surfaceContainerHigh = raised
+            ), typography = FinanceTypography, shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp))) {
                 if (initial.isFailure) {
                     Surface(Modifier.fillMaxSize()) {
                         Box(Modifier.safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -213,31 +217,55 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             onFailure = { message = "Could not securely save. Nothing was changed."; false }
         )
     }
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Scaffold(
         containerColor = background,
         bottomBar = {
-            NavigationBar(containerColor = surface) {
-                Page.entries.filter { it != Page.SMS }.forEach { p ->
-                    NavigationBarItem(selected = p == page, onClick = {
-                        if (p == Page.ADD && page != Page.ADD) { draftText = null; correction = null }
-                        page = p; message = ""
-                    }, icon = { Text(when(p) { Page.HOME -> "◉"; Page.HISTORY -> "≡"; Page.REVIEW -> "◇"; Page.ADD -> "+"; Page.VEHICLE -> "⌁"; Page.SMS -> "✉" }, fontWeight = FontWeight.Bold) },
-                    label = { Text(if (p == Page.REVIEW && snapshot.reviews.isNotEmpty()) "Review (${snapshot.reviews.size})" else p.label) },
-                    colors = NavigationBarItemDefaults.colors(indicatorColor = Color(0xFF31432B), selectedIconColor = lime, selectedTextColor = lime))
+            if (!keyboardOpen) {
+                Box(Modifier.fillMaxWidth().background(background).navigationBarsPadding().padding(horizontal=12.dp,vertical=6.dp),
+                    contentAlignment = Alignment.Center) {
+                    Row(Modifier.widthIn(max=560.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(surface)
+                        .border(1.dp,outline,RoundedCornerShape(26.dp)).padding(horizontal=4.dp,vertical=2.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        listOf(Page.HOME,Page.HISTORY,Page.ADD,Page.REVIEW,Page.VEHICLE).forEach { p ->
+                            Box(Modifier.weight(1f)) {
+                                FinNavItem(
+                                    label = when(p) { Page.HOME -> "Home"; Page.HISTORY -> "Activity"; Page.REVIEW -> "Review"; Page.ADD -> "Add"; Page.VEHICLE -> "Vehicle"; Page.SMS -> "Capture" },
+                                    glyph = when(p) { Page.HOME -> Glyph.OVERVIEW; Page.HISTORY -> Glyph.HISTORY; Page.REVIEW -> Glyph.REVIEW; Page.ADD -> Glyph.ADD; Page.VEHICLE -> Glyph.VEHICLE; Page.SMS -> Glyph.CAPTURE },
+                                    active = p == page, newItem = p == Page.ADD, badge = if(p == Page.REVIEW) snapshot.reviews.size else 0,
+                                    onClick = {
+                                        if (p == Page.ADD && page != Page.ADD) { draftText = null; correction = null }
+                                        page = p; message = ""
+                                    })
+                            }
+                        }
+                    }
                 }
             }
         }
     ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding(), contentAlignment = Alignment.TopCenter) {
         val scroll = rememberScrollState()
-        LaunchedEffect(page) { scroll.scrollTo(0) }
-        Column(Modifier.widthIn(max = 840.dp).fillMaxSize().verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Luma", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
-                Text("FIN", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = lime)
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { page = Page.SMS }) { Text("Capture") }
-                UpdateEntry(activity)
+        LaunchedEffect(page, draftText) { scroll.scrollTo(0) }
+        Column(Modifier.widthIn(max = 840.dp).fillMaxSize().verticalScroll(scroll).padding(horizontal=16.dp,vertical=12.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 320.dp
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (!compact) {
+                        Box(Modifier.size(34.dp).background(lime,RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center) {
+                            FinGlyph(Glyph.UP,heroInk,Modifier.size(23.dp))
+                        }
+                        Spacer(Modifier.width(9.dp))
+                    }
+                    Text(androidx.compose.ui.text.buildAnnotatedString {
+                        append("Luma")
+                        pushStyle(androidx.compose.ui.text.SpanStyle(color=lime)); append("FIN"); pop()
+                    }, style=if(compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, color=ivory,
+                        modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                    IconButton(onClick = { page = Page.SMS }) { FinGlyph(Glyph.CAPTURE,lime,Modifier.size(24.dp).semantics { contentDescription = "Payment capture" }) }
+                    UpdateEntry(activity)
+                }
             }
             if (message.isNotBlank()) Text(message, color = cyan)
             if (importMessage.isNotBlank() && (page == Page.ADD || importMessage.startsWith("Reading") || importMessage.startsWith("Could not"))) Text(importMessage, color = cyan)
@@ -249,34 +277,46 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     val trips = remember(snapshot) {
                         (snapshot.entries.map { it.canonical.trip } + snapshot.budgets.map { it.trip }).filter { it.isNotBlank() }.distinct().sorted()
                     }
-                    Text("Your finances", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    val day = LocalDate.now()
+                    val report = remember(snapshot, selectedCurrency, selectedTrip, period, day) {
+                        Insights.report(snapshot, selectedCurrency, selectedTrip, period, day)
+                    }
+                    FinSection("Your spending", "Only confirmed spending")
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Period.entries.forEach { p ->
+                            FilterChip(selected = period == p, onClick = { period = p }, label = { Text(p.label) },
+                                shape = RoundedCornerShape(50),
+                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor=lime,selectedLabelColor=heroInk,
+                                    containerColor=surface,labelColor=muted))
+                        }
+                    }
+                    SpendingHero(report, selectedCurrency, selectedTrip)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = { activity.chooseReceipt() }, modifier = Modifier.weight(1f)) { Text("Import receipt") }
-                        Button(onClick = { draftText = null; correction = null; page = Page.ADD }, modifier = Modifier.weight(1f)) { Text("+ Expense") }
+                        Box(Modifier.weight(1f)) { Choice("Currency", currencies, selectedCurrency, { it }) { selectedCurrency = it } }
+                        Box(Modifier.weight(1.4f)) { Choice("Trip", listOf<String?>(null) + trips, selectedTrip, { it ?: "All expenses" }) { selectedTrip = it } }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { activity.chooseReceipt() }, colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ivory),
+                            modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
+                            FinGlyph(Glyph.RECEIPT,lime,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Import receipt")
+                        }
+                        Button(onClick = { draftText = null; correction = null; page = Page.ADD }, modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
+                            FinGlyph(Glyph.ADD,heroInk,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Expense")
+                        }
                     }
                     if (snapshot.reviews.isNotEmpty() || snapshot.entries.any { it.canonical.status == Status.PENDING }) {
                         Panel {
-                            Text("Needs attention", fontWeight = FontWeight.Bold, color = lime)
                             val pending = snapshot.entries.count { it.canonical.status == Status.PENDING }
-                            Text("${snapshot.reviews.size} to review · $pending pending. Not counted as settled spending.", color = muted)
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                                FinGlyph(Glyph.REVIEW,warm); Text("Needs attention", fontWeight = FontWeight.Bold, color = warm, modifier=Modifier.weight(1f))
+                                FinChip("${snapshot.reviews.size + pending}",warm)
+                            }
+                            Text("${snapshot.reviews.size} to review · $pending pending. Excluded from settled spending.", color = muted)
                             Row {
                                 TextButton(onClick = { page = Page.REVIEW }) { Text("Review") }
                                 TextButton(onClick = { page = Page.HISTORY; historyQuery = "pending" }) { Text("Pending") }
                             }
                         }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.weight(1f)) { Choice("Currency", currencies, selectedCurrency, { it }) { selectedCurrency = it } }
-                        Box(Modifier.weight(1f)) { Choice("Trip", listOf<String?>(null) + trips, selectedTrip, { it ?: "All expenses" }) { selectedTrip = it } }
-                    }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Period.entries.forEach { p ->
-                            FilterChip(selected = period == p, onClick = { period = p }, label = { Text(p.label) })
-                        }
-                    }
-                    val day = LocalDate.now()
-                    val report = remember(snapshot, selectedCurrency, selectedTrip, period, day) {
-                        Insights.report(snapshot, selectedCurrency, selectedTrip, period, day)
                     }
                     SpendingDashboard(report, selectedCurrency)
                     BudgetPanel(snapshot, selectedCurrency, selectedTrip) { trip, value ->
@@ -292,9 +332,15 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     HistoryPanel(snapshot, historyQuery, { historyQuery = it }) { id -> persist { Ledger.confirmPending(it, id) } }
                 }
                 Page.REVIEW -> {
-                    Text("Needs review", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    FinSection("Review", "${snapshot.reviews.size} items to check", Glyph.REVIEW)
                     Text("Unconfirmed items do not increase your spending totals.", color = muted)
-                    if (snapshot.reviews.isEmpty()) Text("You're all caught up.", color = lime)
+                    if (snapshot.reviews.isEmpty()) Panel {
+                        Box(Modifier.fillMaxWidth().height(84.dp),contentAlignment=Alignment.Center) {
+                            Box(Modifier.size(64.dp).background(Color(0xFF304325),CircleShape),contentAlignment=Alignment.Center) { FinGlyph(Glyph.CHECK,lime,Modifier.size(32.dp)) }
+                        }
+                        Text("You're all caught up.", style=MaterialTheme.typography.titleLarge)
+                        Text("New payment alerts and matching conflicts will appear here.",color=muted)
+                    }
                     snapshot.reviews.forEach { r ->
                         Panel {
                             Text(r.evidence.party.ifBlank { r.evidence.kind.label } + " · " + money(r.evidence.minor, r.evidence.currency), fontWeight = FontWeight.Bold)
@@ -350,7 +396,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
 
 @Composable
 private fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(24.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(surface).border(1.dp,outline,RoundedCornerShape(24.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 @Composable
 private fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -> String, onChange: (T) -> Unit) {
@@ -358,7 +404,12 @@ private fun <T> Choice(label: String, values: List<T>, value: T, display: (T) ->
     Column {
         Text(label, color = muted, style = MaterialTheme.typography.labelMedium)
         Box {
-            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) { Text(display(value)); Spacer(Modifier.weight(1f)); Text("⌄") }
+            Surface(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min=50.dp), shape = RoundedCornerShape(14.dp), color = raised, border = androidx.compose.foundation.BorderStroke(1.dp,outline)) {
+                Row(Modifier.padding(horizontal=12.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    Text(display(value),modifier=Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
+                    FinGlyph(Glyph.CHEVRON,muted,Modifier.size(18.dp))
+                }
+            }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 values.forEach { v -> DropdownMenuItem(text = { Text(display(v)) }, onClick = { onChange(v); expanded = false }) }
             }
@@ -390,30 +441,48 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     var reference by remember { mutableStateOf(prior?.reference.orEmpty()) }
     var original by remember { mutableStateOf(prior?.originalId) }
     var error by remember { mutableStateOf("") }
-    Text(if (receipt?.fromDocument == true) "Review extracted receipt" else if (raw != null) "Review shared payment" else if (prior != null) "Correct transaction" else "New transaction", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-    if (prior?.source in setOf(Source.SMS, Source.NOTIFICATION)) Text("Verify the payment alert in the originating app. Enter the actual merchant or counterparty; an alert source is not a merchant.", color = cyan)
-    if (raw != null) Text("Verify amount, date, merchant and payment status. An invoice or due amount is not proof of payment. Nothing is saved until confirmed.", color = cyan)
+    FinSection(if (receipt?.fromDocument == true) "Review receipt" else if (raw != null) "Review payment" else if (prior != null) "Correct transaction" else "New transaction",
+        if(raw != null) "Confirm the extracted details before saving." else null,
+        if(raw != null) Glyph.RECEIPT else Glyph.ADD)
+    if (prior?.source in setOf(Source.SMS, Source.NOTIFICATION)) Text("Verify the payment alert in the originating app. Enter the actual merchant or counterparty.", color = cyan)
     if (raw != null) {
-        if (hints.merchant.isNotBlank() || hints.date.isNotBlank() || hints.category != "Other")
-            Text("Receipt suggestions filled where possible. Confirm every proposed value.", color = lime)
-        Panel { Text(raw.take(900), color = muted, maxLines = 12) }
+        var expanded by remember { mutableStateOf(false) }
+        Panel {
+            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min=42.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                FinGlyph(Glyph.RECEIPT,lime)
+                Text(if(expanded) "Hide source text" else "View original receipt text",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+                FinGlyph(Glyph.CHEVRON,muted)
+            }
+            if(expanded) Text(raw.take(2000),color=muted,style=MaterialTheme.typography.bodySmall)
+            Text("An invoice or amount due is not proof of payment. Nothing is saved until confirmed.", color=muted,style=MaterialTheme.typography.bodySmall)
+        }
     }
-    Choice("Type", Kind.entries, kind, { it.label }) { kind = it }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Status.entries.forEach { state -> FilterChip(selected = status == state, onClick = { status = state },
-            label = { Text(state.name.lowercase().replaceFirstChar { it.uppercase() }) }) }
+    Panel {
+        Text("Payment amount", color=lime,style=MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+            OutlinedTextField(amount, { amount = it }, label = { Text("Amount") }, textStyle=MaterialTheme.typography.headlineMedium,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(currency, { currency = it.uppercase(Locale.ROOT).take(3) }, label = { Text("ISO") }, singleLine = true, modifier = Modifier.width(82.dp))
+        }
+        Choice("Transaction type", Kind.entries, kind, { it.label }) { kind = it }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Status.entries.forEach { state -> FilterChip(selected = status == state, onClick = { status = state },
+                label = { Text(state.name.lowercase().replaceFirstChar { it.uppercase() }) }, shape=RoundedCornerShape(50),
+                colors=FilterChipDefaults.filterChipColors(selectedContainerColor=lime,selectedLabelColor=heroInk)) }
+        }
+        if (status != Status.SETTLED) Text("Excluded from spending until payment is confirmed.", color = warm, style = MaterialTheme.typography.bodySmall)
+        else if(kind != Kind.UNKNOWN && !kind.expense && !kind.adjustment && kind != Kind.INCOME) Text("Money movement · not counted as spending.",color=cyan,style=MaterialTheme.typography.bodySmall)
     }
-    if (status != Status.SETTLED) Text("Excluded from spending until payment is confirmed.", color = muted, style = MaterialTheme.typography.bodySmall)
-    OutlinedTextField(amount, { amount = it }, label = { Text("Amount") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(currency, { currency = it.uppercase(Locale.ROOT).take(3) }, label = { Text("Currency (ISO code)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(party, { party = it }, label = { Text("Merchant / counterparty") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(account, { account = it }, label = { Text("Account nickname (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(date, { date = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(trip, { trip = it.take(120) }, label = { Text("Trip name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    if (kind.expense) Choice("Category", (listOf("Fuel","Tolls","Food","Stay","Shopping","Transport","Subscriptions","Fees","Other") + category).distinct(), category, { it }) { category = it }
-    if (kind.expense && category.equals("Fuel", true)) OutlinedTextField(volume, { volume = it.take(14) },
-        label = { Text("Fuel purchased (litres, optional)") }, supportingText = { Text("Receipt quantity, not fuel consumed while driving.") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+    Panel {
+        Text("Transaction details", style=MaterialTheme.typography.titleLarge)
+        OutlinedTextField(party, { party = it }, label = { Text("Merchant / counterparty") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(date, { date = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (kind.expense) Choice("Category", (listOf("Fuel","Tolls","Food","Stay","Shopping","Transport","Subscriptions","Fees","Parking","Other") + category).distinct(), category, { it }) { category = it }
+        if (kind.expense && category.equals("Fuel", true)) OutlinedTextField(volume, { volume = it.take(14) },
+            label = { Text("Fuel purchased (litres, optional)") }, supportingText = { Text("Receipt quantity, not fuel consumed while driving.") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(trip, { trip = it.take(120) }, label = { Text("Trip name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    }
     val knownTrips = remember(snapshot) {
         (snapshot.budgets.map { it.trip } + snapshot.entries.map { it.canonical.trip }).filter { it.isNotBlank() }.distinct().sorted()
     }
@@ -425,7 +494,18 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
             purchases.find { it.id == id }?.let { "${it.canonical.party.ifBlank { it.canonical.kind.label }} · ${money(it.canonical.minor, currency)}" } ?: "Select purchase"
         }) { original = it }
     }
-    OutlinedTextField(reference, { reference = it }, label = { Text("Verified reference (optional)") }, supportingText = { Text("Use the same namespace and unique ID, e.g. upi:123456789012. Never use card numbers.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    var showAdditional by remember { mutableStateOf(account.isNotBlank() || reference.isNotBlank()) }
+    Panel {
+        Row(Modifier.fillMaxWidth().heightIn(min=42.dp).clickable { showAdditional = !showAdditional },
+            verticalAlignment=Alignment.CenterVertically) {
+            Text("Account & payment reference", style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+            FinGlyph(Glyph.CHEVRON,muted)
+        }
+        if(showAdditional) {
+            OutlinedTextField(account, { account = it }, label = { Text("Account nickname (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(reference, { reference = it }, label = { Text("Verified reference (optional)") }, supportingText = { Text("Use the same namespace and unique ID, e.g. upi:123456789012. Never use card numbers.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        } else Text("Add a verified payment reference to help match duplicate evidence.",color=muted,style=MaterialTheme.typography.bodySmall)
+    }
     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
     Button(onClick = {
         try {
@@ -443,7 +523,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
                 if (kind.expense && category.equals("Fuel", true) && volume.isNotBlank()) ReceiptDetails.millilitres(volume) else null)
             submit(e)
         } catch (_: Exception) { error = "Check type, amount, currency, merchant, date, reference, original purchase and any fuel quantity." }
-    }, modifier = Modifier.fillMaxWidth()) { Text("Confirm & record") }
+    }, modifier = Modifier.fillMaxWidth().heightIn(min=56.dp),shape=RoundedCornerShape(18.dp)) { FinGlyph(Glyph.CHECK,heroInk,Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Confirm & record") }
 }
 
 @Composable
@@ -455,7 +535,7 @@ private fun SmsPanel(activity: MainActivity, revision: Int, message: String,
     var senderText by remember { mutableStateOf(settings.approved.sorted().joinToString(", ")) }
     var days by remember { mutableStateOf(30) }
     val approved = BankSms.approvedSenders(senderText)
-    Text("Payment capture", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    FinSection("Payment capture","Approved SMS & payment notifications",Glyph.CAPTURE)
     PaymentNotificationPanel(activity, revision)
     Panel {
         Text(if (!settings.enabled) "Paused" else if (canRead && canReceive) "Capture enabled" else if (canRead) "History import only" else "Permission unavailable", color = lime, style = MaterialTheme.typography.titleLarge)
@@ -533,37 +613,93 @@ private fun rangeLabel(b: TrendBucket) = if (b.from == b.through) b.from.format(
     else "${b.from.format(dateLabel)} – ${b.through.format(dateLabel)}"
 
 @Composable
-private fun SpendingDashboard(report: InsightReport, currency: String) {
+private fun SpendingHero(report: InsightReport, currency: String, trip: String?) {
     val totals = report.totals
-    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF213C2D), Color(0xFF151C29))), RoundedCornerShape(28.dp)).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("NET SPENDING", color = muted, style = MaterialTheme.typography.labelMedium)
-        Text(money(totals.net, currency), color = lime, style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Black)
-        report.range?.let { Text("${it.start} – ${it.end}", color = muted, style = MaterialTheme.typography.bodySmall) }
-        Text("${totals.count} settled purchases · ${money(totals.adjustments, currency)} returned", color = muted)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp))
+        .background(Brush.linearGradient(listOf(Color(0xFFDFFFA4), lime, Color(0xFF9DD86A))))
+        .padding(20.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text("Net spending", color=heroInk, style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+            Text(currency,color=heroInk,style=MaterialTheme.typography.labelLarge,
+                modifier=Modifier.background(Color.White.copy(alpha=.38f),RoundedCornerShape(50)).padding(horizontal=10.dp,vertical=6.dp))
+        }
+        Text(money(totals.net,currency), color=heroInk,style=MaterialTheme.typography.displayMedium,fontWeight=FontWeight.Bold)
+        Text(trip ?: "All expenses",color=heroInk,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+        if (report.trend.isNotEmpty()) {
+            val trend = report.trend
+            val maximum = trend.maxOf { it.minor }.coerceAtLeast(1)
+            Canvas(Modifier.fillMaxWidth().height(52.dp).semantics { contentDescription = "Spending trend for selected period" }) {
+                val step = size.width / trend.size
+                val base = size.height-3.dp.toPx()
+                drawLine(heroInk.copy(alpha=.25f), Offset(0f,base),Offset(size.width,base),1.dp.toPx())
+                trend.forEachIndexed { i, bucket ->
+                    val height = (base * (bucket.minor.toDouble()/maximum).toFloat()).coerceIn(0f,base)
+                    if(height>0) {
+                        val width = (step*.48f).coerceAtMost(14.dp.toPx())
+                        drawRoundRect(heroInk.copy(alpha=if(i==trend.lastIndex) .92f else .56f),
+                            Offset(step*(i+.5f)-width/2,base-height),Size(width,height),
+                            androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+                    }
+                }
+            }
+        } else {
+            Text("No confirmed spending yet", color=heroInk, style=MaterialTheme.typography.bodyMedium)
+        }
+        HorizontalDivider(color=heroInk.copy(alpha=.22f))
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Purchases",color=heroInk,style=MaterialTheme.typography.labelMedium)
+                Text("${totals.count}",color=heroInk,style=MaterialTheme.typography.titleLarge)
+            }
+            Column(Modifier.weight(1.25f)) {
+                Text("Returned",color=heroInk,style=MaterialTheme.typography.labelMedium)
+                Text(money(totals.adjustments,currency),color=heroInk,style=MaterialTheme.typography.titleLarge)
+            }
+        }
+        report.range?.let { Text("${it.start.format(dateLabel)} – ${it.end.format(dateLabel)} ${it.end.year}",style=MaterialTheme.typography.labelMedium,color=heroInk) }
         report.previousNet?.let { prior ->
             val difference = totals.net - prior
             Text(when {
-                difference > 0 -> "${money(difference, currency)} more than previous equal period"
-                difference < 0 -> "${money(-difference, currency)} less than previous equal period"
+                difference > 0 -> "${money(difference,currency)} more than previous equal period"
+                difference < 0 -> "${money(-difference,currency)} less than previous equal period"
                 else -> "Unchanged from previous equal period"
-            }, color = if (difference > 0) Color(0xFFFFA28C) else cyan, style = MaterialTheme.typography.bodyMedium)
+            }, color=heroInk,style=MaterialTheme.typography.bodySmall)
         }
     }
+}
+@Composable
+private fun MetricTile(label: String, value: String, glyph: Glyph, tint: Color, note: String) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(surface).border(1.dp,outline,RoundedCornerShape(22.dp)).padding(14.dp),
+        verticalArrangement=Arrangement.spacedBy(7.dp)) {
+        Box(Modifier.size(36.dp).background(tint.copy(alpha=.12f),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center) { FinGlyph(glyph,tint,Modifier.size(20.dp)) }
+        Text(label, color=muted, style=MaterialTheme.typography.labelLarge)
+        Text(value, color=ivory, style=MaterialTheme.typography.titleLarge)
+        Text(note, color=muted, style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SpendingDashboard(report: InsightReport, currency: String) {
+    val totals = report.totals
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.weight(1f)) { Panel { Text("Income", color = muted); Text(money(totals.income, currency), color = cyan, style = MaterialTheme.typography.titleMedium) } }
-        Box(Modifier.weight(1f)) { Panel { Text("Money movement", color = muted); Text(money(totals.movement, currency), style = MaterialTheme.typography.titleMedium); Text("Not spending", color = muted, style = MaterialTheme.typography.labelSmall) } }
+        Box(Modifier.weight(1f)) { MetricTile("Income",money(totals.income,currency),Glyph.DOWN,cyan,"Money received") }
+        Box(Modifier.weight(1f)) { MetricTile("Money movement",money(totals.movement,currency),Glyph.TRANSFER,warm,"Not spending") }
     }
     if (totals.count == 0) {
         Panel {
-            Text("Your spending insights", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("Record or confirm a paid transaction to unlock trends, categories and merchants. Pending payments, card bill payments and transfers never inflate spending.", color = muted)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                FinGlyph(Glyph.OVERVIEW,lime); Text("Spending insights", style = MaterialTheme.typography.titleLarge)
+            }
+            Canvas(Modifier.fillMaxWidth().height(76.dp).semantics { contentDescription = "Empty spending chart" }) {
+                for (i in 0..3) { val y=size.height*i/3f; drawLine(outline,Offset(0f,y),Offset(size.width,y),1.dp.toPx()) }
+            }
+            Text("Record or confirm a paid transaction to unlock trends, categories and merchants.", color = muted)
+            Text("Card bill payments and transfers are not expenses.", color=cyan, style=MaterialTheme.typography.bodySmall)
         }
         return
     }
     Panel {
-        Text("Spending over time", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Spending over time", style = MaterialTheme.typography.titleLarge)
         if (report.trend.isEmpty() || report.totals.net == 0L) {
             Text("No net spending in this period.", color = muted)
         } else {
@@ -572,7 +708,9 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
             val current = report.trend[selected]
             Text(money(current.minor, currency), style = MaterialTheme.typography.headlineSmall, color = lime, fontWeight = FontWeight.Bold)
             Text(rangeLabel(current), color = muted)
-            Row(Modifier.fillMaxWidth().height(132.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Box(Modifier.fillMaxWidth().height(146.dp)) {
+            Canvas(Modifier.matchParentSize()) { for (i in 0..4) { val y=size.height*i/4f; drawLine(outline,Offset(0f,y),Offset(size.width,y),1.dp.toPx()) } }
+            Row(Modifier.fillMaxWidth().fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.Bottom) {
                 report.trend.forEachIndexed { i, bucket ->
                     val fraction by animateFloatAsState((bucket.minor.toDouble() / max).toFloat().coerceIn(0f, 1f),
@@ -581,9 +719,10 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
                         .semantics { contentDescription = "${rangeLabel(bucket)}, ${money(bucket.minor, currency)}" },
                         contentAlignment = Alignment.BottomCenter) {
                         Box(Modifier.fillMaxWidth().fillMaxHeight(fraction)
-                            .background(if (i == selected) lime else cyan.copy(alpha = 0.62f), RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)))
+                            .background(if (i == selected) lime else Color(0xFF5E876B), RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp)))
                     }
                 }
+            }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(report.trend.first().from.format(dateLabel), color = muted, style = MaterialTheme.typography.labelSmall)
@@ -595,7 +734,14 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
             Canvas(Modifier.fillMaxWidth().height(72.dp).semantics { contentDescription = "Cumulative spending rises to " + money(totals.net, currency) }) {
                 val points = cumulative.mapIndexed { i, value -> Offset(size.width * i / (cumulative.size - 1),
                     (size.height - 5.dp.toPx()) * (1f - (value.toDouble() / totals.net).toFloat()) + 2.dp.toPx()) }
-                for (i in 1 until points.size) drawLine(cyan, points[i-1], points[i], 3.dp.toPx())
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(points.first().x,size.height)
+                    points.forEach { lineTo(it.x,it.y) }
+                    lineTo(points.last().x,size.height); close()
+                }
+                drawPath(path,Brush.verticalGradient(listOf(cyan.copy(alpha=.18f),Color.Transparent)))
+                for (i in 1 until points.size) drawLine(cyan, points[i-1], points[i], 3.dp.toPx(),StrokeCap.Round)
+                drawCircle(cyan,4.dp.toPx(),points.last())
             }
         }
     }
@@ -607,27 +753,28 @@ private fun SpendingDashboard(report: InsightReport, currency: String) {
         if (report.categories.isEmpty()) Text("Record a settled purchase to see the breakdown.", color = muted)
         else {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(136.dp).semantics { contentDescription = "Category spending chart; exact values listed below" }) {
-                    val thickness = 18.dp.toPx()
+                Canvas(Modifier.size(164.dp).semantics { contentDescription = "Category spending chart; exact values listed below" }) {
+                    val thickness = 24.dp.toPx()
                     val arcSize = Size(size.width - thickness, size.height - thickness)
                     var angle = -90f
                     categories.forEachIndexed { i, segment ->
                         val sweep = (segment.minor.toDouble() / totals.net * 360).toFloat()
-                        drawArc(chartColors[i % chartColors.size], angle, sweep, false,
+                        val gap = if (categories.size > 1) minOf(3f, sweep * .4f) else 0f
+                        drawArc(chartColors[i % chartColors.size], angle + gap/2, sweep-gap, false,
                             topLeft = Offset(thickness / 2, thickness / 2), size = arcSize, style = Stroke(thickness))
                         angle += sweep
                     }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${report.categories.size}", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("categories", style = MaterialTheme.typography.labelSmall, color = muted)
+                    Text("${report.categories.size}", style = MaterialTheme.typography.headlineMedium)
+                    Text("categories", style = MaterialTheme.typography.labelMedium, color = muted)
                 }
             }
             categories.forEachIndexed { i, item ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).background(chartColors[i % chartColors.size], RoundedCornerShape(3.dp)))
                     Spacer(Modifier.width(8.dp))
-                    Text(item.label, modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) { Text(item.label, maxLines=2); Text("${(item.minor.toDouble()/totals.net*100).toInt()}%",color=muted,style=MaterialTheme.typography.labelMedium) }
                     Text(money(item.minor, currency), fontWeight = FontWeight.Medium)
                 }
                 val fraction by animateFloatAsState((item.minor.toDouble() / totals.net).toFloat().coerceIn(0f, 1f),
@@ -675,7 +822,7 @@ private fun DailyHeatmap(report: InsightReport, currency: String) {
                     val fraction = (day.minor.toDouble() / max).toFloat().coerceIn(0f, 1f)
                     val color = if (day.minor == 0L) Color(0xFF293443)
                         else androidx.compose.ui.graphics.lerp(Color(0xFF364A37), lime, fraction)
-                    Box(Modifier.weight(1f).height(43.dp).background(color, RoundedCornerShape(9.dp))
+                    Box(Modifier.weight(1f).height(43.dp).clip(RoundedCornerShape(9.dp)).background(color).border(if(selected == day) 2.dp else 0.dp, if(selected == day) ivory else Color.Transparent,RoundedCornerShape(9.dp))
                         .clickable { selected = day }.semantics { contentDescription = "${day.day}: ${money(day.minor, currency)}" },
                         contentAlignment = Alignment.Center) {
                         Text(day.day.dayOfMonth.toString(), color = if (fraction > .5f) background else Color.White,
@@ -739,23 +886,46 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
     val entries = remember(snapshot, applied) { Insights.history(snapshot, applied, null, null) }
     val lastPage = ((entries.size - 1).coerceAtLeast(0)) / 40
     val visiblePage = historyPage.coerceIn(0, lastPage)
-    Text("Activity", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-    OutlinedTextField(query, { change(it.take(120)) }, label = { Text("Search merchant, trip, category or type") },
+    FinSection("Activity","${entries.size} transactions",Glyph.HISTORY)
+    OutlinedTextField(query, { change(it.take(120)) }, placeholder = { Text("Search transactions") },
+        leadingIcon = { FinGlyph(Glyph.SEARCH,muted) },shape=RoundedCornerShape(18.dp),
         singleLine = true, modifier = Modifier.fillMaxWidth())
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        listOf("" to "All", "pending" to "Pending", "purchase" to "Purchases", "credit card bill payment" to "Card bills", "refund" to "Refunds").forEach { (token,label) ->
+            FilterChip(selected=query == token,onClick={ change(token) },label={ Text(label) },shape=RoundedCornerShape(50))
+        }
+    }
     if (query.isNotBlank()) TextButton(onClick = { change("") }) { Text("Clear search") }
-    Text("${entries.size} transaction(s)", color = muted)
-    if (entries.isEmpty()) Text(if (applied.isBlank()) "No transactions yet." else "No matching transactions. Try another search.", color = muted)
+    if (entries.isEmpty()) Panel {
+        FinGlyph(Glyph.HISTORY,lime,Modifier.size(32.dp))
+        Text(if (applied.isBlank()) "No transactions yet." else "No matching transactions",style=MaterialTheme.typography.titleLarge)
+        Text(if(applied.isBlank()) "Share a receipt or add a transaction to get started." else "Try another search.",color=muted)
+    }
     entries.drop(visiblePage * 40).take(40).forEach { entry ->
         key(entry.id) {
             val a = entry.canonical
             Panel {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text(a.party.ifBlank { a.kind.label }, fontWeight = FontWeight.Bold); Text(a.kind.label, color = muted) }
-                    Text(money(a.minor, a.currency), style = MaterialTheme.typography.titleMedium,
-                        color = if (a.kind.expense && a.status == Status.SETTLED) lime else Color.White)
+                val tint = if(a.status != Status.SETTLED) warm else if(a.kind.expense) lime else cyan
+                val glyph = when {
+                    a.kind.adjustment || a.kind == Kind.INCOME -> Glyph.DOWN
+                    !a.kind.expense -> Glyph.TRANSFER
+                    a.category == "Fuel" -> Glyph.FUEL
+                    a.category == "Food" -> Glyph.FOOD
+                    a.category == "Stay" -> Glyph.STAY
+                    a.category == "Shopping" -> Glyph.SHOP
+                    a.category in listOf("Transport","Tolls","Parking") -> Glyph.VEHICLE
+                    else -> Glyph.RECEIPT
                 }
-                Text("${a.status.name.lowercase().replaceFirstChar { it.uppercase() }} · " +
-                    when { a.status != Status.SETTLED -> "Excluded"; a.kind.expense -> "Expense"; a.kind.adjustment -> "Linked adjustment"; a.kind == Kind.INCOME -> "Income"; else -> "Not spending" } +
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(42.dp).background(tint.copy(alpha=.13f),RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center) { FinGlyph(glyph,tint) }
+                    Column(Modifier.weight(1f)) {
+                        Text(a.party.ifBlank { a.kind.label }, fontWeight = FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Text(if(a.kind.expense) a.category else a.kind.label, color = muted,style=MaterialTheme.typography.bodySmall,maxLines=2)
+                    }
+                    Text(money(a.minor, a.currency), style = MaterialTheme.typography.titleMedium,color=tint)
+                }
+                FinChip(a.status.name.lowercase().replaceFirstChar { it.uppercase() },tint)
+                Text(when { a.status != Status.SETTLED -> "Excluded"; a.kind.expense -> "Expense"; a.kind.adjustment -> "Linked adjustment"; a.kind == Kind.INCOME -> "Income"; else -> "Not spending" } +
                     " · ${entry.evidence.size} record(s) · " + entry.evidence.map { it.source.name.lowercase().replace("_", " ") }.distinct().joinToString(", "), color = muted, style = MaterialTheme.typography.bodySmall)
                 Text(java.time.Instant.ofEpochMilli(a.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate().toString() +
                     if (a.trip.isNotBlank()) " · ${a.trip}" else "", color = muted, style = MaterialTheme.typography.bodySmall)
@@ -801,10 +971,13 @@ private fun VehiclePanel(snapshot: Snapshot, activity: MainActivity, revision: I
     val totalDistance = trips.sumOf { it.distanceMetres }
     val totalFuel = trips.sumOf { it.fuelMillilitres ?: 0 }
     fun fmt(n: Double) = String.format(Locale.ENGLISH, "%.1f", n)
-    Text("Vehicle & trips", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-    Panel {
-        Text("DISTANCE LOGGED", color = muted, style = MaterialTheme.typography.labelMedium)
-        Text("${fmt(totalDistance / 1000.0)} km", style = MaterialTheme.typography.displaySmall, color = lime, fontWeight = FontWeight.Black)
+    FinSection("Vehicle & trips","LumaOS · journey expenses",Glyph.VEHICLE)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Brush.linearGradient(listOf(Color(0xFF203B31),surface)))
+        .border(1.dp,Color(0xFF426252),RoundedCornerShape(30.dp)).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            FinGlyph(Glyph.VEHICLE,cyan); Text("Distance logged",color=muted,style=MaterialTheme.typography.titleMedium)
+        }
+        Text("${fmt(totalDistance / 1000.0)} km", style = MaterialTheme.typography.displayMedium, color = lime)
         Text("${trips.size} recorded journeys", color = muted)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
