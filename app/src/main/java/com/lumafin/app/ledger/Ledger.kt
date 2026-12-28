@@ -49,7 +49,7 @@ data class Evidence(
 }
 data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>)
 data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
-data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList())
+data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList())
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
 data class Totals(val gross: Long, val adjustments: Long, val income: Long, val movement: Long, val count: Int) {

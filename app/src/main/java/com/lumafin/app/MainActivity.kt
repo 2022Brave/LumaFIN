@@ -32,6 +32,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumafin.app.ledger.*
+import com.lumafin.app.car.CarSyncPanel
 import com.lumafin.app.ledger.Result
 import com.lumafin.app.storage.SecureStore
 import com.lumafin.app.sms.SmsIngress
@@ -130,7 +131,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Page(val label: String) { HOME("Overview"), HISTORY("History"), REVIEW("Review"), ADD("Add"), SMS("SMS") }
+private enum class Page(val label: String) { HOME("Overview"), HISTORY("History"), REVIEW("Review"), ADD("Add"), CAR("Car"), SMS("SMS") }
 
 @Composable
 private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, store: SecureStore,
@@ -166,7 +167,7 @@ private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, 
                     NavigationBarItem(selected = p == page, onClick = {
                         if (p == Page.ADD && page != Page.ADD) { draftText = null; correction = null }
                         page = p; message = ""
-                    }, icon = { Text(when(p) { Page.HOME -> "◉"; Page.HISTORY -> "≡"; Page.REVIEW -> "◇"; Page.ADD -> "+"; Page.SMS -> "✉" }, fontWeight = FontWeight.Bold) },
+                    }, icon = { Text(when(p) { Page.HOME -> "◉"; Page.HISTORY -> "≡"; Page.REVIEW -> "◇"; Page.ADD -> "+"; Page.SMS -> "✉"; Page.CAR -> "▣" }, fontWeight = FontWeight.Bold) },
                     label = { Text(if (p == Page.REVIEW && snapshot.reviews.isNotEmpty()) "Review (${snapshot.reviews.size})" else p.label) },
                     colors = NavigationBarItemDefaults.colors(indicatorColor = Color(0xFF31432B), selectedIconColor = lime, selectedTextColor = lime))
                 }
@@ -242,6 +243,7 @@ private fun LumaScreen(initial: Snapshot, shared: String?, consume: () -> Unit, 
                         }
                     }
                 }
+                Page.CAR -> CarSyncPanel(store)
                 Page.SMS -> SmsPanel(activity, revision, smsMessage, requestSms, stopSms, scanSms)
                 Page.ADD -> key(draftText, correction?.id) {
                     EntryForm(snapshot, draftText, correction) { evidence ->

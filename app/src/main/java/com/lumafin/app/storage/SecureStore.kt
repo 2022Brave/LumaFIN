@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import com.lumafin.app.ledger.*
 import com.lumafin.app.ledger.Result
+import com.luma.shared.carlink.TripTotals
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -98,6 +99,17 @@ object SnapshotJson {
         put("budgets", JSONArray().apply { s.budgets.forEach { budget -> put(JSONObject().apply {
             put("trip", budget.trip); put("currency", budget.currency); put("minor", budget.minor)
         }) } })
+        put("carTrips", JSONArray().apply { s.carTrips.forEach { trip ->
+            require(trip.valid())
+            put(JSONObject().apply {
+                put("id",trip.id);put("startedMs",trip.startedMs);put("endedMs",trip.endedMs)
+                put("priceMinor",trip.priceMinor ?: JSONObject.NULL)
+                val t=trip.totals
+                put("durationMs",t.durationMs);put("speedCoverageMs",t.speedCoverageMs);put("fuelCoverageMs",t.fuelCoverageMs)
+                put("commonCoverageMs",t.commonCoverageMs);put("distanceKm",t.distanceKm);put("fuelLitres",t.fuelLitres)
+                put("commonKm",t.commonKm);put("commonLitres",t.commonLitres)
+            })
+        } })
     }
     fun read(j: JSONObject): Snapshot {
         require(j.getInt("version") == 1)
@@ -111,6 +123,13 @@ object SnapshotJson {
             j.getJSONArray("dismissed").objects(::readEvidence),
             (j.optJSONArray("budgets") ?: JSONArray()).objects {
                 TripBudget(it.getString("trip"), it.getString("currency"), it.getLong("minor"))
+            },
+            (j.optJSONArray("carTrips") ?: JSONArray()).objects {
+                RecordedCarTrip(it.getString("id"),it.getLong("startedMs"),it.getLong("endedMs"),
+                    if(it.isNull("priceMinor"))null else it.getLong("priceMinor"),
+                    TripTotals(it.getLong("durationMs"),it.getLong("speedCoverageMs"),it.getLong("fuelCoverageMs"),
+                        it.getLong("commonCoverageMs"),it.getDouble("distanceKm"),it.getDouble("fuelLitres"),it.getDouble("commonKm"),it.getDouble("commonLitres")))
+                    .also{trip->require(trip.valid())}
             }
         )
     }

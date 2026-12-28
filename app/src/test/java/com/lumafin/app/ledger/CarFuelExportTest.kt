@@ -1,0 +1,19 @@
+package com.lumafin.app.ledger
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class CarFuelExportTest {
+    private fun entry(id:String,kind:Kind=Kind.PURCHASE,status:Status=Status.SETTLED,category:String="Fuel",currency:String="INR",minor:Long=10000,original:String?=null):Entry{
+        val e=Evidence(Source.MANUAL,id,kind,minor,currency,epochMillis=1760000000000L,status=status,category=category,originalId=original)
+        return Entry(id,e,listOf(e))
+    }
+    @Test fun exportsConfirmedFuelOnlyAndDeductsLinkedRefund(){
+        val snapshot=Snapshot(entries=listOf(entry("fuel"),entry("cash",Kind.CASH_PURCHASE),entry("pending",status=Status.PENDING),entry("bill",Kind.CARD_SETTLEMENT),entry("foreign",currency="USD"),entry("food",category="Food"),entry("refund",Kind.REFUND,minor=3000,original="fuel"),entry("pending-refund",Kind.REFUND,status=Status.PENDING,minor=5000,original="fuel")))
+        val result=exportCarFuel(snapshot)
+        assertEquals(2,result.totalCount)
+        assertEquals(setOf("fuel","cash"),result.payments.map{it.id}.toSet())
+        assertEquals(7000L,result.payments.first{it.id=="fuel"}.netMinor)
+        assertEquals(10000L,result.payments.first{it.id=="fuel"}.grossMinor)
+    }
+}

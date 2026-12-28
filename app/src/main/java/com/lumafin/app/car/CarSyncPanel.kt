@@ -1,0 +1,121 @@
+package com.lumafin.app.car
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.luma.shared.carlink.*
+import com.lumafin.app.ledger.RecordedCarTrip
+import com.lumafin.app.storage.SecureStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+private val labels=mapOf(
+    0x0C to ("Engine RPM" to "rpm"),0x0D to ("Vehicle speed" to "km/h"),0x05 to ("Coolant" to "°C"),
+    0x04 to ("Engine load" to "%"),0x11 to ("Throttle" to "%"),0x0F to ("Intake temperature" to "°C"),
+    0x0B to ("Manifold pressure" to "kPa"),0x33 to ("Barometric pressure" to "kPa"),
+    0x42 to ("Control module voltage" to "V"),0x2F to ("Fuel level" to "%"),
+    0x10 to ("Mass air flow" to "g/s"),0x06 to ("Short fuel trim 1" to "%"),0x07 to ("Long fuel trim 1" to "%"),
+    0x0E to ("Ignition advance" to "°"),0x46 to ("Ambient temperature" to "°C"),0x5C to ("Oil temperature" to "°C"),
+    0x5E to ("Fuel rate" to "L/h"),0x0A to ("Fuel pressure" to "kPa"),0x1F to ("Engine runtime" to "s"),
+    0x21 to ("Distance with MIL on" to "km"),0x23 to ("Fuel rail pressure" to "kPa"),0x31 to ("Distance since codes cleared" to "km"),
+    0x3C to ("Catalyst temperature" to "°C"),0x45 to ("Relative throttle" to "%"),0x49 to ("Accelerator pedal D" to "%"),
+    0x4A to ("Accelerator pedal E" to "%"),0x52 to ("Ethanol" to "%"),0x5B to ("Hybrid battery remaining life" to "%")
+)
+private fun fmt(v:Double?)=v?.let{String.format(Locale.getDefault(),"%.2f",it)}?:"—"
+private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).movePointRight(2).longValueExact().takeIf{it in 1..100000}}.getOrNull()
+
+@Composable fun CarSyncPanel(store:SecureStore){
+    val context=LocalContext.current
+    val state by CarSync.state.collectAsState()
+    var revision by remember{mutableIntStateOf(0)}
+    var selected by remember{mutableStateOf("")}
+    var code by remember{mutableStateOf("")}
+    var litrePrice by remember{mutableStateOf("")}
+    var message by remember{mutableStateOf("")}
+    val peers=remember(revision){CarPeers.list(context)}
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->revision++;message=if(granted)"" else "Nearby devices permission denied."}
+    val trips by produceState<List<RecordedCarTrip>>(emptyList(),state.savedRevision){
+        value=withContext(Dispatchers.IO){runCatching{store.load().carTrips}.getOrDefault(emptyList())}
+    }
+    val now by produceState(SystemClock.elapsedRealtime(),state.running){
+        while(state.running){value=SystemClock.elapsedRealtime();delay(500)}
+    }
+    Text("Car & trip data",style=MaterialTheme.typography.headlineSmall)
+    Text(state.detail,color=MaterialTheme.colorScheme.primary)
+    if(!state.running){
+        Text("Park first. In LumaOS, open Vehicle → Vehicle hub → LumaFIN, select this phone and start sync. Choose the paired head unit below and enter its code.")
+        Text("Connecting shares the latest 200 confirmed INR Fuel purchases (net of linked refunds). No SMS, accounts, merchants or unrelated transactions are transmitted.")
+        if(!CarPeers.permitted(context)&&Build.VERSION.SDK_INT>=31)Button(onClick={permission.launch(Manifest.permission.BLUETOOTH_CONNECT)}){Text("Allow Nearby devices")}
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedButton(onClick={runCatching{context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))}}){Text("Pair head unit")}
+            OutlinedButton(onClick={revision++}){Text("Refresh")}
+        }
+        peers.forEach{p->FilterChip(selected=selected==p.address,onClick={selected=p.address},label={Text(p.name)})}
+        OutlinedTextField(code,{code=it.filter{c->c in '0'..'9'}.take(6)},label={Text("LumaOS pairing code")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
+        Button(enabled=CarPeers.permitted(context)&&peers.any{it.address==selected}&&code.length==6,onClick={
+            message=if(CarSync.connect(context,selected,code)){code="";""} else "Connection could not start"
+        },modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text("Connect & sync fuel")}
+    }else{
+        state.fuelSent?.let{Text("Synced $it of ${state.fuelTotal?:it} eligible fuel payments")}
+        Button(onClick={CarSync.disconnect(context)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Disconnect & finish trip")}
+    }
+    if(message.isNotBlank())Text(message,color=MaterialTheme.colorScheme.error)
+    HorizontalDivider()
+    val obd=state.obd?.takeIf{state.connected&&now-state.receivedAt in 0..5000}
+    val age=((now-state.receivedAt).coerceAtLeast(0)+state.roundTripMs)
+    Text("Live OBD readings",style=MaterialTheme.typography.titleLarge)
+    if(obd?.connected!=true)Text("No fresh OBD data. Connect the scanner in LumaOS.")
+    else {
+        Text(if(obd.relayed)"Scanner via LumaOS phone relay" else "Scanner connected directly to LumaOS")
+        obd.supported.sorted().forEach{pid->
+            val label=labels[pid];val v=obd.value(pid,age,if(pid in setOf(0x0C,0x0D,0x5E))8000 else 30000)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Text(label?.first?:"PID %02X".format(pid),modifier=Modifier.weight(1f))
+                Text(if(v==null)"—" else "${fmt(v.toDouble())} ${label?.second.orEmpty()}")
+            }
+        }
+    }
+    HorizontalDivider()
+    Text("Trip recording",style=MaterialTheme.typography.titleLarge)
+    Text("Distance uses measured OBD speed; fuel uses measured fuel rate. Missing data remains unknown. Estimates do not post expenses.")
+    if(!state.recording){
+        OutlinedTextField(litrePrice,{litrePrice=it.take(12)},label={Text("Fuel price ₹/L (optional)")},singleLine=true,
+            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
+        Button(enabled=state.connected&&(litrePrice.isBlank()||price(litrePrice)!=null),onClick={
+            message=if(CarSync.startTrip(price(litrePrice)))"" else "Start request unavailable"
+        },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Start recording trip")}
+    }else Button(onClick={CarSync.finishTrip()},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Finish & save trip")}
+    state.trip?.let{TripMetrics(it,state.priceMinor)}
+    Text("Recorded trips",style=MaterialTheme.typography.titleLarge)
+    if(trips.isEmpty())Text("No saved trips")
+    trips.sortedByDescending{it.startedMs}.take(30).forEach{trip->
+        Text(DateFormat.getDateTimeInstance().format(Date(trip.startedMs)),style=MaterialTheme.typography.titleMedium)
+        TripMetrics(trip.totals,trip.priceMinor);HorizontalDivider()
+    }
+}
+@Composable private fun TripMetrics(t:TripTotals,priceMinor:Long?){
+    val coverage=if(t.durationMs>0)(t.commonCoverageMs*100/t.durationMs).coerceIn(0,100)else 0
+    Text("${if(t.speedCoverageMs>0)fmt(t.distanceKm) else "—"} km observed · ${if(t.fuelCoverageMs>0)fmt(t.fuelLitres) else "—"} L observed")
+    Text("${fmt(t.economy())} km/L · ${coverage}% paired-data coverage")
+    Text("Estimated observed fuel cost: "+(t.costMinor(priceMinor)?.let{ "₹"+fmt(it/100.0) }?:"—"))
+    val speedCoverage=if(t.durationMs>0)t.speedCoverageMs*100/t.durationMs else 0
+    val fuelCoverage=if(t.durationMs>0)t.fuelCoverageMs*100/t.durationMs else 0
+    Text("Speed coverage: ${speedCoverage}% · fuel-rate coverage: ${fuelCoverage}%")
+}
