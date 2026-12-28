@@ -90,7 +90,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
             else message=if(CarSync.connect(context,selected,code,false)){code="";""} else "Connection could not start"
         },modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(shareFuel)"Review fuel sharing & connect" else "Connect read-only OBD")}
         if(confirmShare)AlertDialog(onDismissRequest={confirmShare=false},title={Text("Share confirmed fuel payments?")},
-            text={Text("The selected LumaOS device will receive the latest eligible INR fuel purchases and updated net amounts while this connection is active. Disconnect to stop sharing.")},
+            text={Text("The selected LumaOS device will receive the latest eligible INR fuel purchases and updated net amounts while this connection is active. A temporary Bluetooth outage will retry for up to 10 minutes during the active session. Disconnect to stop sharing from this device.")},
             confirmButton={Button(onClick={confirmShare=false;message=if(CarSync.connect(context,selected,code,true)){code="";""}else"Connection could not start"}){Text("Confirm & connect")}},
             dismissButton={TextButton(onClick={confirmShare=false}){Text("Cancel")}})
     }else{
@@ -115,7 +115,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     }
     HorizontalDivider()
     Text("Trip recording",style=MaterialTheme.typography.titleLarge)
-    Text("Distance uses measured OBD speed; fuel uses measured fuel rate. Missing data remains unknown. Estimates do not post expenses.")
+    Text("Distance uses measured OBD speed; fuel uses measured fuel rate. During reconnection, the recording remains open but gaps stay unmeasured. Estimates do not post expenses.")
     if(!state.recording){
         OutlinedTextField(tripLabel,{tripLabel=it.take(120)},label={Text("Expense trip tag (optional)")},singleLine=true,modifier=Modifier.fillMaxWidth())
         if(tags.isNotEmpty())Box{

@@ -41,7 +41,11 @@ object CarSync{
 
 class CarSyncService:Service(){
     @Volatile private var stopping=false
-    private var transport:CarLinkTransport?=null
+    @Volatile private var transport:CarLinkTransport?=null
+    @Synchronized private fun attach(link:CarLinkTransport):Boolean{
+        if(stopping){link.close();return false};transport=link;return true
+    }
+    @Synchronized private fun closeTransport(){transport?.close();transport=null}
     private var worker:Thread?=null
     override fun onBind(intent:Intent?)=null
     private fun publish(value:ClientCarState){if(CarSync.owner===this)CarSync.mutable.value=value}
@@ -61,7 +65,6 @@ class CarSyncService:Service(){
                 .setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
             if(Build.VERSION.SDK_INT>=29)startForeground(530,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)else startForeground(530,notification)
         }catch(_:Exception){CarSync.mutable.value=ClientCarState(detail="Could not start sync; check Nearby devices permissions.");stopSelf();return START_NOT_STICKY}
-        val link=CarLinkTransport();transport=link
         CarSync.owner=this;CarSync.commands.set(null)
         publish(ClientCarState(running=true,detail="Connecting to selected LumaOS"))
         worker=Thread({
@@ -88,61 +91,108 @@ class CarSyncService:Service(){
                     detail=if(saved)"Trip saved · observed data only" else if(totals.speedCoverageMs==0L&&totals.fuelCoverageMs==0L)"No usable trip measurements; not saved" else "Trip could not be saved",
                     savedRevision=if(saved)SystemClock.elapsedRealtime() else current.savedRevision))
             }
-            try{
-                val socket=link.connect(this,peer)
-                val input=DataInputStream(socket.inputStream);val output=DataOutputStream(socket.outputStream)
-                link.deadline(10000){CarLinkProtocol.write(output,CarLinkProtocol.Hello(code));require(CarLinkProtocol.read(input)==CarLinkProtocol.Ready)}
-                if(stopping)return@Thread
-                update(current.copy(connected=true,detail=if(shareFuel)"Connected · checking fuel payments" else "Connected · read-only OBD"))
-                var lastSent:FuelBatch?=null;var pending:FuelBatch?=null;var nextLoad=0L
-                while(!stopping){
-                    val now=SystemClock.elapsedRealtime()
-                    if(shareFuel&&now>=nextLoad){
-                        // Never replace the head-unit snapshot with empty data after a ledger read failure.
-                        val next=runCatching{exportCarFuel(store.load())}.getOrNull()
-                        if(next!=null&&next!=lastSent)pending=next
-                        nextLoad=now+30000
+            val retry=CarRetryWindow(SystemClock.elapsedRealtime())
+            var failures=0
+            var reason="Pairing window expired"
+            fun processCommand(now:Long){
+                when(val command=if(CarSync.owner===this)CarSync.commands.getAndSet(null)else null){
+                    is TripCommand.Start->if(accumulator==null&&current.connected){
+                        tripStartedWall=System.currentTimeMillis();price=command.priceMinor;tripLabel=command.label;accumulator=CarTripAccumulator(now)
+                        update(current.copy(recording=true,priceMinor=price,trip=TripTotals(),detail="Recording observed OBD data"))
                     }
-                    val sent=pending
-                    val began=SystemClock.elapsedRealtime()
-                    val reply=link.deadline(12000){
-                        CarLinkProtocol.write(output,CarLinkProtocol.Request(sent))
-                        CarLinkProtocol.read(input) as? CarLinkProtocol.Reply?:error("Unexpected car-link message")
-                    }
-                    val received=SystemClock.elapsedRealtime();lastReplyAt=received
-                    if(sent!=null){
-                        pending=null
-                        if(reply.saved){lastSent=sent;update(current.copy(fuelSent=sent.payments.size,fuelTotal=sent.totalCount,detail="Fuel payments synced"))}
-                        else update(current.copy(detail="Fuel sync not stored on head unit; will retry"))
-                    }
-                    when(val command=if(CarSync.owner===this)CarSync.commands.getAndSet(null)else null){
-                        is TripCommand.Start->if(accumulator==null){
-                            tripStartedWall=System.currentTimeMillis();price=command.priceMinor;tripLabel=command.label;accumulator=CarTripAccumulator(received)
-                            update(current.copy(recording=true,priceMinor=price,trip=TripTotals(),detail="Recording observed OBD data"))
-                        }
-                        TripCommand.Finish->finish(received)
-                        null->Unit
-                    }
-                    accumulator?.observe(reply.obd,received,received-began)
-                    // Auto-save at the maximum duration rather than integrating indefinitely.
-                    if(accumulator?.snapshot(received)?.durationMs?.let{it>=604799000L}==true)finish(received)
-                    update(current.copy(obd=reply.obd,receivedAt=received,roundTripMs=received-began,
-                        trip=accumulator?.snapshot(received)?:current.trip))
-                    Thread.sleep(1000)
+                    TripCommand.Finish->finish(now)
+                    null->Unit
                 }
-            }catch(_:Exception){update(current.copy(connected=false,detail="Link ended · check pairing, code and Bluetooth"))}
+            }
+            fun maintainTrip(now:Long){
+                processCommand(now)
+                if(accumulator?.snapshot(now)?.durationMs?.let{it>=604799000L}==true)finish(now)
+                accumulator?.let{update(current.copy(trip=it.snapshot(now)))}
+            }
+            fun waitRetry(){
+                val now=SystemClock.elapsedRealtime()
+                val until=now+minOf(retry.remaining(now),carRetryDelay(failures++))
+                while(!stopping&&SystemClock.elapsedRealtime()<until){
+                    maintainTrip(SystemClock.elapsedRealtime())
+                    Thread.sleep(minOf(250L,(until-SystemClock.elapsedRealtime()).coerceAtLeast(1)))
+                }
+            }
+            try{
+                while(!stopping&&retry.remaining(SystemClock.elapsedRealtime())>0){
+                    maintainTrip(SystemClock.elapsedRealtime())
+                    val availability=CarPeers.availability(this,peer)
+                    if(availability==CarPeerAvailability.RADIO_OFF){
+                        update(current.copy(connected=false,obd=null,detail="Bluetooth off · waiting for LumaOS"))
+                        waitRetry();continue
+                    }
+                    if(availability!=CarPeerAvailability.READY){reason="Sync stopped · check pairing and Nearby devices permission";break}
+                    val link=CarLinkTransport()
+                    if(!attach(link))break
+                    var handshaking=false
+                    var connectedAt=0L
+                    try{
+                        val socket=link.connect(this,peer,retry.remaining(SystemClock.elapsedRealtime()))
+                        val input=DataInputStream(socket.inputStream);val output=DataOutputStream(socket.outputStream)
+                        handshaking=true
+                        link.deadline(10000){CarLinkProtocol.write(output,CarLinkProtocol.Hello(code));require(CarLinkProtocol.read(input)==CarLinkProtocol.Ready)}
+                        handshaking=false
+                        if(stopping)break
+                        retry.ready();connectedAt=SystemClock.elapsedRealtime()
+                        update(current.copy(connected=true,obd=null,detail=if(current.recording)"Connected · trip recording resumed" else if(shareFuel)"Connected · checking fuel payments" else "Connected · read-only OBD"))
+                        // Always send a fresh authoritative snapshot after reconnect; no append or duplicate entry.
+                        var lastSent:FuelBatch?=null;var pending:FuelBatch?=null;var nextLoad=0L
+                        while(!stopping){
+                            val now=SystemClock.elapsedRealtime()
+                            if(shareFuel&&now>=nextLoad){
+                                val next=runCatching{exportCarFuel(store.load())}.getOrNull()
+                                if(next!=null&&next!=lastSent)pending=next
+                                nextLoad=now+30000
+                            }
+                            val sent=pending
+                            val began=SystemClock.elapsedRealtime()
+                            val reply=link.deadline(12000){
+                                CarLinkProtocol.write(output,CarLinkProtocol.Request(sent))
+                                CarLinkProtocol.read(input) as? CarLinkProtocol.Reply?:error("Unexpected car-link message")
+                            }
+                            val received=SystemClock.elapsedRealtime();lastReplyAt=received
+                            if(sent!=null){
+                                pending=null
+                                if(reply.saved){lastSent=sent;update(current.copy(fuelSent=sent.payments.size,fuelTotal=sent.totalCount,detail="Fuel payments synced"))}
+                                else update(current.copy(detail="Fuel sync not stored on head unit; will retry"))
+                            }
+                            processCommand(received)
+                            accumulator?.observe(reply.obd,received,received-began)
+                            if(accumulator?.snapshot(received)?.durationMs?.let{it>=604799000L}==true)finish(received)
+                            update(current.copy(obd=reply.obd,receivedAt=received,roundTripMs=received-began,
+                                trip=accumulator?.snapshot(received)?:current.trip))
+                            Thread.sleep(1000)
+                        }
+                    }catch(_:Exception){
+                        accumulator?.breakContinuity()
+                        if(stopping)break
+                        if(handshaking){reason="Authentication failed · restart pairing on both apps";break}
+                        val now=SystemClock.elapsedRealtime()
+                        if(connectedAt>0&&now-connectedAt>=20000L)failures=0
+                        retry.lost(now)
+                        reason=if(retry.authorized)"Recovery window expired · start sync again" else "Pairing window expired · check LumaOS"
+                        update(current.copy(connected=false,obd=null,receivedAt=0,roundTripMs=0,
+                            detail=if(retry.authorized)"Connection lost · retrying; missing trip data stays unknown" else "Connecting to selected LumaOS"))
+                    }finally{link.close()}
+                    waitRetry()
+                }
+            }catch(_:Exception){reason="Sync stopped · check Bluetooth"}
             finally{
-                link.close()
-                // A dropped connection closes the current measurement segment; never extrapolate.
+                closeTransport()
                 if(accumulator!=null)finish(maxOf(SystemClock.elapsedRealtime(),lastReplyAt))
-                update(current.copy(running=false,connected=false,obd=null,recording=false))
+                update(current.copy(running=false,connected=false,obd=null,recording=false,
+                    detail=if(current.detail.startsWith("Trip saved")||current.detail.startsWith("Trip could not")||current.detail.startsWith("No usable"))current.detail else if(stopping)"Sync stopped" else reason))
                 if(!stopping)stopSelf()
             }
         },"LumaFIN-car-client").also{it.start()}
         return START_NOT_STICKY
     }
     override fun onDestroy(){
-        stopping=true;transport?.close();transport=null
+        stopping=true;closeTransport()
         // Leave the running flag until the worker has finalized any partial trip.
         if(CarSync.owner===this){
             CarSync.commands.set(null)
