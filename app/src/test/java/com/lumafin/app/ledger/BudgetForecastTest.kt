@@ -64,4 +64,26 @@ class BudgetForecastTest {
         assertNull(SpendingForecast.estimate(s,"USD",today,zone))
         assertNull(SpendingForecast.estimate(s,"INR",today.withDayOfMonth(6),zone))
     }
+    @Test fun categoryProjectionUsesItsOwnHistoryAndBudgetWithoutInventingDormantSpending(){
+        var s=MonthlyBudgets.save(Snapshot(),"Food","INR",45000)
+        s=MonthlyBudgets.save(s,"Fuel","INR",20000)
+        for(back in 1L..3L){
+            val month=YearMonth.from(today).minusMonths(back)
+            for(d in listOf(1,4,7,10,15,21,24,27)){
+                s=add(s,purchase("food-$back-$d",month.atDay(d),10000,category="Food"))
+            }
+        }
+        for(d in listOf(1,4,7,10))s=add(s,purchase("cur-$d",today.withDayOfMonth(d),10000,category="Food"))
+        s=add(s,purchase("card-bill",today,50000,kind=Kind.CARD_SETTLEMENT,category="Food"))
+        s=add(s,purchase("fuel-pending",today,40000,category="Fuel",status=Status.PENDING))
+        s=add(s,purchase("foreign-fuel",today,40000,category="Fuel",currency="USD"))
+        val breakdown=SpendingForecast.breakdown(s,"INR",today,zone)!!
+        val food=breakdown.categories.single()
+        assertEquals("Food",food.category)
+        assertEquals(40000L,food.forecast.recorded)
+        assertEquals(breakdown.overall,food.forecast)
+        assertEquals(45000L,food.budgetMinor!!)
+        assertTrue(food.forecast.expected>food.budgetMinor!!)
+        assertEquals(listOf("Fuel"),breakdown.missingBudgetHistory)
+    }
 }

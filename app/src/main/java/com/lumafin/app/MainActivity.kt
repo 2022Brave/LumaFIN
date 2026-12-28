@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
-        if(event.actionMasked in setOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE))refresh.boost()
+        if(event.actionMasked==MotionEvent.ACTION_DOWN||event.actionMasked==MotionEvent.ACTION_MOVE)refresh.boost()
         return super.dispatchTouchEvent(event)
     }
     private val shared = mutableStateOf<SharedReceipt?>(null)

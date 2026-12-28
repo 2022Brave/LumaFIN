@@ -75,7 +75,9 @@ import java.time.format.DateTimeFormatter
 }
 
 @Composable internal fun ForecastPanel(s:Snapshot,currency:String,today:LocalDate){
-    val forecast=remember(s,currency,today){SpendingForecast.estimate(s,currency,today)}
+    val breakdown=remember(s,currency,today){SpendingForecast.breakdown(s,currency,today)}
+    val forecast=breakdown?.overall
+    var expanded by remember(currency){mutableStateOf(false)}
     Panel{
         Text("Month-end projection",style=MaterialTheme.typography.titleLarge)
         if(forecast==null){
@@ -96,6 +98,34 @@ import java.time.format.DateTimeFormatter
             }
             Text("So far: "+money(forecast.recorded,currency)+" · ${forecast.remainingDays} days remaining.",color=muted,style=MaterialTheme.typography.bodySmall)
             Text("Estimate uses three complete recorded months and this month's pace. The range shows pace scenarios, not a confidence interval. Missing payments can change the result.",color=muted,style=MaterialTheme.typography.bodySmall)
+            if(breakdown!=null&&(breakdown.categories.isNotEmpty()||breakdown.missingBudgetHistory.isNotEmpty())){
+                HorizontalDivider()
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text("Category outlook",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+                    TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Hide" else "Show");FinChevron(expanded)}
+                }
+                AnimatedVisibility(expanded,enter=fadeIn()+expandVertically(tween(FinMotion.PANEL,easing=LumaEase)),exit=fadeOut()+shrinkVertically()){
+                    Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        breakdown.categories.forEach{row->
+                            val limit=row.budgetMinor
+                            val projected=row.forecast.expected
+                            val tint=if(limit!=null&&projected>limit)warm else lime
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Text(row.category,modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                                Text(money(projected,currency),color=tint,style=MaterialTheme.typography.titleSmall)
+                            }
+                            Text("Recorded "+money(row.forecast.recorded,currency)+" · Range "+money(row.forecast.low,currency)+"–"+money(row.forecast.high,currency),color=muted,style=MaterialTheme.typography.bodySmall)
+                            if(limit!=null){
+                                FinProgress((projected.toDouble()/limit).toFloat(),tint)
+                                Text(if(projected>limit)"Projected over limit by "+money(projected-limit,currency)
+                                    else "Projected within "+money(limit,currency)+" limit",color=tint,style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if(breakdown.missingBudgetHistory.isNotEmpty())Text("Not enough category history: "+breakdown.missingBudgetHistory.joinToString(),color=muted,style=MaterialTheme.typography.bodySmall)
+                        Text("Independent category estimates; they need not sum to the overall projection. Only categories with recorded spending in all four months are shown.",color=muted,style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         }
     }
 }

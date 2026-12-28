@@ -62,3 +62,10 @@ No cloud telemetry, uploaded financial data or paid SDK without an explicit deci
 - Native multi-document picker and Android multiple-share. Sequential, bounded per-document validation and encrypted reconciliation with real completed-count progress.
 - Independent recorded, matched, duplicate, review and failed outcomes; one navigation to receipt gallery when batch finishes.
 - Preserve automatic single receipt, SMS, bill-payment and refund accounting. Physical share-provider testing remains pending.
+
+### v0.13.0 — Recognition, forecast, and connected-device diagnostics
+- Strict INR amount grouping and currency guards, suffix INR and Devanagari digits in extracted/shared text, explicit own-account movement and card repayments; generic debits remain review.
+- Strict labelled payment timestamps including date-first and 24-hour layouts; unknown/invalid dates remain unknown. Bundled OCR is still Latin script.
+- Independent category pace forecasts and projected monthly budget exposure with sparse-history exclusions.
+- Read-only CarLink session counters and freshness diagnostics; wire contract unchanged. Throttled interaction refresh preference, battery saver and severe thermal fallback.
+- LumaOS PR #89 includes the identical CarLinkProtocol blob, but LumaOS main lacks the server. Do not claim physical sync or merge the unrelated stacked LumaOS candidate chain here.
