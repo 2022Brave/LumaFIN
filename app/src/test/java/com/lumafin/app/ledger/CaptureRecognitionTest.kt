@@ -16,6 +16,8 @@ class CaptureRecognitionTest {
         assertEquals("500",SharedText.parse("रु ५०० paid").amount)
         assertEquals("",SharedText.parse("₹1,23 paid").amount)
         assertEquals("",SharedText.parse("₹12.345 paid").amount)
+        assertEquals("",SharedText.parse("-500 INR paid").amount)
+        assertEquals("",SharedText.parse("₹500abc paid").amount)
         assertEquals("",SharedText.parse("USD 5 (INR 400) paid").amount)
         assertEquals("",SharedText.parse("₹500 and ₹600 paid").amount)
         assertNull(sms("USD 5 charged to card, INR 400 equivalent"))

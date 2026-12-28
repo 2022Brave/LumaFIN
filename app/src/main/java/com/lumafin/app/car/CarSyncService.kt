@@ -154,6 +154,7 @@ class CarSyncService:Service(){
                             Thread.sleep(1000)
                         }
                     }catch(_:Exception){
+                        if(stopping)break
                         val now=SystemClock.elapsedRealtime()
                         if(connectionStarted>0&&now-connectionStarted>=20000)failures=0
                         retry.lost(now);accumulator?.breakContinuity()

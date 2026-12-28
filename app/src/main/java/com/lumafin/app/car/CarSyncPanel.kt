@@ -78,7 +78,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     Text("Test while parked first. Connection and sensor support depend on the matching LumaOS build, head unit and OBD reader.",color=MaterialTheme.colorScheme.onSurfaceVariant)
     FinStatus(if(state.connected)"Connected" else if(state.running)"Connecting / reconnecting" else "Disconnected",state.detail,if(state.connected)lime else if(state.running)cyan else muted,state.running&&!state.connected,Glyph.VEHICLE)
     val health=CarLinkHealth.inspect(state.connected,state.obd,state.receivedAt,now,state.roundTripMs)
-    if(state.running||state.validReplies>0){
+    if(state.running||state.validReplies>0||state.connectionFailures>0||state.authenticatedConnections>0){
         Text("Link diagnostics",style=MaterialTheme.typography.titleMedium)
         Text("${state.authenticatedConnections} authenticated connections · ${state.validReplies} valid replies · ${state.connectionFailures} failed attempts",style=MaterialTheme.typography.bodySmall)
         if(state.connected&&state.validReplies>0)Text("Last reply: ${state.roundTripMs} ms"+(if(health.freshReply)" · fresh" else " · delayed or stale"),style=MaterialTheme.typography.bodySmall)

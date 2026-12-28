@@ -18,8 +18,8 @@ object SharedText {
     // either side. Reject partial matches (e.g. malformed 1,23 or 12.345).
     private const val numeric = "(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:[.][0-9]{1,2})?"
     private const val marker = "(?:₹|\\bINR\\b|\\bRs\\.?(?![A-Za-z])|रु\\.?|रुपये)"
-    private val prefix = Regex("(?i)$marker\\s*($numeric)(?![0-9]|[,.][0-9])")
-    private val suffix = Regex("(?i)(?<![0-9,.])($numeric)\\s*$marker")
+    private val prefix = Regex("(?i)$marker\\s*($numeric)(?![0-9A-Za-z]|[,.][0-9])")
+    private val suffix = Regex("(?i)(?<![0-9A-Za-z,.-])($numeric)\\s*$marker")
     private val foreign = Regex("(?i)\\b(?:USD|EUR|GBP|AED|SGD|CAD|AUD|JPY|HKD|CHF|CNY|THB|SAR|NZD|MYR|IDR|NPR|BDT|PKR|LKR|BHD|KWD|OMR|QAR|KRW|RUB|ZAR)\\b|[$€£¥]")
     private val numericPattern=Regex("^$numeric$")
     internal fun asciiDigits(text:String):String=text.map{if(it in '०'..'९') '0'+(it-'०') else it}.joinToString("")
@@ -44,7 +44,7 @@ object SharedText {
             ("otp" in t || "statement" in t || "payment due" in t || "amount due" in t) -> Kind.UNKNOWN
             Regex("credit card bill|payment towards (?:your )?credit card|payment received (?:for|towards|on) (?:your )?credit card|credit card (?:repayment|settlement)|payment (?:of|to) (?:your )?credit card").containsMatchIn(t) -> Kind.CARD_SETTLEMENT
             Regex("\\b(refund|refunded|reversal)\\b").containsMatchIn(t) -> Kind.REFUND
-            Regex("\\b(?:own[ -]account transfer|transfer (?:to|from) (?:your )?own account|self transfer)\\b").containsMatchIn(t) -> Kind.TRANSFER
+            Regex("\\b(?:own[ -]account transfer|transfer(?:red)? (?:to|from) (?:your )?own account|self transfer)\\b").containsMatchIn(t) -> Kind.TRANSFER
             "fastag" in t && Regex("\\b(recharge|top.?up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP
             "fastag" in t && Regex("\\b(toll|deducted)\\b").containsMatchIn(t) -> Kind.TOLL
             "atm" in t && ("withdraw" in t || "cash withdrawn" in t) -> Kind.CASH_WITHDRAWAL
