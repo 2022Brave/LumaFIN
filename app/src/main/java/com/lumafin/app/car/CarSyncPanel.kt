@@ -17,6 +17,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.luma.shared.carlink.*
 import com.lumafin.app.ledger.RecordedCarTrip
+import com.lumafin.app.ledger.Snapshot
+import com.lumafin.app.ledger.Ledger
 import com.lumafin.app.storage.SecureStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -41,13 +43,16 @@ private val labels=mapOf(
 private fun fmt(v:Double?)=v?.let{String.format(Locale.getDefault(),"%.2f",it)}?:"—"
 private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).movePointRight(2).longValueExact().takeIf{it in 1..100000}}.getOrNull()
 
-@Composable fun CarSyncPanel(store:SecureStore){
+@Composable fun CarSyncPanel(store:SecureStore,snapshot:Snapshot){
     val context=LocalContext.current
     val state by CarSync.state.collectAsState()
     var revision by remember{mutableIntStateOf(0)}
     var selected by remember{mutableStateOf("")}
     var code by remember{mutableStateOf("")}
     var litrePrice by remember{mutableStateOf("")}
+    var tripLabel by remember{mutableStateOf("")}
+    var tagExpanded by remember{mutableStateOf(false)}
+    val tags=remember(snapshot){(snapshot.entries.map{it.canonical.trip}+snapshot.budgets.map{it.trip}).filter{it.isNotBlank()}.distinct().sorted()}
     var message by remember{mutableStateOf("")}
     val peers=remember(revision){CarPeers.list(context)}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->revision++;message=if(granted)"" else "Nearby devices permission denied."}
@@ -96,17 +101,37 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     Text("Trip recording",style=MaterialTheme.typography.titleLarge)
     Text("Distance uses measured OBD speed; fuel uses measured fuel rate. Missing data remains unknown. Estimates do not post expenses.")
     if(!state.recording){
+        OutlinedTextField(tripLabel,{tripLabel=it.take(120)},label={Text("Expense trip tag (optional)")},singleLine=true,modifier=Modifier.fillMaxWidth())
+        if(tags.isNotEmpty())Box{
+            TextButton(onClick={tagExpanded=true}){Text("Choose ledger trip tag")}
+            DropdownMenu(expanded=tagExpanded,onDismissRequest={tagExpanded=false}){
+                tags.forEach{tag->DropdownMenuItem(text={Text(tag)},onClick={tripLabel=tag;tagExpanded=false})}
+            }
+        }
         OutlinedTextField(litrePrice,{litrePrice=it.take(12)},label={Text("Fuel price ₹/L (optional)")},singleLine=true,
             keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
         Button(enabled=state.connected&&(litrePrice.isBlank()||price(litrePrice)!=null),onClick={
-            message=if(CarSync.startTrip(price(litrePrice)))"" else "Start request unavailable"
+            message=if(CarSync.startTrip(price(litrePrice),tripLabel))"" else "Start request unavailable"
         },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Start recording trip")}
     }else Button(onClick={CarSync.finishTrip()},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Finish & save trip")}
     state.trip?.let{TripMetrics(it,state.priceMinor)}
     Text("Recorded trips",style=MaterialTheme.typography.titleLarge)
     if(trips.isEmpty())Text("No saved trips")
+    Text("Actual tagged spending",style=MaterialTheme.typography.titleLarge)
+    Text("Matches confirmed ledger expenses with live-recorded trips of the same tag. Do not also import the same journey as a completed trip.")
+    trips.filter{it.label.isNotBlank()}.groupBy{it.label}.entries.take(20).forEach{(tag,journeys)->
+        val km=journeys.sumOf{it.totals.distanceKm};val duration=journeys.sumOf{it.totals.durationMs};val covered=journeys.sumOf{it.totals.speedCoverageMs}
+        Text("$tag · ${fmt(km)} observed km",style=MaterialTheme.typography.titleMedium)
+        snapshot.entries.filter{it.canonical.trip==tag}.map{it.canonical.currency}.distinct().forEach{currency->
+            val minor=Ledger.totals(snapshot,currency,tag).net
+            val divisor=java.math.BigDecimal.TEN.pow(java.util.Currency.getInstance(currency).defaultFractionDigits)
+            val cost=java.math.BigDecimal.valueOf(minor).divide(divisor).toDouble()
+            Text("$currency ${fmt(cost)} confirmed net spending"+if(km>0&&duration>0&&covered==duration)" · ${fmt(cost/km)} $currency/km" else " · cost/km requires complete speed coverage")
+        }
+    }
     trips.sortedByDescending{it.startedMs}.take(30).forEach{trip->
-        Text(DateFormat.getDateTimeInstance().format(Date(trip.startedMs)),style=MaterialTheme.typography.titleMedium)
+        Text(trip.label.ifBlank{DateFormat.getDateTimeInstance().format(Date(trip.startedMs))},style=MaterialTheme.typography.titleMedium)
+        if(trip.label.isNotBlank())Text(DateFormat.getDateTimeInstance().format(Date(trip.startedMs)))
         TripMetrics(trip.totals,trip.priceMinor);HorizontalDivider()
     }
 }

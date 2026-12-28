@@ -9,3 +9,14 @@
 7. Better merchant classification and trip reports (fuel, tolls, stay, food), reconciliation regressions and safe export/restore.
 
 No cloud telemetry, uploaded financial data or paid SDK without an explicit decision. Test all changes against the credit-card settlement, duplicate evidence, refund, pending/failed and mixed-currency rules.
+
+## v0.4: receipt and vehicle foundation
+- Native adaptive Luma Trend launcher icon (owner-selected).
+- Dashboard compact states, pending attention, explicit settled confirmation, cumulative graph.
+- ACTION_SEND for receipt text, images and PDFs; direct document picker, bundled offline Latin OCR.
+- Keep OCR drafts pending, review fields, exact document hash and same-day/amount ambiguity review.
+- Vehicle trip storage and dedicated Vehicle tab, paired secure RFCOMM pull contract, manual measurements.
+- Next: matching LumaOS exporter with actual OBD/GPS measurement provenance; online synchronization,
+  multi-receipt batches, receipts with Hindi text, source preview and detailed analytics.
+- Physical tests: Samsung Galaxy S24+ permission allowlist, share from UPI/bank apps, PDF and screenshot
+  recognition, signed OTA over v0.3.1, phone/head-unit pairing with compatible LumaOS exporter.

@@ -49,7 +49,7 @@ data class Evidence(
 }
 data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>)
 data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
-data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList())
+data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList())
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
 data class Totals(val gross: Long, val adjustments: Long, val income: Long, val movement: Long, val count: Int) {
@@ -93,6 +93,8 @@ object Ledger {
     fun ingest(s: Snapshot, e: Evidence, confirmedSeparate: Boolean = false): Result {
         val old = s.entries.flatMap { it.evidence } + s.reviews.map { it.evidence } + s.dismissed
         if (old.any { it == e }) return Result(s, Outcome.DUPLICATE, "Already recorded")
+        if (e.source == Source.RECEIPT && old.any { it.key == e.key })
+            return Result(s, Outcome.DUPLICATE, "This exact receipt has already been imported")
         if (old.any { it.key == e.key }) return review(s, e, emptyList(), "Source ID has conflicting data; verify the source", false)
         if (e.kind == Kind.UNKNOWN) return review(s, e, emptyList(), "Unclassified transaction; select its actual purpose", false)
         val strong = if (e.reference.isBlank()) emptyList() else s.entries.filter { entry ->
@@ -115,8 +117,12 @@ object Ledger {
         if (!confirmedSeparate) {
             val possible = s.entries.filter { entry ->
                 val a = entry.canonical
-                compatible(a, e) && a.party.isNotBlank() && e.party.isNotBlank() &&
-                    key(a.party) == key(e.party) &&
+                val sameParty = compatible(a, e) && a.party.isNotBlank() && e.party.isNotBlank() && key(a.party) == key(e.party)
+                // OCR/receipt party spelling may differ from SMS. Same-day same-kind and
+                // amount is ambiguous: ask rather than silently count twice.
+                val receiptMatch = (e.source == Source.RECEIPT || a.source == Source.RECEIPT) &&
+                    a.kind == e.kind && a.minor == e.minor && a.currency == e.currency && a.originalId == e.originalId
+                (sameParty || receiptMatch) &&
                     // Matching different verified references proves they are distinct.
                     !(a.reference.isNotBlank() && e.reference.isNotBlank() && key(a.reference) != key(e.reference)) &&
                     abs(a.epochMillis - e.epochMillis) <= 24L * 60 * 60 * 1000 &&
@@ -126,6 +132,15 @@ object Ledger {
         }
         val entry = Entry(id(), e, listOf(e))
         return Result(s.copy(entries = s.entries + entry), Outcome.ADDED, "Recorded as ${e.kind.label}")
+    }
+
+    fun confirmPending(s: Snapshot, entryId: String): Result {
+        val entry = s.entries.find { it.id == entryId } ?: return Result(s, Outcome.DUPLICATE, "Transaction unavailable")
+        val a = entry.canonical
+        if (a.status != Status.PENDING || a.kind == Kind.UNKNOWN) return Result(s, Outcome.DUPLICATE, "Not a pending transaction")
+        val confirmation = a.copy(source = Source.MANUAL, sourceId = id(), status = Status.SETTLED)
+        // Use the same attachment and refund safeguards as reconciliation.
+        return attach(s, entry, confirmation)
     }
 
     private fun remaining(s: Snapshot, original: Entry): Long {

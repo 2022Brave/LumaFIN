@@ -25,7 +25,7 @@ fun exportCarFuel(snapshot:Snapshot):FuelBatch{
 }
 
 data class RecordedCarTrip(val id:String=UUID.randomUUID().toString(),val startedMs:Long,val endedMs:Long,
-    val priceMinor:Long?,val totals:TripTotals){
+    val priceMinor:Long?,val totals:TripTotals,val label:String=""){
     fun valid():Boolean{
         val t=totals
         return id.matches(Regex("[A-Za-z0-9_-]{1,80}"))&&startedMs>0&&endedMs>=startedMs&&
@@ -33,6 +33,6 @@ data class RecordedCarTrip(val id:String=UUID.randomUUID().toString(),val starte
             t.speedCoverageMs in 0..t.durationMs&&t.fuelCoverageMs in 0..t.durationMs&&
             t.commonCoverageMs in 0..minOf(t.speedCoverageMs,t.fuelCoverageMs)&&
             listOf(t.distanceKm,t.fuelLitres,t.commonKm,t.commonLitres).all{it.isFinite()&&it in 0.0..1_000_000.0}&&
-            t.commonKm<=t.distanceKm+0.000001&&t.commonLitres<=t.fuelLitres+0.000001
+            label.length<=120&&t.commonKm<=t.distanceKm+0.000001&&t.commonLitres<=t.fuelLitres+0.000001
     }
 }

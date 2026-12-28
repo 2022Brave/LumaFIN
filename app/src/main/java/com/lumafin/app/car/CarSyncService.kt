@@ -22,7 +22,7 @@ data class ClientCarState(val running:Boolean=false,val connected:Boolean=false,
     val obd:ObdSnapshot?=null,val receivedAt:Long=0,val roundTripMs:Long=0,val fuelSent:Int?=null,val fuelTotal:Int?=null,
     val recording:Boolean=false,val trip:TripTotals?=null,val priceMinor:Long?=null,val savedRevision:Long=0)
 internal sealed interface TripCommand{
-    data class Start(val priceMinor:Long?):TripCommand
+    data class Start(val priceMinor:Long?,val label:String):TripCommand
     data object Finish:TripCommand
 }
 object CarSync{
@@ -35,7 +35,7 @@ object CarSync{
         ContextCompat.startForegroundService(c,Intent(c,CarSyncService::class.java).putExtra("peer",peer).putExtra("code",code));true
     }.getOrDefault(false)
     fun disconnect(c:Context){c.stopService(Intent(c,CarSyncService::class.java))}
-    fun startTrip(priceMinor:Long?)=state.value.connected&&!state.value.recording&&(priceMinor==null||priceMinor in 1..100000)&&commands.compareAndSet(null,TripCommand.Start(priceMinor))
+    fun startTrip(priceMinor:Long?,label:String)=state.value.connected&&!state.value.recording&&(priceMinor==null||priceMinor in 1..100000)&&commands.compareAndSet(null,TripCommand.Start(priceMinor,label.trim().take(120)))
     fun finishTrip()=state.value.recording&&commands.compareAndSet(null,TripCommand.Finish)
 }
 
@@ -68,13 +68,14 @@ class CarSyncService:Service(){
             var accumulator:CarTripAccumulator?=null
             var tripStartedWall=0L
             var price:Long?=null
+            var tripLabel=""
             var lastReplyAt=0L
             var current=ClientCarState(running=true,detail="Connecting to selected LumaOS")
             fun update(v:ClientCarState){current=v;publish(v)}
             fun finish(now:Long){
                 val a=accumulator?:return
                 val totals=a.snapshot(now);accumulator=null
-                val record=RecordedCarTrip(startedMs=tripStartedWall,endedMs=System.currentTimeMillis().coerceAtLeast(tripStartedWall),priceMinor=price,totals=totals)
+                val record=RecordedCarTrip(startedMs=tripStartedWall,endedMs=System.currentTimeMillis().coerceAtLeast(tripStartedWall),priceMinor=price,totals=totals,label=tripLabel)
                 val saved=if(record.valid()&&(totals.speedCoverageMs>0||totals.fuelCoverageMs>0))runCatching{
                     store.transact{latest->
                         require(latest.carTrips.size<5000){"Trip history full"}
@@ -114,7 +115,7 @@ class CarSyncService:Service(){
                     }
                     when(val command=if(CarSync.owner===this)CarSync.commands.getAndSet(null)else null){
                         is TripCommand.Start->if(accumulator==null){
-                            tripStartedWall=System.currentTimeMillis();price=command.priceMinor;accumulator=CarTripAccumulator(received)
+                            tripStartedWall=System.currentTimeMillis();price=command.priceMinor;tripLabel=command.label;accumulator=CarTripAccumulator(received)
                             update(current.copy(recording=true,priceMinor=price,trip=TripTotals(),detail="Recording observed OBD data"))
                         }
                         TripCommand.Finish->finish(received)
