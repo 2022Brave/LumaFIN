@@ -52,7 +52,7 @@ import com.lumafin.app.storage.BudgetAlerts
             Button(onClick={action=false},enabled=!activity.backupBusy,modifier=Modifier.weight(1f)){Text("Create backup")}
             OutlinedButton(onClick={action=true},enabled=!activity.backupBusy,modifier=Modifier.weight(1f)){Text("Restore")}
         }
-        if(activity.backupStatus.isNotBlank())Text(activity.backupStatus,color=cyan)
+        if(activity.backupStatus.isNotBlank()) FinStatus(if(activity.backupBusy)"Backup operation" else "Backup result",activity.backupStatus,cyan,activity.backupBusy,Glyph.RECEIPT)
         action?.let{restore->
             var password by remember{mutableStateOf("")}
             var confirm by remember{mutableStateOf("")}

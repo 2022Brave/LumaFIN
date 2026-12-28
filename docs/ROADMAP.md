@@ -43,3 +43,12 @@ No cloud telemetry, uploaded financial data or paid SDK without an explicit deci
 - Reconcile the v0.6.0 design overhaul and receipt parser improvements with the existing live
   car link branch. Preserve application identity and all live/completed journey safeguards.
 - Require successful CI and paired-device testing before production publication.
+
+### v0.10.0 — D3Motion-inspired native interactions
+- Finite touch springs, animated selection/disclosure, exact amount transitions and responsive chart/budget progress.
+- Calendar week alignment and tap-to-inspect day; uses canonical ledger totals (linked returns, scope and exclusions unchanged).
+- Native encrypted receipt carousel with bounded lazy previews; image/PDF first-page previews and extracted text; no HTML/WebView dependency.
+- Real reading, saving, matched, duplicate, review, failure status; receipt imports serialized to avoid contradictory status.
+- Price per litre derived from entered fuel purchase amount and litres; never substitutes for measured consumption.
+- Real CarLink and backup state indicators. Existing adaptive display refresh and Android animation-scale policy remain in control.
+- Physical testing remains: Samsung S24+ and OPPO Find X10, 60/120/144 Hz where exposed, rapid taps, RTL/large text, secure screen locking, actual receipt shares, OBD link and signed OTA.

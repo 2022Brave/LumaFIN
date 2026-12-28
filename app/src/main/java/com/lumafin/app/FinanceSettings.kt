@@ -1,6 +1,10 @@
 package com.lumafin.app
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -23,15 +27,15 @@ import com.lumafin.app.update.UpdateEntry
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             pair.forEach { option ->
                 val selected=option==palette
-                val tint by animateColorAsState(if(selected) option.accent else outline,label="Palette selection")
-                Surface(onClick={select(option)},modifier=Modifier.weight(1f),shape=RoundedCornerShape(20.dp),color=option.card,
+                val tint by animateColorAsState(if(selected) option.accent else outline,FinMotion.change(),label="Palette selection")
+                Surface(modifier=Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).finPress(role=Role.RadioButton){select(option)}.semantics{this.selected=selected},shape=RoundedCornerShape(20.dp),color=option.card,
                     border=androidx.compose.foundation.BorderStroke(if(selected) 2.dp else 1.dp,tint)) {
                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically) {
                             Box(Modifier.size(25.dp).background(option.accent,CircleShape))
                             Box(Modifier.size(21.dp).background(option.secondary,CircleShape))
                             Spacer(Modifier.weight(1f))
-                            if(selected) FinGlyph(Glyph.CHECK,option.accent,Modifier.size(18.dp))
+                            Box(Modifier.size(20.dp),contentAlignment=Alignment.Center){if(selected) FinGlyph(Glyph.CHECK,option.accent,Modifier.size(18.dp))}
                         }
                         Text(option.name,color=Color.White,style=MaterialTheme.typography.titleSmall)
                     }
@@ -60,10 +64,11 @@ import com.lumafin.app.update.UpdateEntry
     Card(colors=CardDefaults.cardColors(containerColor=surface)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("App updates",style=MaterialTheme.typography.titleLarge)
-            Text("Installed v0.9.0",color=muted)
+            Text("Installed v0.10.0",color=muted)
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.10.0 — Native D3Motion-inspired control responses, day drill-down, swipeable saved receipts, real import states, animated budget and fuel values.",color=muted)
             Text("v0.9.0 — Device lock, encrypted portable backup, category limits, private alerts, spending projections, adaptive refresh and experimental live CarLink.",color=muted)
             Text("v0.8.0 — Dashboard redesign, eight themes, animated charts, reference matching, category learning, trip tagging, export and edit history.",color=muted)
             Text("v0.7.0 — Auto receipt log & encrypted original, editable transactions, improved SMS capture, trip budgets in Vehicle, six themes and native motion.",color=muted)

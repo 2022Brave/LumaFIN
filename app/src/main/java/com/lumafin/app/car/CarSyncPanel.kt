@@ -16,6 +16,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.luma.shared.carlink.*
+import com.lumafin.app.FinStatus
+import com.lumafin.app.Glyph
+import com.lumafin.app.lime
+import com.lumafin.app.cyan
+import com.lumafin.app.muted
 import com.lumafin.app.ledger.RecordedCarTrip
 import com.lumafin.app.ledger.Snapshot
 import com.lumafin.app.ledger.Ledger
@@ -71,7 +76,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     }
     Text("Live car link · experimental",style=MaterialTheme.typography.headlineSmall)
     Text("Test while parked first. Connection and sensor support depend on the matching LumaOS build, head unit and OBD reader.",color=MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(state.detail,color=MaterialTheme.colorScheme.primary)
+    FinStatus(if(state.connected)"Connected" else if(state.running)"Connecting / reconnecting" else "Disconnected",state.detail,if(state.connected)lime else if(state.running)cyan else muted,state.running&&!state.connected,Glyph.VEHICLE)
     if(state.connected)Text("Last reply: ${state.roundTripMs} ms · authenticated paired link",style=MaterialTheme.typography.bodySmall)
     if(state.running&&!state.connected)Text("The session can retry the same paired head unit; missing OBD samples are not counted.",style=MaterialTheme.typography.bodySmall)
     if(!state.running){
