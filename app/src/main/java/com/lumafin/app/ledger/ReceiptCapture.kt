@@ -29,7 +29,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
         val status = if (ReceiptParser.explicitSuccess(text) && kind != Kind.UNKNOWN) Status.SETTLED else Status.PENDING
         // Refunds need an original purchase, and generic transfers cannot be inferred.
         return Evidence(source, fingerprint, kind, minor, parsed.currency, hint.merchant.ifBlank { "Shared receipt" },
-            epochMillis = paymentAt ?: capturedAt, status = status, category = if(kind.expense) hint.category else "Other",
+            epochMillis = paymentAt ?: capturedAt, status = status, reference = PaymentReference.extract(text), category = if(kind.expense) hint.category else "Other",
             fuelPurchasedMillilitres = if(kind.expense && hint.category == "Fuel") runCatching { ReceiptDetails.millilitres(hint.fuelLitres) }.getOrNull() else null)
     }
 }

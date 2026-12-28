@@ -89,6 +89,9 @@ object SnapshotJson {
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)
+        s.activeTrip?.let { t -> put("activeTrip", JSONObject().apply {
+            put("trip", t.trip); put("currency", t.currency); put("startedAt", t.startedAt); put("endsAt", t.endsAt)
+        }) }
         put("receipts", JSONArray().apply { s.receipts.forEach { r -> put(JSONObject().apply {
             put("fingerprint",r.fingerprint); put("source",r.source.name); put("text",r.text); put("mime",r.mime)
             put("capturedAt",r.capturedAt); put("paymentAt",r.paymentAt ?: JSONObject.NULL)
@@ -100,6 +103,9 @@ object SnapshotJson {
         put("entries", JSONArray().apply { s.entries.forEach { e -> put(JSONObject().apply {
             put("id", e.id); put("canonical", evidence(e.canonical))
             put("evidence", JSONArray().apply { e.evidence.forEach { put(evidence(it)) } })
+            put("revisions", JSONArray().apply { e.revisions.forEach { r -> put(JSONObject().apply {
+                put("before", evidence(r.before)); put("after", evidence(r.after)); put("editedAt", r.editedAt); put("undo", r.undo)
+            }) } })
         }) } })
         put("reviews", JSONArray().apply { s.reviews.forEach { r -> put(JSONObject().apply {
             put("id", r.id); put("evidence", evidence(r.evidence)); put("candidates", JSONArray(r.candidates))
@@ -114,7 +120,10 @@ object SnapshotJson {
         require(j.getInt("version") == 1)
         fun <T> JSONArray.objects(map: (JSONObject) -> T) = (0 until length()).map { map(getJSONObject(it)) }
         return Snapshot(
-            j.getJSONArray("entries").objects { Entry(it.getString("id"), readEvidence(it.getJSONObject("canonical")), it.getJSONArray("evidence").objects(::readEvidence)) },
+            j.getJSONArray("entries").objects { Entry(it.getString("id"), readEvidence(it.getJSONObject("canonical")), it.getJSONArray("evidence").objects(::readEvidence),
+                (it.optJSONArray("revisions") ?: JSONArray()).objects { r ->
+                    EditRevision(readEvidence(r.getJSONObject("before")), readEvidence(r.getJSONObject("after")), r.getLong("editedAt"), r.optBoolean("undo"))
+                }) },
             j.getJSONArray("reviews").objects {
                 val candidates = it.getJSONArray("candidates")
                 Review(it.getString("id"), readEvidence(it.getJSONObject("evidence")), (0 until candidates.length()).map(candidates::getString), it.getString("reason"), it.getBoolean("separate"))
@@ -128,7 +137,8 @@ object SnapshotJson {
                 ReceiptCapture(r.getString("fingerprint"),Source.valueOf(r.getString("source")),r.getString("text"),r.getString("mime"),
                     r.getLong("capturedAt"),if(r.isNull("paymentAt")) null else r.getLong("paymentAt"),
                     r.optJSONObject("location")?.let { l -> CaptureLocation(l.getDouble("latitude"),l.getDouble("longitude"),l.getDouble("accuracy").toFloat(),l.getLong("observedAt")) })
-            }
+            },
+            activeTrip = j.optJSONObject("activeTrip")?.let { t -> ActiveTrip(t.getString("trip"), t.getString("currency"), t.getLong("startedAt"), t.getLong("endsAt")) }
         )
     }
 }

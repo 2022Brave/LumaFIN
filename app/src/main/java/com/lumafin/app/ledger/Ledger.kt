@@ -33,7 +33,7 @@ data class Evidence(
     val account: String = "",
     val epochMillis: Long,
     val status: Status = Status.SETTLED,
-    // Only a user-verified or connector-verified, namespace-qualified transaction ID.
+    // Namespace-qualified payment ID: user-verified, connector-verified or strictly labelled UPI evidence.
     val reference: String = "",
     val originalId: String? = null,
     val trip: String = "",
@@ -51,9 +51,10 @@ data class Evidence(
             (kind.expense && category.equals("Fuel", true) && fuelPurchasedMillilitres in 1L..10_000_000L))
     }
 }
-data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>)
+data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>, val revisions: List<EditRevision> = emptyList())
+data class EditRevision(val before: Evidence, val after: Evidence, val editedAt: Long, val undo: Boolean = false)
 data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
-data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList())
+data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList(), val activeTrip: ActiveTrip? = null)
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
 data class Totals(val gross: Long, val adjustments: Long, val income: Long, val movement: Long, val count: Int) {
@@ -67,7 +68,13 @@ private fun compatible(a: Evidence, b: Evidence): Boolean {
     // Opposite legs of an explicitly classified transfer may display different accounts.
     if (a.kind.expense || a.kind.adjustment || a.kind == Kind.INCOME) {
         if (a.account.isNotBlank() && b.account.isNotBlank() && key(a.account) != key(b.account)) return false
-        if (a.party.isNotBlank() && b.party.isNotBlank() && key(a.party) != key(b.party)) return false
+        if (a.party.isNotBlank() && b.party.isNotBlank() && key(a.party) != key(b.party)) {
+            // An app/bank header is not a merchant; relax this only for the same explicit UPI reference.
+            val matchedUpi = PaymentReference.isUpi(a.reference) && key(a.reference) == key(b.reference) && abs(a.epochMillis - b.epochMillis) <= 7 * 86_400_000L
+            val genericAutomatic = (a.source != Source.MANUAL && MerchantLearning.generic(a.party)) ||
+                (b.source != Source.MANUAL && MerchantLearning.generic(b.party))
+            if (!matchedUpi || !genericAutomatic) return false
+        }
     }
     return true
 }
@@ -112,7 +119,7 @@ object Ledger {
         val event = capture.evidence() ?: return Result(saved, Outcome.REVIEW, "Receipt saved; enter the missing amount in Activity")
         if (event.kind == Kind.UNKNOWN || event.status != Status.SETTLED || event.kind.adjustment)
             return review(saved, event, emptyList(), "Receipt stored; verify payment purpose and status", false)
-        return ingest(saved, event)
+        return ingest(saved, ActiveTrips.tag(saved, MerchantLearning.apply(saved,event), capture.paymentAt != null))
     }
 
     /** Auto-post only unambiguous classified payment alerts; existing review semantics remain for the rest. */
@@ -124,19 +131,19 @@ object Ledger {
             if(next.entries.any { it.evidence.any { old -> old.key == e.key } } ||
                 next.reviews.any { it.evidence.key == e.key } || next.dismissed.any { it.key == e.key }) continue
             val result = if(e.kind != Kind.UNKNOWN && !e.kind.adjustment && e.status == Status.SETTLED)
-                ingest(next,e) else queueAlerts(next,listOf(e))
+                ingest(next,ActiveTrips.tag(next,MerchantLearning.apply(next,e),true)) else queueAlerts(next,listOf(e))
             if(result.snapshot != next) { next = result.snapshot; changed++ }
         }
         return Result(next, if(changed == 0) Outcome.DUPLICATE else Outcome.ADDED, "$changed payment alert(s) captured")
     }
 
     /** Edit the canonical record in place; preserve its stable ID and all original evidence. */
-    fun edit(s: Snapshot, entryId: String, expected: Evidence, updated: Evidence): Result {
+    fun edit(s: Snapshot, entryId: String, expected: Evidence, updated: Evidence, undo: Boolean = false, now: Long = System.currentTimeMillis()): Result {
         val entry = s.entries.find { it.id == entryId } ?: error("Transaction no longer available")
         require(entry.canonical == expected) { "Transaction changed; reopen before editing" }
         require(updated.kind != Kind.UNKNOWN && updated.party.isNotBlank()) { "Choose a type and merchant" }
         require(updated.reference.isBlank() || s.entries.none { it.id != entryId &&
-            (it.canonical.reference == updated.reference || it.evidence.any { ev -> ev.reference.equals(updated.reference,true) }) }) { "Payment reference already belongs to another transaction" }
+            (it.canonical.reference.equals(updated.reference,true) || it.evidence.any { ev -> ev.reference.equals(updated.reference,true) }) }) { "Payment reference already belongs to another transaction" }
         val linked = s.entries.filter { it.canonical.kind.adjustment && it.canonical.originalId == entryId }
         if(linked.isNotEmpty()) {
             require(updated.kind.expense && updated.status == Status.SETTLED && linked.all { it.canonical.currency == updated.currency }) { "This purchase has linked adjustments" }
@@ -149,7 +156,15 @@ object Ledger {
             require(updated.status != Status.SETTLED || updated.minor <= original.canonical.minor - used) { "Adjustment exceeds original purchase" }
         }
         val correction = updated.copy(source = Source.MANUAL, sourceId = id())
-        return Result(s.copy(entries = s.entries.map { if(it.id == entryId) it.copy(canonical = correction, evidence = it.evidence + correction) else it }), Outcome.ADDED, "Transaction updated")
+        return Result(s.copy(entries = s.entries.map { if(it.id == entryId) it.copy(canonical = correction, evidence = it.evidence + correction, revisions = it.revisions + EditRevision(entry.canonical, correction, now, undo)) else it }), Outcome.ADDED, "Transaction updated")
+    }
+
+    /** Undo only the most recent intact manual edit; all normal refund/reference checks still apply. */
+    fun undoEdit(s: Snapshot, entryId: String): Result {
+        val entry = s.entries.find { it.id == entryId } ?: error("Transaction unavailable")
+        val last = entry.revisions.lastOrNull() ?: error("No saved edit to undo")
+        require(!last.undo && last.after == entry.canonical) { "Cannot undo after further changes" }
+        return edit(s, entryId, entry.canonical, last.before, undo = true)
     }
 
     fun ingest(s: Snapshot, e: Evidence, confirmedSeparate: Boolean = false): Result {
@@ -228,16 +243,16 @@ object Ledger {
             if (original == null || remaining(s, original) < e.minor)
                 return review(s, e, listOf(entry.id), "Adjustment would exceed original expense", false)
         }
-        val mergedCategory = if (a.category == "Other") e.category else a.category
+        val mergedCategory = if (a.category == "Other" && entry.revisions.isEmpty()) e.category else a.category
         val mergedVolume = a.fuelPurchasedMillilitres ?: e.fuelPurchasedMillilitres
         if (mergedVolume != null && !mergedCategory.equals("Fuel", true))
             return review(s, e, listOf(entry.id), "Fuel volume conflicts with the recorded category", false)
         val merged = a.copy(
             status = status,
-            party = a.party.ifBlank { e.party },
+            party = if (a.source != Source.MANUAL && MerchantLearning.generic(a.party) && !MerchantLearning.generic(e.party)) e.party else a.party.ifBlank { e.party },
             account = a.account.ifBlank { e.account },
             reference = a.reference.ifBlank { e.reference },
-            trip = a.trip.ifBlank { e.trip },
+            trip = if(entry.revisions.isNotEmpty()) a.trip else a.trip.ifBlank { e.trip },
             category = mergedCategory,
             fuelPurchasedMillilitres = mergedVolume
         )

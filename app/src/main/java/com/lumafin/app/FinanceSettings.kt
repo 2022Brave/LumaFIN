@@ -60,13 +60,23 @@ import com.lumafin.app.update.UpdateEntry
     Card(colors=CardDefaults.cardColors(containerColor=surface)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("App updates",style=MaterialTheme.typography.titleLarge)
-            Text("Installed v0.7.0",color=muted)
+            Text("Installed v0.8.0",color=muted)
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.8.0 — Dashboard redesign, eight themes, animated charts, reference matching, category learning, trip tagging, export and edit history.",color=muted)
             Text("v0.7.0 — Auto receipt log & encrypted original, editable transactions, improved SMS capture, trip budgets in Vehicle, six themes and native motion.",color=muted)
             Text("v0.6.0 — New dashboard, analytics and navigation.",color=muted)
         }
+    }
+    Panel {
+        Text("Reports",style=MaterialTheme.typography.titleLarge)
+        Text("Export all normalized transactions to a location you choose. Reports are unencrypted files; no receipt images, account references or locations are included.",color=muted,style=MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick={activity.chooseReport(false)},modifier=Modifier.weight(1f)) { Text("Export CSV") }
+            Button(onClick={activity.chooseReport(true)},modifier=Modifier.weight(1f)) { Text("Export PDF") }
+        }
+        if(activity.exportStatus.isNotBlank()) Text(activity.exportStatus,color=cyan)
     }
     Text("Privacy & storage",style=MaterialTheme.typography.titleLarge)
     Text("Transaction data and original receipt files are encrypted on this device. SMS bodies are not retained. Location is optional; no financial data is sent during update checks.",color=muted)

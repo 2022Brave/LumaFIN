@@ -98,7 +98,8 @@ object Insights {
     fun saveBudget(s: Snapshot, trip: String, currency: String, amount: Long?): Snapshot {
         require(trip.isNotBlank() && trip.trim() == trip && trip.length <= 120)
         val new = amount?.let { TripBudget(trip, currency, it) }
-        return s.copy(budgets = s.budgets.filterNot { it.trip == trip && it.currency == currency } + listOfNotNull(new))
+        return s.copy(budgets = s.budgets.filterNot { it.trip == trip && it.currency == currency } + listOfNotNull(new),
+            activeTrip = s.activeTrip?.takeUnless { amount == null && it.trip == trip && it.currency == currency })
     }
 
     /** History includes all statuses and kinds; no data is removed by a filter. */
