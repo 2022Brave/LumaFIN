@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-data class SharedReceipt(val text: String, val fingerprint: String, val fromDocument: Boolean)
+data class SharedReceipt(val text: String, val fingerprint: String, val fromDocument: Boolean, val mime: String = "text/plain")
 object ReceiptReader {
     private const val LIMIT = 20 * 1024 * 1024
     private const val MAX_DIMENSION = 2400
@@ -35,6 +35,9 @@ object ReceiptReader {
                     output.write(buffer, 0, count)
                 }
             } }
+            val original = file.readBytes()
+            val fingerprint = ReceiptParser.fingerprint(original)
+            ReceiptVault.put(context,fingerprint,original)
             val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             fun recognize(bitmap: Bitmap): String = try {
                 Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)), 25, TimeUnit.SECONDS).text
@@ -64,8 +67,8 @@ object ReceiptReader {
                     val bitmap = requireNotNull(BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }))
                     recognize(bitmap)
                 }
-            } finally { recognizer.close() }
-            SharedReceipt(result.take(12000), ReceiptParser.fingerprint(file.readBytes()), true)
+            } catch (_: Exception) { "" } finally { recognizer.close() }
+            SharedReceipt(result.take(12000), fingerprint, true, mime)
         } finally { file.delete() }
     }
 }

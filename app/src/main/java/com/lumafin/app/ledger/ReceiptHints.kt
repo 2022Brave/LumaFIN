@@ -25,10 +25,11 @@ object ReceiptDetails {
     fun suggest(text: String, today: LocalDate = LocalDate.now()): ReceiptHints {
         val lines = text.take(12000).lines()
         // "To:" is only a recipient suggestion on the specific receipts identified by the amount-layout rule.
-        val confirmedLayout = ReceiptParser.explicitTransferAmounts(text).size == 1
+        val confirmedLayout = ReceiptParser.explicitSuccess(text) && ReceiptParser.parse(text).amount.isNotBlank() || ReceiptParser.explicitTransferAmounts(text).size == 1
         val recipientLabel = Regex("(?i)^\\s*to\\s*:\\s*(.{2,100})$")
-        val merchants = lines.mapNotNull { line ->
+        val merchants = lines.mapIndexedNotNull { index, line ->
             (merchantLabel.matchEntire(line) ?: if (confirmedLayout) recipientLabel.matchEntire(line) else null)?.groupValues?.get(1)?.trim()
+                ?: if (confirmedLayout && line.trim().matches(Regex("(?i)^to:?$"))) lines.getOrNull(index+1)?.trim() else null
         }
             .filter { it.any(Char::isLetter) && !privateValue.containsMatchIn(it) }.distinct()
         val inr = Regex("(?i)₹|\\b(?:INR|Rs\\.?)\\b").containsMatchIn(text)
@@ -40,7 +41,9 @@ object ReceiptDetails {
                 else return@mapNotNull null
             }.getOrNull()?.takeIf { !it.isAfter(today) && it.year >= 1990 }
         }.distinct()
-        val categories = categoryRules.filter { (_, rule) -> rule.containsMatchIn(text) }.map { it.first }
+        val explicit = if(confirmedLayout) lines.map { it.trim().replace(Regex("^[^A-Za-z]+"), "").replace(Regex("(?i)\\s+edit$"), "").trim() }
+            .filter { it in listOf("Food","Fuel","Tolls","Stay","Shopping","Transport","Parking","Fees","Subscriptions") }.distinct() else emptyList()
+        val categories = (categoryRules.filter { (_, rule) -> rule.containsMatchIn(text) }.map { it.first } + explicit).distinct()
         val category = categories.singleOrNull() ?: "Other"
         val volumes = if (category == "Fuel") lines.mapNotNull { volume.matchEntire(it)?.groupValues?.get(1) }
             .mapNotNull { runCatching { BigDecimal(it).stripTrailingZeros().toPlainString() }.getOrNull() }

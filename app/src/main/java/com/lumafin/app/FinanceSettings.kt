@@ -1,0 +1,73 @@
+package com.lumafin.app
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.lumafin.app.receipt.ReceiptLocation
+import com.lumafin.app.sms.SmsIngress
+import com.lumafin.app.notifications.PaymentNotifications
+import com.lumafin.app.update.UpdateEntry
+
+@Composable internal fun SettingsPanel(activity:MainActivity,revision:Int,palette:FinancePalette,select:(FinancePalette)->Unit,openCapture:()->Unit) {
+    FinSection("Settings","Personalize LumaFIN",Glyph.SETTINGS)
+    Text("Color palettes",style=MaterialTheme.typography.titleLarge)
+    FinancePalettes.chunked(2).forEach { pair ->
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            pair.forEach { option ->
+                val selected=option==palette
+                val tint by animateColorAsState(if(selected) option.accent else outline,label="Palette selection")
+                Surface(onClick={select(option)},modifier=Modifier.weight(1f),shape=RoundedCornerShape(20.dp),color=option.card,
+                    border=androidx.compose.foundation.BorderStroke(if(selected) 2.dp else 1.dp,tint)) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.size(25.dp).background(option.accent,CircleShape))
+                            Box(Modifier.size(21.dp).background(option.secondary,CircleShape))
+                            Spacer(Modifier.weight(1f))
+                            if(selected) FinGlyph(Glyph.CHECK,option.accent,Modifier.size(18.dp))
+                        }
+                        Text(option.name,color=Color.White,style=MaterialTheme.typography.titleSmall)
+                    }
+                }
+            }
+        }
+    }
+    Card(colors=CardDefaults.cardColors(containerColor=surface)) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("Capture & permissions",style=MaterialTheme.typography.titleLarge)
+            val sms=remember(revision) { SmsIngress.settings(activity) }
+            Text("SMS: "+when { !SmsIngress.canRead(activity)->"Permission not granted"; !sms.enabled->"Paused"; else->"Enabled" },color=muted)
+            Text("Notifications: "+if(PaymentNotifications.granted(activity)) "Access granted" else "Not granted",color=muted)
+            Button(onClick=openCapture,modifier=Modifier.fillMaxWidth()) { Text("Configure automatic payment capture") }
+            val enabled=remember(revision) { ReceiptLocation.enabled(activity) }
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Receipt location")
+                    Text("Use a recent permitted device fix when sharing. No background tracking.",color=muted,style=MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked=enabled,onCheckedChange={activity.enableReceiptLocation(it)})
+            }
+            if(enabled && !ReceiptLocation.allowed(activity)) TextButton(onClick={activity.enableReceiptLocation(true)}) { Text("Grant location permission") }
+        }
+    }
+    Card(colors=CardDefaults.cardColors(containerColor=surface)) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("App updates",style=MaterialTheme.typography.titleLarge)
+            Text("Installed v0.7.0",color=muted)
+            UpdateEntry(activity)
+            HorizontalDivider()
+            Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.7.0 — Auto receipt log & encrypted original, editable transactions, improved SMS capture, trip budgets in Vehicle, six themes and native motion.",color=muted)
+            Text("v0.6.0 — New dashboard, analytics and navigation.",color=muted)
+        }
+    }
+    Text("Privacy & storage",style=MaterialTheme.typography.titleLarge)
+    Text("Transaction data and original receipt files are encrypted on this device. SMS bodies are not retained. Location is optional; no financial data is sent during update checks.",color=muted)
+}

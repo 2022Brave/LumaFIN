@@ -89,6 +89,13 @@ object SnapshotJson {
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)
+        put("receipts", JSONArray().apply { s.receipts.forEach { r -> put(JSONObject().apply {
+            put("fingerprint",r.fingerprint); put("source",r.source.name); put("text",r.text); put("mime",r.mime)
+            put("capturedAt",r.capturedAt); put("paymentAt",r.paymentAt ?: JSONObject.NULL)
+            r.location?.let { l -> put("location",JSONObject().apply {
+                put("latitude",l.latitude); put("longitude",l.longitude); put("accuracy",l.accuracyMetres.toDouble()); put("observedAt",l.observedAt)
+            }) }
+        }) } })
         put("vehicleTrips", JSONArray().apply { s.vehicleTrips.forEach { put(VehicleCodec.encode(it)) } })
         put("entries", JSONArray().apply { s.entries.forEach { e -> put(JSONObject().apply {
             put("id", e.id); put("canonical", evidence(e.canonical))
@@ -116,7 +123,12 @@ object SnapshotJson {
             (j.optJSONArray("budgets") ?: JSONArray()).objects {
                 TripBudget(it.getString("trip"), it.getString("currency"), it.getLong("minor"))
             },
-            (j.optJSONArray("vehicleTrips") ?: JSONArray()).objects { VehicleCodec.decode(it) }
+            (j.optJSONArray("vehicleTrips") ?: JSONArray()).objects { VehicleCodec.decode(it) },
+            receipts = (j.optJSONArray("receipts") ?: JSONArray()).objects { r ->
+                ReceiptCapture(r.getString("fingerprint"),Source.valueOf(r.getString("source")),r.getString("text"),r.getString("mime"),
+                    r.getLong("capturedAt"),if(r.isNull("paymentAt")) null else r.getLong("paymentAt"),
+                    r.optJSONObject("location")?.let { l -> CaptureLocation(l.getDouble("latitude"),l.getDouble("longitude"),l.getDouble("accuracy").toFloat(),l.getLong("observedAt")) })
+            }
         )
     }
 }

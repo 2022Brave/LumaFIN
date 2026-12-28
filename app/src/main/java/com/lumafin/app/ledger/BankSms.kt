@@ -8,6 +8,16 @@ object BankSms {
         .map { it.trim() }.filter { it.matches(Regex("[A-Za-z0-9-]{2,40}")) }
         .map { it.uppercase(Locale.ROOT) }.take(50).toSet()
 
+    // Operator/region prefixes and TRAI suffixes can vary. Only opt-in, recognized financial header codes.
+    private val bankCodes = setOf("HDFCBK","HDFCBA","HDFCBN","ICICIB","ICICIT","SBIINB","SBIUPI","SBICRD","AXISBK","AXISCC","KOTAKB","KOTAKM","IDFCFB","IDFCBK","INDUSB","INDBNK","YESBNK","BOIIND","BOBUPI","BOBCRD","PNBSMS","CANBNK","RBLBNK","RBLCRD","AMEXIN","FEDBNK","PAYTMB","PHONEP","GPAYUP","AIRTEL","FASTAG")
+    fun recognizedBankHeader(sender:String): Boolean {
+        val normalized=sender.trim().uppercase(Locale.ROOT)
+        val parts=normalized.split('-')
+        val code=if(parts.size>=2 && parts.first().matches(Regex("[A-Z]{2}"))) parts[1] else if(parts.size==1) parts[0] else return false
+        return code in bankCodes && (parts.size<=2 || parts.size==3 && parts.last() in setOf("T","S"))
+    }
+    fun senderAllowed(sender:String, approved:Set<String>, detect:Boolean):Boolean =
+        sender.trim().uppercase(Locale.ROOT) in approved || detect && recognizedBankHeader(sender)
     private val secrets = Regex("\\b(?:otp|one[ -]time (?:password|passcode|pin)|verification code|security code|authentication code|login code|cvv|mpin|upi pin|password)\\b", RegexOption.IGNORE_CASE)
     private val notice = Regex("\\b(?:statement (?:generated|ready|available)|payment due|amount due|minimum due|pay by|pay before|reminder|offer|pre[ -]?approved|reward points|cashback offer)\\b", RegexOption.IGNORE_CASE)
     private val action = Regex("\\b(?:debited|credited|spent|deducted|withdrawn|withdrawal|paid|payment received|payment successful|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
@@ -29,15 +39,18 @@ object BankSms {
             draft.kind != Kind.UNKNOWN -> draft.kind
             // Explicit card purchase only. Generic UPI/debit/credit is ambiguous.
             Regex("\\b(?:spent|purchase[d]?)\\b").containsMatchIn(lower) &&
-                Regex("\\b(?:credit card|debit card)\\b").containsMatchIn(lower) &&
+                Regex("\\b(?:credit card|debit card|rupay credit|bank card)\\b").containsMatchIn(lower) &&
                 !Regex("\\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer)\\b").containsMatchIn(lower) -> Kind.PURCHASE
             else -> Kind.UNKNOWN
         }
         val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return null
-        // No raw SMS, card/account numbers, links, or reference guessed from a message.
-        // User reviews merchant, reference, account and status before posting.
+        // Retain only a clearly delimited merchant, never account numbers, URL or UPI ID.
+        val merchant = if(type==Kind.PURCHASE) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
+            .find(primary)?.groupValues?.get(1)?.trim()?.takeUnless {
+                Regex("(?i)\\b(?:card|account|otp|pin|balance|bank)\\b|\\d{6,}|@|https?").containsMatchIn(it)
+            } else null
         return Evidence(Source.SMS, sourceId, type, minor, draft.currency,
-            party = "Alert from $normalizedSender", epochMillis = receivedAt, status = draft.status,
+            party = merchant ?: "Alert from $normalizedSender", epochMillis = receivedAt, status = draft.status,
             category = when (type) { Kind.TOLL -> "Tolls"; Kind.FEE -> "Fees"; else -> "Other" })
     }
 }

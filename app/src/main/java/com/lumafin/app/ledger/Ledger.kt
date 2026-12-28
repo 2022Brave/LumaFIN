@@ -53,7 +53,7 @@ data class Evidence(
 }
 data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>)
 data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
-data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList())
+data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList())
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
 data class Totals(val gross: Long, val adjustments: Long, val income: Long, val movement: Long, val count: Int) {
@@ -99,6 +99,57 @@ object Ledger {
         }
         return if (added.isEmpty()) Result(s, Outcome.DUPLICATE, "Already reviewed or imported")
         else Result(s.copy(reviews = s.reviews + added), Outcome.REVIEW, "${added.size} alert(s) awaiting review")
+    }
+
+    /** Capture first; uncertain amounts remain in the receipt log instead of inventing zero-rupee entries. */
+    fun captureReceipt(s: Snapshot, capture: ReceiptCapture): Result {
+        if (s.receipts.any { it.fingerprint == capture.fingerprint }) return Result(s, Outcome.DUPLICATE, "Receipt already saved")
+        val saved = s.copy(receipts = s.receipts + capture)
+        if(s.entries.any { it.evidence.any { ev -> ev.source==capture.source && ev.sourceId==capture.fingerprint } } ||
+            s.reviews.any { it.evidence.source==capture.source && it.evidence.sourceId==capture.fingerprint } ||
+            s.dismissed.any { it.source==capture.source && it.sourceId==capture.fingerprint })
+            return Result(saved,Outcome.ATTACHED,"Original receipt saved with existing log")
+        val event = capture.evidence() ?: return Result(saved, Outcome.REVIEW, "Receipt saved; enter the missing amount in Activity")
+        if (event.kind == Kind.UNKNOWN || event.status != Status.SETTLED || event.kind.adjustment)
+            return review(saved, event, emptyList(), "Receipt stored; verify payment purpose and status", false)
+        return ingest(saved, event)
+    }
+
+    /** Auto-post only unambiguous classified payment alerts; existing review semantics remain for the rest. */
+    fun captureAlerts(s: Snapshot, rows: List<Evidence>): Result {
+        var next = s
+        var changed = 0
+        for(e in rows) {
+            require(e.source == Source.SMS || e.source == Source.NOTIFICATION)
+            if(next.entries.any { it.evidence.any { old -> old.key == e.key } } ||
+                next.reviews.any { it.evidence.key == e.key } || next.dismissed.any { it.key == e.key }) continue
+            val result = if(e.kind != Kind.UNKNOWN && !e.kind.adjustment && e.status == Status.SETTLED)
+                ingest(next,e) else queueAlerts(next,listOf(e))
+            if(result.snapshot != next) { next = result.snapshot; changed++ }
+        }
+        return Result(next, if(changed == 0) Outcome.DUPLICATE else Outcome.ADDED, "$changed payment alert(s) captured")
+    }
+
+    /** Edit the canonical record in place; preserve its stable ID and all original evidence. */
+    fun edit(s: Snapshot, entryId: String, expected: Evidence, updated: Evidence): Result {
+        val entry = s.entries.find { it.id == entryId } ?: error("Transaction no longer available")
+        require(entry.canonical == expected) { "Transaction changed; reopen before editing" }
+        require(updated.kind != Kind.UNKNOWN && updated.party.isNotBlank()) { "Choose a type and merchant" }
+        require(updated.reference.isBlank() || s.entries.none { it.id != entryId &&
+            (it.canonical.reference == updated.reference || it.evidence.any { ev -> ev.reference.equals(updated.reference,true) }) }) { "Payment reference already belongs to another transaction" }
+        val linked = s.entries.filter { it.canonical.kind.adjustment && it.canonical.originalId == entryId }
+        if(linked.isNotEmpty()) {
+            require(updated.kind.expense && updated.status == Status.SETTLED && linked.all { it.canonical.currency == updated.currency }) { "This purchase has linked adjustments" }
+            require(linked.filter { it.canonical.status == Status.SETTLED }.sumOf { it.canonical.minor } <= updated.minor) { "Amount cannot be below linked refunds" }
+        }
+        if(updated.kind.adjustment) {
+            val original = s.entries.find { it.id == updated.originalId && it.id != entryId } ?: error("Choose original purchase")
+            require(original.canonical.kind.expense && original.canonical.status == Status.SETTLED && original.canonical.currency == updated.currency)
+            val used = s.entries.filter { it.id != entryId && it.canonical.kind.adjustment && it.canonical.originalId == original.id && it.canonical.status == Status.SETTLED }.sumOf { it.canonical.minor }
+            require(updated.status != Status.SETTLED || updated.minor <= original.canonical.minor - used) { "Adjustment exceeds original purchase" }
+        }
+        val correction = updated.copy(source = Source.MANUAL, sourceId = id())
+        return Result(s.copy(entries = s.entries.map { if(it.id == entryId) it.copy(canonical = correction, evidence = it.evidence + correction) else it }), Outcome.ADDED, "Transaction updated")
     }
 
     fun ingest(s: Snapshot, e: Evidence, confirmedSeparate: Boolean = false): Result {
