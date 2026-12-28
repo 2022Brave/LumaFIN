@@ -20,3 +20,14 @@ No cloud telemetry, uploaded financial data or paid SDK without an explicit deci
   multi-receipt batches, receipts with Hindi text, source preview and detailed analytics.
 - Physical tests: Samsung Galaxy S24+ permission allowlist, share from UPI/bank apps, PDF and screenshot
   recognition, signed OTA over v0.3.1, phone/head-unit pairing with compatible LumaOS exporter.
+
+## v0.5: capture and vehicle exchange
+- Opt-in payment notification listener with explicit app package allowlist, secret/notice filtering,
+  normalized review candidates only; do not circumvent Android restricted permissions.
+- Conservative labelled merchant/date/category/fuel-volume receipt suggestions, editable before posting;
+  explicit purchased litres distinct from OBD consumption.
+- Daily spending calendar, selected day, spending-day count and average/day; linked refunds stay on
+  original purchase date, money movement remains separate.
+- Named-trip fuel snapshot export with user confirmation, refund-aware totals, no non-fuel data;
+  v1 read-only trip pull remains supported. LumaOS companion v2 exporter is required.
+- Manual linking of imported journey to ledger trip. Physical testing and background/internet sync remain pending.

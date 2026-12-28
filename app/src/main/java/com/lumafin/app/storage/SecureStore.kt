@@ -78,12 +78,14 @@ object SnapshotJson {
         put("minor", e.minor); put("currency", e.currency); put("party", e.party); put("account", e.account)
         put("epochMillis", e.epochMillis); put("status", e.status.name); put("reference", e.reference)
         put("originalId", e.originalId ?: JSONObject.NULL); put("trip", e.trip); put("category", e.category)
+        put("fuelPurchasedMillilitres", e.fuelPurchasedMillilitres ?: JSONObject.NULL)
     }
     private fun readEvidence(j: JSONObject) = Evidence(
         Source.valueOf(j.getString("source")), j.getString("sourceId"), Kind.valueOf(j.getString("kind")),
         j.getLong("minor"), j.getString("currency"), j.getString("party"), j.getString("account"),
         j.getLong("epochMillis"), Status.valueOf(j.getString("status")), j.getString("reference"),
-        if (j.isNull("originalId")) null else j.getString("originalId"), j.getString("trip"), j.getString("category")
+        if (j.isNull("originalId")) null else j.getString("originalId"), j.getString("trip"), j.getString("category"),
+        if (j.isNull("fuelPurchasedMillilitres")) null else j.getLong("fuelPurchasedMillilitres")
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)

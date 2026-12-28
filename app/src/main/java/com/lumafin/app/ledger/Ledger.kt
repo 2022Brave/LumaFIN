@@ -21,7 +21,7 @@ enum class Kind(val label: String, val expense: Boolean = false) {
     val adjustment get() = this == REFUND || this == REIMBURSEMENT
 }
 enum class Status { PENDING, SETTLED, FAILED }
-enum class Source { MANUAL, SHARED_TEXT, SMS, RECEIPT, STATEMENT }
+enum class Source { MANUAL, SHARED_TEXT, SMS, RECEIPT, STATEMENT, NOTIFICATION }
 data class Evidence(
     val source: Source,
     // Source-native stable ID when available; unique import ID otherwise.
@@ -37,7 +37,9 @@ data class Evidence(
     val reference: String = "",
     val originalId: String? = null,
     val trip: String = "",
-    val category: String = "Other"
+    val category: String = "Other",
+    // Optional, user-verified volume purchased on a fuel receipt; never OBD consumption.
+    val fuelPurchasedMillilitres: Long? = null
 ) {
     val key get() = "${source.name}:$sourceId"
     init {
@@ -45,6 +47,8 @@ data class Evidence(
         require(Currency.getInstance(currency).defaultFractionDigits >= 0)
         require(reference.isBlank() || (reference.contains(':') && reference.substringBefore(':').isNotBlank() && reference.substringAfter(':').isNotBlank()))
         require(epochMillis >= 0)
+        require(fuelPurchasedMillilitres == null ||
+            (kind.expense && category.equals("Fuel", true) && fuelPurchasedMillilitres in 1L..10_000_000L))
     }
 }
 data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>)
@@ -58,6 +62,8 @@ data class Totals(val gross: Long, val adjustments: Long, val income: Long, val 
 private fun key(s: String) = s.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
 private fun compatible(a: Evidence, b: Evidence): Boolean {
     if (a.kind != b.kind || a.minor != b.minor || a.currency != b.currency || a.originalId != b.originalId) return false
+    if (a.fuelPurchasedMillilitres != null && b.fuelPurchasedMillilitres != null &&
+        a.fuelPurchasedMillilitres != b.fuelPurchasedMillilitres) return false
     // Opposite legs of an explicitly classified transfer may display different accounts.
     if (a.kind.expense || a.kind.adjustment || a.kind == Kind.INCOME) {
         if (a.account.isNotBlank() && b.account.isNotBlank() && key(a.account) != key(b.account)) return false
@@ -77,14 +83,19 @@ object Ledger {
     }
 
     fun queueSmsBatch(s: Snapshot, rows: List<Evidence>): Result {
+        require(rows.all { it.source == Source.SMS })
+        return queueAlerts(s, rows)
+    }
+
+    fun queueAlerts(s: Snapshot, rows: List<Evidence>): Result {
         val seen = HashSet<String>()
         s.entries.forEach { entry -> entry.evidence.forEach { seen.add(it.key) } }
         s.reviews.forEach { seen.add(it.evidence.key) }
         s.dismissed.forEach { seen.add(it.key) }
         val added = rows.mapNotNull { e ->
-            require(e.source == Source.SMS)
+            require(e.source == Source.SMS || e.source == Source.NOTIFICATION)
             if (!seen.add(e.key)) null else Review(id(), e, emptyList(),
-                "Bank alert: verify type, amount, date, merchant and reference before posting", false)
+                "Payment alert: verify type, amount, date, merchant and reference before posting", false)
         }
         return if (added.isEmpty()) Result(s, Outcome.DUPLICATE, "Already reviewed or imported")
         else Result(s.copy(reviews = s.reviews + added), Outcome.REVIEW, "${added.size} alert(s) awaiting review")
@@ -120,13 +131,14 @@ object Ledger {
                 val sameParty = compatible(a, e) && a.party.isNotBlank() && e.party.isNotBlank() && key(a.party) == key(e.party)
                 // OCR/receipt party spelling may differ from SMS. Same-day same-kind and
                 // amount is ambiguous: ask rather than silently count twice.
-                val receiptMatch = (e.source == Source.RECEIPT || a.source == Source.RECEIPT) &&
+                val reviewSources = setOf(Source.RECEIPT, Source.NOTIFICATION, Source.SMS, Source.SHARED_TEXT)
+                val receiptMatch = (e.source in reviewSources || a.source in reviewSources || entry.evidence.any { it.source in reviewSources }) &&
                     a.kind == e.kind && a.minor == e.minor && a.currency == e.currency && a.originalId == e.originalId
                 (sameParty || receiptMatch) &&
                     // Matching different verified references proves they are distinct.
                     !(a.reference.isNotBlank() && e.reference.isNotBlank() && key(a.reference) != key(e.reference)) &&
                     abs(a.epochMillis - e.epochMillis) <= 24L * 60 * 60 * 1000 &&
-                    (a.source != e.source || e.source == Source.SHARED_TEXT || e.source == Source.RECEIPT || abs(a.epochMillis - e.epochMillis) <= 120_000L)
+                    (a.source != e.source || e.source in reviewSources || abs(a.epochMillis - e.epochMillis) <= 120_000L)
             }
             if (possible.isNotEmpty()) return review(s, e, possible.map { it.id }, "Possible duplicate; link only if this is the same payment", true)
         }
@@ -165,13 +177,18 @@ object Ledger {
             if (original == null || remaining(s, original) < e.minor)
                 return review(s, e, listOf(entry.id), "Adjustment would exceed original expense", false)
         }
+        val mergedCategory = if (a.category == "Other") e.category else a.category
+        val mergedVolume = a.fuelPurchasedMillilitres ?: e.fuelPurchasedMillilitres
+        if (mergedVolume != null && !mergedCategory.equals("Fuel", true))
+            return review(s, e, listOf(entry.id), "Fuel volume conflicts with the recorded category", false)
         val merged = a.copy(
             status = status,
             party = a.party.ifBlank { e.party },
             account = a.account.ifBlank { e.account },
             reference = a.reference.ifBlank { e.reference },
             trip = a.trip.ifBlank { e.trip },
-            category = if (a.category == "Other") e.category else a.category
+            category = mergedCategory,
+            fuelPurchasedMillilitres = mergedVolume
         )
         val updated = entry.copy(canonical = merged, evidence = entry.evidence + e)
         return Result(s.copy(entries = s.entries.map { if (it.id == entry.id) updated else it }), Outcome.ATTACHED, "Linked as supporting evidence; counted once")

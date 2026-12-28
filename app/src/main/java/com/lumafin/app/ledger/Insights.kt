@@ -15,8 +15,10 @@ data class DateRange(val start: LocalDate, val end: LocalDate) {
 }
 data class Segment(val label: String, val minor: Long)
 data class TrendBucket(val from: LocalDate, val through: LocalDate, val minor: Long)
+data class DaySpend(val day: LocalDate, val minor: Long)
 data class InsightReport(val range: DateRange?, val totals: Totals, val categories: List<Segment>,
-                         val merchants: List<Segment>, val trend: List<TrendBucket>, val previousNet: Long?)
+                         val merchants: List<Segment>, val trend: List<TrendBucket>, val previousNet: Long?,
+                         val recentDays: List<DaySpend> = emptyList(), val spendingDays: Int = 0)
 data class TripBudget(val trip: String, val currency: String, val minor: Long) {
     init {
         require(trip.isNotBlank() && trip == trip.trim() && trip.length <= 120 && minor > 0)
@@ -48,6 +50,7 @@ object Insights {
             DateRange(range.start.minusDays(range.days), range.start.minusDays(1)) else null
         val width = if (range == null) 1L else ((range.days + 11L) / 12L).coerceAtLeast(1L)
         val bins = if (range == null) LongArray(0) else LongArray(((range.days + width - 1) / width).toInt())
+        val daily = mutableMapOf<LocalDate, Long>()
         val categories = mutableMapOf<String, Long>()
         val merchants = mutableMapOf<String, Long>()
         var gross = 0L; var refunds = 0L; var income = 0L; var movement = 0L; var count = 0; var previousNet = 0L
@@ -69,6 +72,7 @@ object Insights {
                     merchants[merchant] = Math.addExact(merchants[merchant] ?: 0L, net)
                     val bin = (ChronoUnit.DAYS.between(range.start, day) / width).toInt()
                     bins[bin] = Math.addExact(bins[bin], net)
+                    daily[day] = Math.addExact(daily[day] ?: 0L, net)
                 }
                 e.kind == Kind.INCOME -> income = Math.addExact(income, e.minor)
                 e.kind != Kind.UNKNOWN -> movement = Math.addExact(movement, e.minor)
@@ -81,8 +85,14 @@ object Insights {
             val from = range.start.plusDays(i * width)
             TrendBucket(from, minOf(range.end, from.plusDays(width - 1)), n)
         }
+        val recentDays = if (range == null) emptyList() else {
+            val first = maxOf(range.start, range.end.minusDays(34))
+            (0..ChronoUnit.DAYS.between(first, range.end)).map { n ->
+                val day = first.plusDays(n); DaySpend(day, daily[day] ?: 0L)
+            }
+        }
         return InsightReport(range, Totals(gross, refunds, income, movement, count), segments(categories), segments(merchants), trend,
-            if (prior == null) null else previousNet)
+            if (prior == null) null else previousNet, recentDays, daily.values.count { it > 0L })
     }
 
     fun saveBudget(s: Snapshot, trip: String, currency: String, amount: Long?): Snapshot {
