@@ -14,27 +14,40 @@ object SharedText {
         require(value > 0)
         return value
     }
-    // Deliberately conservative: only propose an INR amount if there is exactly
-    // one distinct currency-tagged amount. Never treat balance or limit as payable.
+    // Accept well-formed Indian/Western grouping and an explicit INR marker on
+    // either side. Reject partial matches (e.g. malformed 1,23 or 12.345).
+    private const val numeric = "(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:[.][0-9]{1,2})?"
+    private const val marker = "(?:₹|\\bINR\\b|\\bRs\\.?(?![A-Za-z])|रु\\.?|रुपये)"
+    private val prefix = Regex("(?i)$marker\\s*($numeric)(?![0-9]|[,.][0-9])")
+    private val suffix = Regex("(?i)(?<![0-9,.])($numeric)\\s*$marker")
+    private val foreign = Regex("(?i)\\b(?:USD|EUR|GBP|AED|SGD|CAD|AUD|JPY|HKD|CHF|CNY|THB|SAR|NZD|MYR|IDR|NPR|BDT|PKR|LKR|BHD|KWD|OMR|QAR|KRW|RUB|ZAR)\\b|[$€£¥]")
+    private val numericPattern=Regex("^$numeric$")
+    internal fun asciiDigits(text:String):String=text.map{if(it in '०'..'९') '0'+(it-'०') else it}.joinToString("")
+    fun hasForeignCurrency(text:String)=foreign.containsMatchIn(text)
+    internal fun normalizedAmount(raw:String):String? = runCatching {
+        val digits=asciiDigits(raw)
+        require(numericPattern.matches(digits))
+        val amount=BigDecimal(digits.replace(",","")).stripTrailingZeros().toPlainString()
+        minor(amount,"INR");amount
+    }.getOrNull()
     fun parse(text: String): Draft {
         val t = text.lowercase(Locale.ROOT)
-        val amounts = Regex("(?:₹|\\binr\\b|\\brs\\.?)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)", RegexOption.IGNORE_CASE)
-            .findAll(text).map { it.groupValues[1].replace(",", "") }.mapNotNull {
-                runCatching { BigDecimal(it).stripTrailingZeros().toPlainString() }.getOrNull()
-            }.distinct().toList()
+        val amounts = if(hasForeignCurrency(text)) emptyList() else
+            (prefix.findAll(asciiDigits(text))+suffix.findAll(asciiDigits(text))).mapNotNull{normalizedAmount(it.groupValues[1])}.distinct().toList()
         val status = when {
-            Regex("\\b(failed|declined|unsuccessful|cancelled|reversed)\\b").containsMatchIn(t) -> Status.FAILED
+            Regex("\\b(failed|declined|unsuccessful|cancelled|canceled|reversed|not (?:paid|successful|completed|debited|spent|charged))\\b").containsMatchIn(t) -> Status.FAILED
             Regex("\\b(pending|processing|initiated|due|otp)\\b").containsMatchIn(t) -> Status.PENDING
-            Regex("\\b(successful|debited|credited|paid|spent|deducted|received)\\b").containsMatchIn(t) -> Status.SETTLED
+            Regex("\\b(successful|debited|credited|paid|spent|deducted|received|transferred|withdrawn)\\b").containsMatchIn(t) -> Status.SETTLED
             else -> Status.PENDING
         }
         val kind = when {
             ("otp" in t || "statement" in t || "payment due" in t || "amount due" in t) -> Kind.UNKNOWN
-            Regex("credit card bill|payment towards (?:your )?credit card|payment received (?:for|towards) (?:your )?credit card").containsMatchIn(t) -> Kind.CARD_SETTLEMENT
+            Regex("credit card bill|payment towards (?:your )?credit card|payment received (?:for|towards|on) (?:your )?credit card|credit card (?:repayment|settlement)|payment (?:of|to) (?:your )?credit card").containsMatchIn(t) -> Kind.CARD_SETTLEMENT
             Regex("\\b(refund|refunded|reversal)\\b").containsMatchIn(t) -> Kind.REFUND
+            Regex("\\b(?:own[ -]account transfer|transfer (?:to|from) (?:your )?own account|self transfer)\\b").containsMatchIn(t) -> Kind.TRANSFER
             "fastag" in t && Regex("\\b(recharge|top.?up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP
             "fastag" in t && Regex("\\b(toll|deducted)\\b").containsMatchIn(t) -> Kind.TOLL
-            "atm" in t && "withdraw" in t -> Kind.CASH_WITHDRAWAL
+            "atm" in t && ("withdraw" in t || "cash withdrawn" in t) -> Kind.CASH_WITHDRAWAL
             "wallet" in t && Regex("\\b(recharge|top.?up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP
             // Debits might be own-account transfers; credits might be refunds or transfers.
             else -> Kind.UNKNOWN

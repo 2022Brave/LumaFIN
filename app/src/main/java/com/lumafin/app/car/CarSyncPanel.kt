@@ -77,7 +77,15 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     Text("Live car link · experimental",style=MaterialTheme.typography.headlineSmall)
     Text("Test while parked first. Connection and sensor support depend on the matching LumaOS build, head unit and OBD reader.",color=MaterialTheme.colorScheme.onSurfaceVariant)
     FinStatus(if(state.connected)"Connected" else if(state.running)"Connecting / reconnecting" else "Disconnected",state.detail,if(state.connected)lime else if(state.running)cyan else muted,state.running&&!state.connected,Glyph.VEHICLE)
-    if(state.connected)Text("Last reply: ${state.roundTripMs} ms · authenticated paired link",style=MaterialTheme.typography.bodySmall)
+    val health=CarLinkHealth.inspect(state.connected,state.obd,state.receivedAt,now,state.roundTripMs)
+    if(state.running||state.validReplies>0){
+        Text("Link diagnostics",style=MaterialTheme.typography.titleMedium)
+        Text("${state.authenticatedConnections} authenticated connections · ${state.validReplies} valid replies · ${state.connectionFailures} failed attempts",style=MaterialTheme.typography.bodySmall)
+        if(state.connected&&state.validReplies>0)Text("Last reply: ${state.roundTripMs} ms"+(if(health.freshReply)" · fresh" else " · delayed or stale"),style=MaterialTheme.typography.bodySmall)
+        Text(if(health.scannerConnected)"Scanner: ${health.freshCount}/${health.supportedCount} fresh supported readings" else "No fresh connected scanner reading",style=MaterialTheme.typography.bodySmall)
+        Text("Measured speed: "+(if(health.speedFresh)"available" else "unavailable"),style=MaterialTheme.typography.bodySmall)
+        Text("Measured fuel rate: "+(if(health.fuelRateFresh)"available" else "unavailable"),style=MaterialTheme.typography.bodySmall)
+    }
     if(state.running&&!state.connected)Text("The session can retry the same paired head unit; missing OBD samples are not counted.",style=MaterialTheme.typography.bodySmall)
     if(!state.running){
         Text("Park first. In LumaOS, open Vehicle → Vehicle hub → LumaFIN, select this phone and start sync. Choose the paired head unit below and enter its code.")
@@ -107,14 +115,14 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     }
     if(message.isNotBlank())Text(message,color=MaterialTheme.colorScheme.error)
     HorizontalDivider()
-    val obd=state.obd?.takeIf{state.connected&&now-state.receivedAt in 0..5000}
+    val obd=state.obd?.takeIf{health.freshReply}
     val age=((now-state.receivedAt).coerceAtLeast(0)+state.roundTripMs)
     Text("Live OBD readings",style=MaterialTheme.typography.titleLarge)
     if(obd?.connected!=true)Text("No fresh OBD data. Connect the scanner in LumaOS.")
     else {
         Text(if(obd.relayed)"Scanner via LumaOS phone relay" else "Scanner connected directly to LumaOS")
         obd.supported.sorted().forEach{pid->
-            val label=labels[pid];val v=obd.value(pid,age,if(pid in setOf(0x0C,0x0D,0x5E))8000 else 30000)
+            val label=labels[pid];val v=obd.value(pid,age,if(pid in setOf(0x0C,0x0D,0x5E))5000 else 30000)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text(label?.first?:"PID %02X".format(pid),modifier=Modifier.weight(1f))
                 Text(if(v==null)"—" else "${fmt(v.toDouble())} ${label?.second.orEmpty()}")

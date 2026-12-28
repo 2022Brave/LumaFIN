@@ -34,17 +34,37 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
     }
 }
 object ReceiptTimes {
-    private val pattern = Regex("(?i)\\b(?:paid at|payment time|transaction time|paid on)\\s*[:]?\\s*(\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:AM|PM))\\s*[,–-]?\\s*(\\d{1,2}\\s+[A-Za-z]{3}\\s+\\d{4})")
+    private const val label = "(?:paid at|payment time|transaction time|paid on|payment date and time|transaction date and time)"
+    private const val time = "(\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:AM|PM)?)"
+    private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+[A-Za-z]{3}\\s+\\d{4}|\\d{1,2}/\\d{1,2}/\\d{4})"
+    private val timeFirst = Regex("(?i)\\b$label\\s*:?\\s*$time\\s*[,–-]?\\s*$date(?![0-9])")
+    private val dateFirst = Regex("(?i)\\b$label\\s*:?\\s*$date\\s*(?:[,–]|at)?\\s*$time(?![0-9:])")
     fun paymentTime(text: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
-        val values = pattern.findAll(text).mapNotNull { m ->
-            val time = m.groupValues[1].trim().replace(Regex("\\s+"), " ").uppercase(Locale.ENGLISH)
-            val date = m.groupValues[2].replace(Regex("\\s+"), " ")
-            runCatching {
-                val format = DateTimeFormatter.ofPattern(if(time.count { it == ':' } == 2) "h:mm:ss a" else "h:mm a", Locale.ENGLISH)
-                val local = LocalDateTime.of(LocalDate.parse(date, DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH)), LocalTime.parse(time, format))
-                local.atZone(zone).toInstant().toEpochMilli()
-            }.getOrNull()?.takeIf { it in 0..capturedAt }
-        }.distinct().toList()
-        return values.singleOrNull()
+        fun parse(rawDate:String,rawTime:String):Long?=runCatching{
+            val cleanDate=rawDate.replace(Regex("\\s+")," ")
+            val cleanTime=rawTime.trim().replace(Regex("\\s+")," ").uppercase(Locale.ENGLISH).replace(Regex("(?<=\\d)(AM|PM)$")){" "+it.value}
+            val dateFormat=when {
+                cleanDate.matches(Regex("\\d{4}-.*"))->"uuuu-MM-dd"
+                "/" in cleanDate -> {
+                    // An ambiguous numeric date is only interpreted as day/month
+                    // on explicitly INR-denominated evidence.
+                    require(!SharedText.hasForeignCurrency(text) && Regex("(?i)₹|\\bINR\\b|\\bRs\\.?").containsMatchIn(text))
+                    "d/M/uuuu"
+                }
+                else->"d MMM uuuu"
+            }
+            val timeFormat=(if(cleanTime.endsWith("AM")||cleanTime.endsWith("PM"))"h" else "H")+
+                (if(cleanTime.count{it==':'}==2)":mm:ss" else ":mm")+
+                (if(cleanTime.endsWith("AM")||cleanTime.endsWith("PM"))" a" else "")
+            fun strict(pattern:String)=DateTimeFormatter.ofPattern(pattern,Locale.ENGLISH).withResolverStyle(java.time.format.ResolverStyle.STRICT)
+            val local=LocalDateTime.of(LocalDate.parse(cleanDate,strict(dateFormat)),LocalTime.parse(cleanTime,strict(timeFormat)))
+            // Refuse nonexistent or ambiguous local times (DST).
+            val offset=zone.rules.getValidOffsets(local).singleOrNull()?:error("Ambiguous local time")
+            local.toInstant(offset).toEpochMilli().takeIf{it in 0..capturedAt}
+        }.getOrNull()
+        val matches=timeFirst.findAll(text).map{it.groupValues[2] to it.groupValues[1]}+
+            dateFirst.findAll(text).map{it.groupValues[1] to it.groupValues[2]}
+        val values=matches.map{parse(it.first,it.second)}.toList()
+        return if(values.any{it==null})null else values.filterNotNull().distinct().singleOrNull()
     }
 }

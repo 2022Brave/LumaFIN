@@ -10,16 +10,16 @@ data class ReceiptHints(val merchant: String = "", val date: String = "", val ca
                         val fuelLitres: String = "")
 /** High-confidence suggestions only. All fields remain visibly editable and are never posted automatically. */
 object ReceiptDetails {
-    private val merchantLabel = Regex("(?i)^\\s*(?:merchant|seller|vendor|store name|outlet|station name|paid to|payee)\\s*[:=]\\s*(.{2,100})$")
+    private val merchantLabel = Regex("(?i)^\\s*(?:merchant|seller|vendor|store name|outlet|station name|paid to|payee|merchant name)\\s*[:=]\\s*(.{2,100})$")
     private val dateLabel = Regex("(?i)^\\s*(?:invoice date|transaction date|payment date|sale date|date)\\s*[:=]?\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})(?:\\s.*)?$")
     private val privateValue = Regex("(?i)\\b(?:otp|pin|password|account|card number|cvv)\\b|\\d{8,}|@|https?://")
     private val categoryRules = listOf(
         "Fuel" to Regex("(?i)\\b(?:petrol|diesel|unleaded|motor spirit|fuel quantity|fuel qty|fuel dispensed)\\b"),
         "Tolls" to Regex("(?i)\\b(?:toll plaza|toll fee|toll deduction)\\b"),
         "Stay" to Regex("(?i)\\b(?:hotel room|room tariff|room booking|accommodation)\\b"),
-        "Food" to Regex("(?i)\\b(?:food order|restaurant bill|dine.in|food and beverage)\\b"),
+        "Food" to Regex("(?i)\\b(?:food order|restaurant bill|restaurant payment|dine.in|food and beverage)\\b"),
         "Transport" to Regex("(?i)\\b(?:cab fare|train ticket|bus ticket|ride fare)\\b"),
-        "Parking" to Regex("(?i)\\b(?:parking fee|parking charge|parking receipt|office parking|car parking)\\b")
+        "Parking" to Regex("(?i)\\b(?:parking fee|parking charge|parking receipt|parking payment|office parking|car parking)\\b")
     )
     private val volume = Regex("(?i)^\\s*(?:fuel\\s+(?:quantity|qty|dispensed)|volume|quantity|qty)\\s*[:=]?\\s*(\\d{1,5}(?:\\.\\d{1,3})?)\\s*(?:L|LTRS?|LITRES?|LITERS?)\\s*$")
     fun suggest(text: String, today: LocalDate = LocalDate.now()): ReceiptHints {

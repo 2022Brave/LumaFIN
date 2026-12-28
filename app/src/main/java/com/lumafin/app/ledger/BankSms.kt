@@ -20,8 +20,8 @@ object BankSms {
         sender.trim().uppercase(Locale.ROOT) in approved || detect && recognizedBankHeader(sender)
     private val secrets = Regex("\\b(?:otp|one[ -]time (?:password|passcode|pin)|verification code|security code|authentication code|login code|cvv|mpin|upi pin|password)\\b", RegexOption.IGNORE_CASE)
     private val notice = Regex("\\b(?:statement (?:generated|ready|available)|payment due|amount due|minimum due|pay by|pay before|reminder|offer|pre[ -]?approved|reward points|cashback offer)\\b", RegexOption.IGNORE_CASE)
-    private val action = Regex("\\b(?:debited|credited|spent|deducted|withdrawn|withdrawal|paid|payment received|payment successful|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
-    private val balanceTail = Regex("\\b(?:av[al]?l?\\.?|available|closing|remaining|ledger|current)\\s+(?:credit\\s+)?(?:bal(?:ance)?|limit)\\b|\\b(?:balance|limit)\\s*(?:is|:)\\s*(?:inr|rs\\.?|₹)", RegexOption.IGNORE_CASE)
+    private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
+    private val balanceTail = Regex("\\b(?:av[al]?l?\\.?|available|closing|remaining|ledger|current|updated)\\s+(?:credit\\s+)?(?:bal(?:ance)?|limit)\\b|\\b(?:balance|limit)\\s*(?:is|:)\\s*(?:inr|rs\\.?|₹)", RegexOption.IGNORE_CASE)
 
     fun candidate(sender: String, body: String, sourceId: String, receivedAt: Long, approved: Set<String>): Evidence? {
         val normalizedSender = sender.trim().uppercase(Locale.ROOT)
@@ -38,9 +38,10 @@ object BankSms {
         val type = when {
             draft.kind != Kind.UNKNOWN -> draft.kind
             // Explicit card purchase only. Generic UPI/debit/credit is ambiguous.
-            Regex("\\b(?:spent|purchase[d]?)\\b").containsMatchIn(lower) &&
+            (Regex("\\b(?:spent|purchase[d]?)\\b").containsMatchIn(lower) ||
+                Regex("\\b(?:was|has been) (?:used|charged)\\b").containsMatchIn(lower) && Regex("\\bat\\s+[a-z]").containsMatchIn(lower)) &&
                 Regex("\\b(?:credit card|debit card|rupay credit|bank card)\\b").containsMatchIn(lower) &&
-                !Regex("\\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer)\\b").containsMatchIn(lower) -> Kind.PURCHASE
+                !Regex("\\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\\b").containsMatchIn(lower) -> Kind.PURCHASE
             else -> Kind.UNKNOWN
         }
         val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return null
