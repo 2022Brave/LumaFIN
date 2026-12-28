@@ -90,6 +90,13 @@ object SnapshotJson {
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)
+        put("receipts", JSONArray().apply { s.receipts.forEach { r -> put(JSONObject().apply {
+            put("fingerprint",r.fingerprint); put("source",r.source.name); put("text",r.text); put("mime",r.mime)
+            put("capturedAt",r.capturedAt); put("paymentAt",r.paymentAt ?: JSONObject.NULL)
+            r.location?.let { l -> put("location",JSONObject().apply {
+                put("latitude",l.latitude); put("longitude",l.longitude); put("accuracy",l.accuracyMetres.toDouble()); put("observedAt",l.observedAt)
+            }) }
+        }) } })
         put("carTrips", JSONArray().apply { s.carTrips.forEach { trip ->
             require(trip.valid())
             put(JSONObject().apply {
@@ -129,7 +136,12 @@ object SnapshotJson {
                 TripBudget(it.getString("trip"), it.getString("currency"), it.getLong("minor"))
             },
             (j.optJSONArray("vehicleTrips") ?: JSONArray()).objects { VehicleCodec.decode(it) },
-            (j.optJSONArray("carTrips") ?: JSONArray()).objects {
+            receipts = (j.optJSONArray("receipts") ?: JSONArray()).objects { r ->
+                ReceiptCapture(r.getString("fingerprint"),Source.valueOf(r.getString("source")),r.getString("text"),r.getString("mime"),
+                    r.getLong("capturedAt"),if(r.isNull("paymentAt")) null else r.getLong("paymentAt"),
+                    r.optJSONObject("location")?.let { l -> CaptureLocation(l.getDouble("latitude"),l.getDouble("longitude"),l.getDouble("accuracy").toFloat(),l.getLong("observedAt")) })
+            },
+            carTrips = (j.optJSONArray("carTrips") ?: JSONArray()).objects {
                 RecordedCarTrip(it.getString("id"), it.getLong("startedMs"), it.getLong("endedMs"),
                     if (it.isNull("priceMinor")) null else it.getLong("priceMinor"),
                     TripTotals(it.getLong("durationMs"), it.getLong("speedCoverageMs"), it.getLong("fuelCoverageMs"),

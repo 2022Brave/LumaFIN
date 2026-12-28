@@ -26,7 +26,7 @@ class BankSmsTest {
     @Test fun explicitCardPurchaseSuggested() {
         val e=parse("INR 500 spent on your credit card at CAFE. Available credit limit INR 20,000")!!
         assertEquals(Kind.PURCHASE,e.kind); assertEquals(50000L,e.minor); assertEquals(Status.SETTLED,e.status)
-        assertEquals("Alert from VM-EXBANK",e.party); assertEquals("",e.reference); assertEquals("",e.account)
+        assertEquals("CAFE",e.party); assertEquals("",e.reference); assertEquals("",e.account)
     }
     @Test fun balanceExcludedFromPaymentAmount() {
         val e=parse("INR 1,234.50 debited. Avl bal INR 50,000")!!

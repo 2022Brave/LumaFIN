@@ -54,8 +54,8 @@ object PaymentNotifications {
             val latest = settings(app)
             if (!latest.enabled || pkg !in latest.packages || !granted(app)) return@execute
             runCatching {
-                val result = SecureStore(app).transact { Ledger.queueAlerts(it, listOf(event)) }
-                if (result.outcome == com.lumafin.app.ledger.Outcome.REVIEW) main.post { listeners.forEach { it() } }
+                val result = SecureStore(app).transact { Ledger.captureAlerts(it, listOf(event)) }
+                if (result.outcome != com.lumafin.app.ledger.Outcome.DUPLICATE) main.post { listeners.forEach { it() } }
             }
             // Never log raw notification content, IDs, or exceptions containing them.
         }

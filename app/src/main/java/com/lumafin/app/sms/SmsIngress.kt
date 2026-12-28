@@ -15,20 +15,20 @@ import com.lumafin.app.storage.SecureStore
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class SmsSettings(val enabled: Boolean, val approved: Set<String>)
+data class SmsSettings(val enabled: Boolean, val approved: Set<String>, val detectBanks: Boolean = false)
 object SmsIngress {
     private val scanning = AtomicBoolean(false)
     private val registered = CopyOnWriteArraySet<() -> Unit>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private const val DAY = 86_400_000L
-    private const val ROW_LIMIT = 1000
+    private const val ROW_LIMIT = 3000
     fun settings(context: Context): SmsSettings {
         val p = context.getSharedPreferences("sms_options", Context.MODE_PRIVATE)
-        return SmsSettings(p.getBoolean("enabled", false), BankSms.approvedSenders(p.getString("approved", "").orEmpty()))
+        return SmsSettings(p.getBoolean("enabled", false), BankSms.approvedSenders(p.getString("approved", "").orEmpty()), p.getBoolean("detect_banks",false))
     }
-    fun configure(context: Context, enabled: Boolean, senders: String) {
+    fun configure(context: Context, enabled: Boolean, senders: String, detectBanks:Boolean = settings(context).detectBanks) {
         context.getSharedPreferences("sms_options", Context.MODE_PRIVATE).edit()
-            .putBoolean("enabled", enabled)
+            .putBoolean("enabled", enabled).putBoolean("detect_banks",detectBanks)
             .putString("approved", BankSms.approvedSenders(senders).joinToString(","))
             .apply()
     }
@@ -52,17 +52,16 @@ object SmsIngress {
             try {
                 if (deferMillis > 0) Thread.sleep(deferMillis)
                 val prefs = settings(app)
-                if (!prefs.enabled || prefs.approved.isEmpty() || !canRead(app)) {
+                if (!prefs.enabled || (prefs.approved.isEmpty() && !prefs.detectBanks) || !canRead(app)) {
                     main.post { completed("Add approved bank sender IDs and enable SMS access.") }
                     return@Thread
                 }
                 val rows = ArrayList<Evidence>()
                 val since = System.currentTimeMillis() - days.coerceIn(1, 90) * DAY
-                val senderList = prefs.approved.sorted()
-                val marks = senderList.joinToString(",") { "?" }
                 val projection = arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.DATE, Telephony.Sms.BODY)
-                val selection = "${Telephony.Sms.DATE} >= ? AND ${Telephony.Sms.ADDRESS} IN ($marks)"
-                val args = (listOf(since.toString()) + senderList).toTypedArray()
+                val selection = "${Telephony.Sms.DATE} >= ?"
+                val args = arrayOf(since.toString())
+                var matched = 0
                 var inspected = 0
                 var truncated = false
                 val cursor = app.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI, projection, selection, args, "${Telephony.Sms.DATE} DESC")
@@ -73,27 +72,32 @@ object SmsIngress {
                         val providerId = it.getLong(0)
                         val sender = it.getString(1).orEmpty()
                         val receivedAt = it.getLong(2)
+                        if(!BankSms.senderAllowed(sender,prefs.approved,prefs.detectBanks)) continue
+                        matched++
                         val body = it.getString(3).orEmpty()
-                        BankSms.candidate(sender, body, "inbox:$providerId:$receivedAt", receivedAt, prefs.approved)
+                        BankSms.candidate(sender, body, "inbox:$providerId:$receivedAt", receivedAt,
+                            prefs.approved + sender.trim().uppercase(java.util.Locale.ROOT))
                             ?.let(rows::add)
                     }
                 }
                 // Respect settings/permission changes made during a scan.
                 val current = settings(app)
-                if (!current.enabled || current.approved != prefs.approved || !canRead(app)) {
+                if (!current.enabled || current != prefs || !canRead(app)) {
                     main.post { completed("SMS settings changed; no alerts imported.") }; return@Thread
                 }
                 var added = 0
+                var review = 0
                 val secure = SecureStore(app)
                 secure.transact { latest ->
-                    Ledger.queueSmsBatch(latest, rows.sortedBy { it.epochMillis }).also {
-                        added = it.snapshot.reviews.size - latest.reviews.size
+                    Ledger.captureAlerts(latest, rows.sortedBy { it.epochMillis }).also {
+                        added = it.snapshot.entries.size - latest.entries.size
+                        review = it.snapshot.reviews.size - latest.reviews.size
                     }
                 }
-                val summary = "$added new payment alert(s) awaiting review." +
+                val summary = "$added new logs · $review to review · $matched matching SMS · ${rows.size} recognized payment alerts." +
                     if (truncated) " Scan capped at $ROW_LIMIT recent matching SMS rows." else ""
                 main.post {
-                    if (added > 0) registered.forEach { it() }
+                    if (added > 0 || review > 0) registered.forEach { it() }
                     completed(summary)
                 }
             } catch (_: Exception) {

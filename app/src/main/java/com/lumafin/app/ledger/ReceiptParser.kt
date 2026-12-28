@@ -24,16 +24,21 @@ object ReceiptParser {
         val general = SharedText.parse(text)
         // Do not assume INR for a receipt with signs of another currency.
         val foreign = Regex("(?i)(?:\\b(?:USD|EUR|GBP|AED|SGD|CAD|AUD|JPY)\\b|[$€£¥])").containsMatchIn(text)
-        val candidates = amounts(text, paid).ifEmpty { amounts(text, total) }.ifEmpty { explicitTransferAmounts(text) }
+        val candidates = amounts(text, paid).ifEmpty { amounts(text, total) }.ifEmpty { explicitTransferAmounts(text) }.ifEmpty { if (explicitSuccess(text)) amounts(text, Regex("(?i)^\\s*amount\\s*[:=–-]?\\s*")) else emptyList() }
         val amount = if (foreign) "" else candidates.singleOrNull().orEmpty()
         return Draft(amount, "INR", if (general.kind == Kind.UNKNOWN) Kind.UNKNOWN else general.kind, Status.PENDING)
     }
+    fun explicitSuccess(text: String): Boolean =
+        Regex("(?im)^\\s*(?:paid successfully|payment successful(?:ly)?|money sent successfully|sent successfully|payment completed)(?:\\s+share(?:\\s+help)?)?\\s*$").containsMatchIn(text) &&
+        !Regex("(?i)\\b(?:failed|unsuccessful|declined|reversed|pending|processing|amount due|otp)\\b").containsMatchIn(text)
+    fun successfulMerchant(text: String): Boolean = explicitSuccess(text) &&
+        !Regex("(?i)\\b(?:money transfer|own.account|credit card bill|repayment|recharge|cash withdrawal|refund)\\b").containsMatchIn(text)
     // Some UPI receipts put a standalone number between a success heading and
     // a line that explicitly spells the amount in rupees. Do not guess from an
     // arbitrary number, transaction ID, account suffix, or an unrelated app.
     internal fun explicitTransferAmounts(text: String): List<String> {
         val lines = text.take(12000).lines().map { it.trim() }.filter { it.isNotBlank() }
-        val heading = Regex("(?i)^(?:money sent successfully|payment successful(?:ly)?|sent successfully)$")
+        val heading = Regex("(?i)^(?:money sent successfully|payment successful(?:ly)?|paid successfully|sent successfully)$")
         val rupees = Regex("(?i)^rupees\\s+[a-z][a-z\\s-]{1,90}\\s+only[.!]?$")
         if (Regex("(?i)\\b(?:failed|unsuccessful|declined|reversed|pending|processing|amount due|otp)\\b").containsMatchIn(text)) return emptyList()
         return lines.mapIndexedNotNull { index, line ->
