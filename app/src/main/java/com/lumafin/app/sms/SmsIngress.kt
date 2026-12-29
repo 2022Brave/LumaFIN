@@ -9,6 +9,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
 import com.lumafin.app.ledger.BankSms
+import com.lumafin.app.ledger.AlertReason
+import com.lumafin.app.notifications.CaptureDiagnostics
+import com.lumafin.app.notifications.SmsScanReport
 import com.lumafin.app.ledger.Evidence
 import com.lumafin.app.ledger.Ledger
 import com.lumafin.app.storage.SecureStore
@@ -18,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class SmsSettings(val enabled: Boolean, val approved: Set<String>, val detectBanks: Boolean = false)
 object SmsIngress {
     private val scanning = AtomicBoolean(false)
+    private val pendingLiveScan=AtomicBoolean(false)
     private val registered = CopyOnWriteArraySet<() -> Unit>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private const val DAY = 86_400_000L
@@ -40,12 +44,13 @@ object SmsIngress {
     /** Both live notifications and history import read the same SMS-provider rows.
      * The provider may write a row shortly after the system broadcast; app resume
      * catches up missed signals. No PDU/raw message is persisted or logged. */
-    fun scan(context: Context, days: Int, deferMillis: Long = 0, completed: (String) -> Unit = {}, finished: () -> Unit = {}) {
+    fun scan(context: Context, days: Int, deferMillis: Long = 0, completed: (String) -> Unit = {}, finished: () -> Unit = {}, liveSignal:Boolean=false) {
         val app = context.applicationContext
         if (!settings(app).enabled || !canRead(app)) {
             main.post { completed("SMS access is disabled or unavailable.") }; finished(); return
         }
         if (!scanning.compareAndSet(false, true)) {
+            if(liveSignal){pendingLiveScan.set(true);if(!scanning.get()&&pendingLiveScan.getAndSet(false))scan(app,2,800,liveSignal=true)}
             main.post { completed("An SMS scan is already running.") }; finished(); return
         }
         Thread {
@@ -64,20 +69,23 @@ object SmsIngress {
                 var matched = 0
                 var inspected = 0
                 var truncated = false
+                val reasons=mutableMapOf<AlertReason,Int>()
                 val cursor = app.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI, projection, selection, args, "${Telephony.Sms.DATE} DESC")
                     ?: error("Inbox unavailable")
                 cursor.use {
                     while (it.moveToNext()) {
-                        if (inspected++ >= ROW_LIMIT) { truncated = true; break }
+                        if (inspected >= ROW_LIMIT) { truncated = true; break }
+                        inspected++
                         val providerId = it.getLong(0)
                         val sender = it.getString(1).orEmpty()
                         val receivedAt = it.getLong(2)
-                        if(!BankSms.senderAllowed(sender,prefs.approved,prefs.detectBanks)) continue
+                        if(!BankSms.senderAllowed(sender,prefs.approved,prefs.detectBanks)) { reasons[AlertReason.UNAPPROVED]=(reasons[AlertReason.UNAPPROVED]?:0)+1;continue }
                         matched++
                         val body = it.getString(3).orEmpty()
-                        BankSms.candidate(sender, body, "inbox:$providerId:$receivedAt", receivedAt,
+                        val assessment=BankSms.assess(sender, body, "inbox:$providerId:$receivedAt", receivedAt,
                             prefs.approved + sender.trim().uppercase(java.util.Locale.ROOT))
-                            ?.let(rows::add)
+                        reasons[assessment.reason]=(reasons[assessment.reason]?:0)+1
+                        assessment.evidence?.let(rows::add)
                     }
                 }
                 // Respect settings/permission changes made during a scan.
@@ -96,18 +104,21 @@ object SmsIngress {
                         updated=it.snapshot!=latest
                     }
                 }
+                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),days.coerceIn(1,90),inspected,matched,reasons,added.coerceAtLeast(0)+review.coerceAtLeast(0),truncated,false))
                 val summary = "$added new logs · ${review.coerceAtLeast(0)} new to review · $matched matching SMS · ${rows.size} recognized payment alerts." +
-                    if (truncated) " Scan capped at $ROW_LIMIT recent matching SMS rows." else ""
+                    if (truncated) " Scan capped at $ROW_LIMIT recent inbox rows." else ""
                 main.post {
                     if (updated) registered.forEach { it() }
                     completed(summary)
                 }
             } catch (_: Exception) {
+                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),days.coerceIn(1,90),0,0,emptyMap(),0,false,true))
                 // Never put SMS bodies, account details, or exception payloads in logs.
                 main.post { completed("SMS scan could not complete. Check permission and secure storage.") }
             } finally {
                 scanning.set(false)
                 finished()
+                if(pendingLiveScan.getAndSet(false))scan(app,2,800,liveSignal=true)
             }
         }.start()
     }
@@ -118,6 +129,6 @@ class SmsSignalReceiver : BroadcastReceiver() {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION ||
             !SmsIngress.settings(context).enabled || !SmsIngress.canRead(context)) return
         val pending = goAsync()
-        SmsIngress.scan(context, days = 2, deferMillis = 800, finished = { pending.finish() })
+        SmsIngress.scan(context, days = 2, deferMillis = 800, finished = { pending.finish() },liveSignal=true)
     }
 }

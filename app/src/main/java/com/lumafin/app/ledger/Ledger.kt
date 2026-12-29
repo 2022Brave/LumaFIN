@@ -56,7 +56,7 @@ data class Evidence(
 data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>, val revisions: List<EditRevision> = emptyList())
 data class EditRevision(val before: Evidence, val after: Evidence, val editedAt: Long, val undo: Boolean = false)
 data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
-data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList(), val activeTrip: ActiveTrip? = null, val categoryBudgets: List<CategoryBudget> = emptyList())
+data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList(), val activeTrip: ActiveTrip? = null, val categoryBudgets: List<CategoryBudget> = emptyList(), val merchantPreferences: List<MerchantPreference> = emptyList())
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
 data class Totals(val gross: Long, val adjustments: Long, val income: Long, val movement: Long, val count: Int) {
@@ -138,20 +138,26 @@ object Ledger {
         r.evidence.kind==Kind.UNKNOWN && r.evidence.status==Status.SETTLED && r.evidence.payment.outgoing &&
         r.candidates.isEmpty() && !r.canKeepSeparate &&
         (r.reason.startsWith("Receipt stored") || r.reason.startsWith("Payment alert:"))
-    fun sortReview(s:Snapshot,reviewId:String,category:String):Result {
+    fun sortReview(s:Snapshot,reviewId:String,category:String,rememberMerchant:Boolean=false):Result {
         val r=s.reviews.find{it.id==reviewId} ?: return Result(s,Outcome.DUPLICATE,"Already sorted")
         require(readyToSort(r) && (category in quickCategories || MerchantLearning.suggest(s,r.evidence)?.category==category))
         val original=r.evidence
         val e=ActiveTrips.tag(s,original.copy(kind=Kind.PURCHASE,category=category,categoryOrigin=CategoryOrigin.USER),
             original.source in setOf(Source.SMS,Source.NOTIFICATION) || original.payment.timeOrigin==TimeOrigin.PAYMENT)
         val next=ingest(s.copy(reviews=s.reviews.filterNot{it.id==reviewId}),e)
-        return next.copy(snapshot=reconcileOutgoing(next.snapshot))
+        val reconciled=reconcileOutgoing(next.snapshot)
+        val resolved=reconciled.entries.any{entry->entry.evidence.any{it.key==original.key}}
+        val remembered=if(rememberMerchant&&resolved&&MerchantLearning.canRemember(original.party)&&category in quickCategories)
+            MerchantLearning.setPreference(reconciled,original.party,original.currency,category).snapshot else reconciled
+        return next.copy(snapshot=remembered)
     }
     val quickCategories=listOf("Chai","Coffee","Parking","Food","Fuel","Transport","Shopping","Personal","Miscellaneous","Groceries","Health","Tolls","Stay","Subscriptions","Fees")
-    fun sortEntry(s:Snapshot,entryId:String,category:String):Result {
+    fun sortEntry(s:Snapshot,entryId:String,category:String,rememberMerchant:Boolean=false):Result {
         val entry=s.entries.find{it.id==entryId} ?: return Result(s,Outcome.DUPLICATE,"Already sorted")
         require(entry.canonical.kind.expense && entry.canonical.status==Status.SETTLED && entry.canonical.category=="Other" && (category in quickCategories || MerchantLearning.suggest(s,entry.canonical)?.category==category) && category!="Other")
-        return edit(s,entryId,entry.canonical,entry.canonical.copy(category=category,categoryOrigin=CategoryOrigin.USER))
+        val result=edit(s,entryId,entry.canonical,entry.canonical.copy(category=category,categoryOrigin=CategoryOrigin.USER))
+        return if(rememberMerchant&&MerchantLearning.canRemember(entry.canonical.party)&&category in quickCategories)
+            result.copy(snapshot=MerchantLearning.setPreference(result.snapshot,entry.canonical.party,entry.canonical.currency,category).snapshot) else result
     }
 
     fun needsSorting(e:Evidence)=e.kind.expense&&e.status==Status.SETTLED&&e.category=="Other"&&e.categoryOrigin!=CategoryOrigin.USER
@@ -162,10 +168,24 @@ object Ledger {
         return Result(s.copy(entries=entries),if(count>0)Outcome.ADDED else Outcome.DUPLICATE,"$count purchases categorized; financial totals unchanged")
     }
 
+    fun unresolvedReceipts(s:Snapshot):List<ReceiptCapture> {
+        val handled=(s.entries.flatMap{it.evidence}+s.reviews.map{it.evidence}+s.dismissed).map{it.key}.toHashSet()
+        return s.receipts.filter{!it.ignoredForReview&&"${it.source.name}:${it.fingerprint}" !in handled}
+    }
+    fun setReceiptIgnored(s:Snapshot,fingerprint:String,ignored:Boolean):Result {
+        val receipt=s.receipts.firstOrNull{it.fingerprint==fingerprint}?:return Result(s,Outcome.DUPLICATE,"Receipt unavailable")
+        val handled=s.entries.any{entry->entry.evidence.any{it.source==receipt.source&&it.sourceId==fingerprint}}||
+            s.reviews.any{it.evidence.source==receipt.source&&it.evidence.sourceId==fingerprint}||
+            s.dismissed.any{it.source==receipt.source&&it.sourceId==fingerprint}
+        if(handled)return Result(s,Outcome.DUPLICATE,"Receipt already linked or reviewed")
+        return Result(s.copy(receipts=s.receipts.map{if(it.fingerprint==fingerprint)it.copy(ignoredForReview=ignored)else it}),Outcome.ADDED,
+            if(ignored)"Receipt kept; removed from review and reminders" else "Receipt returned to review")
+    }
     /** Capture first; uncertain amounts remain in the receipt log instead of inventing zero-rupee entries. */
     fun captureReceipt(s: Snapshot, capture: ReceiptCapture): Result {
         val old=s.receipts.firstOrNull{it.fingerprint==capture.fingerprint}
         if(old!=null){
+            if(old.ignoredForReview)return Result(s,Outcome.DUPLICATE,"Receipt is saved outside review; restore it first")
             val alreadyResolved=s.entries.any{entry->entry.evidence.any{it.key=="${old.source.name}:${old.fingerprint}"}} ||
                 s.dismissed.any{it.source==old.source&&it.sourceId==old.fingerprint} ||
                 s.reviews.any{it.evidence.source==old.source&&it.evidence.sourceId==old.fingerprint}

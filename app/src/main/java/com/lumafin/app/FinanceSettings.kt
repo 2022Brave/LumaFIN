@@ -19,8 +19,10 @@ import com.lumafin.app.receipt.ReceiptLocation
 import com.lumafin.app.sms.SmsIngress
 import com.lumafin.app.notifications.PaymentNotifications
 import com.lumafin.app.update.UpdateEntry
+import com.lumafin.app.ledger.Snapshot
+import com.lumafin.app.ledger.Result
 
-@Composable internal fun SettingsPanel(activity:MainActivity,revision:Int,palette:FinancePalette,select:(FinancePalette)->Unit,openCapture:()->Unit) {
+@Composable internal fun SettingsPanel(activity:MainActivity,revision:Int,palette:FinancePalette,select:(FinancePalette)->Unit,snapshot:Snapshot,changeRules:((Snapshot)->Result)->Boolean,openCapture:()->Unit) {
     FinSection("Settings","Personalize LumaFIN",Glyph.SETTINGS)
     Text("Color palettes",style=MaterialTheme.typography.titleLarge)
     FinancePalettes.chunked(2).forEach { pair ->
@@ -61,15 +63,17 @@ import com.lumafin.app.update.UpdateEntry
             if(enabled && !ReceiptLocation.allowed(activity)) TextButton(onClick={activity.enableReceiptLocation(true)}) { Text("Grant location permission") }
         }
     }
+    MerchantPreferencesPanel(snapshot,changeRules)
     EveningSortSettings(activity,revision)
     FrameBenchmarkSettings(activity)
     Card(colors=CardDefaults.cardColors(containerColor=surface)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("App updates",style=MaterialTheme.typography.titleLarge)
-            Text("Installed v0.15.0",color=muted)
+            Text("Installed v0.16.0",color=muted)
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.16.0 — Editable merchant preferences, saved receipt recovery, capture health, stronger SMS handling and receipt time recognition.",color=muted)
             Text("v0.15.0 — Merchant learning, private evening reminders, improved payment recognition, a live frame-time benchmark and CarLink pairing diagnostics.",color=muted)
             Text("v0.14.0 — Dark receipt recognition, payment metadata, one-tap evening sorting, foreground share-location capture and more expressive transitions.",color=muted)
             Text("v0.13.0 — Recognition, independent category forecasts, CarLink diagnostics and adaptive refresh.",color=muted)
@@ -106,7 +110,7 @@ import com.lumafin.app.update.UpdateEntry
         Row(verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){
                 Text("Evening expense sorting",style=MaterialTheme.typography.titleLarge)
-                Text("Private reminder only when payments need sorting.",color=muted,style=MaterialTheme.typography.bodySmall)
+                Text("Private reminder only when payments or receipts need sorting or review.",color=muted,style=MaterialTheme.typography.bodySmall)
             }
             Switch(enabled,{activity.configureSortReminder(it,hour,minute)})
         }

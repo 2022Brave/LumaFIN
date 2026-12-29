@@ -50,7 +50,7 @@ object SortReminders {
         val late=Duration.between(scheduled,current).toMinutes()
         if(late !in 0L..240L || prefs(c).getString("notified_day","")==day)return
         val ledger=SecureStore(c).load()
-        if(ledger.reviews.none(Ledger::readyToSort)&&ledger.entries.none{Ledger.needsSorting(it.canonical)})return
+        if(ledger.reviews.isEmpty()&&ledger.entries.none{Ledger.needsSorting(it.canonical)}&&Ledger.unresolvedReceipts(ledger).isEmpty())return
         val manager=c.getSystemService(NotificationManager::class.java)?:return
         manager.createNotificationChannel(NotificationChannel(CHANNEL,"Evening expense sorting",NotificationManager.IMPORTANCE_DEFAULT))
         val open=PendingIntent.getActivity(c,152,Intent(c,MainActivity::class.java).setAction(OPEN_REVIEW).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

@@ -9,7 +9,7 @@ data class CaptureLocation(val latitude: Double, val longitude: Double, val accu
     init { require(latitude in -90.0..90.0 && longitude in -180.0..180.0 && accuracyMetres.isFinite() && accuracyMetres >= 0 && observedAt >= 0) }
 }
 data class ReceiptCapture(val fingerprint: String, val source: Source, val text: String, val mime: String,
-                          val capturedAt: Long, val paymentAt: Long? = null, val location: CaptureLocation? = null) {
+                          val capturedAt: Long, val paymentAt: Long? = null, val location: CaptureLocation? = null, val ignoredForReview:Boolean=false) {
     init {
         require(fingerprint.matches(Regex("[a-f0-9]{64}")) && source in setOf(Source.RECEIPT, Source.SHARED_TEXT))
         require(text.length <= 12000 && capturedAt >= 0 && (paymentAt == null || paymentAt in 0..capturedAt))
@@ -40,17 +40,17 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
 }
 object ReceiptTimes {
     private const val label = "(?:paid at|payment time|transaction time|paid on|payment date (?:and|&) time|transaction date (?:and|&) time|payment date|transaction date)"
-    private const val time = "(\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:AM|PM)?)"
-    private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[ -][A-Za-z]{3,9}[ -]\\d{4}|\\d{1,2}/\\d{1,2}/\\d{4})"
-    private val timeFirst = Regex("(?i)\\b$label\\s*:?\\s*$time\\s*[,–-]?\\s*$date(?![0-9])")
-    private val dateFirst = Regex("(?i)\\b$label\\s*:?\\s*$date\\s*(?:[,–]|at)?\\s*$time(?![0-9:])")
+    private const val time = "(\\d{1,2}:\\d{2}(?::\\d{2})?[ \\t]*(?:AM|PM)?)"
+    private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[ -][A-Za-z]{3,9}[ -]\\d{4}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4})"
+    private val timeFirst = Regex("(?i)\\b$label[ \\t]*:?[ \\t]*$time[ \\t]*[,–-]?[ \\t]*$date(?![0-9])")
+    private val dateFirst = Regex("(?i)\\b$label[ \\t]*:?[ \\t]*$date[ \\t]*(?:[,–]|at)?[ \\t]*$time(?![0-9:])")
     fun paymentTime(text: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
         fun parse(rawDate:String,rawTime:String):Long?=runCatching{
-            val cleanDate=rawDate.replace(Regex("\\s+")," ").let{if(it.any(Char::isLetter))it.replace('-',' ') else it}
+            val cleanDate=rawDate.replace(Regex("\\s+")," ").let{if(it.any(Char::isLetter))it.replace('-',' ') else if(it.matches(Regex("\\d{1,2}-.*")))it.replace('-','/') else it}
             val cleanTime=rawTime.trim().replace(Regex("\\s+")," ").uppercase(Locale.ENGLISH).replace(Regex("(?<=\\d)(AM|PM)$")){" "+it.value}
             val dateFormat=when {
                 cleanDate.matches(Regex("\\d{4}-.*"))->"uuuu-MM-dd"
-                "/" in cleanDate -> {
+                cleanDate.matches(Regex("\\d{1,2}[-/]\\d{1,2}[-/]\\d{4}")) -> {
                     // An ambiguous numeric date is only interpreted as day/month
                     // on explicitly INR-denominated evidence.
                     require(!SharedText.hasForeignCurrency(text) && Regex("(?i)₹|\\bINR\\b|\\bRs\\.?").containsMatchIn(text))
@@ -84,7 +84,16 @@ object ReceiptTimes {
                 when { a!=null -> a.groupValues[2] to a.groupValues[1]; b!=null -> b.groupValues[1] to b.groupValues[2]; else -> null }
             }.map{parse(it.first,it.second)}
         }else emptyList()
-        val values=labelled+printed
+        // Pair separately labelled payment/transaction Date and Time fields only.
+        // A date label alone does not justify inventing the clock time.
+        val separateDate=Regex("(?im)^[ \\t]*(?:payment|transaction) date[ \\t]*[:=][ \\t]*$date[ \\t]*$")
+        val separateTime=Regex("(?im)^[ \\t]*(?:payment|transaction) time[ \\t]*[:=][ \\t]*$time[ \\t]*$")
+        val dates=separateDate.findAll(text).map{it.groupValues[1]}.distinct().toList()
+        val times=separateTime.findAll(text).map{it.groupValues[1].trim()}.distinct().toList()
+        val separate=if(dates.isNotEmpty()&&times.isNotEmpty()){
+            if(dates.size==1&&times.size==1)listOf(parse(dates.single(),times.single()))else listOf(null)
+        }else emptyList()
+        val values=labelled+printed+separate
         return if(values.any{it==null})null else values.filterNotNull().distinct().singleOrNull()
     }
 }

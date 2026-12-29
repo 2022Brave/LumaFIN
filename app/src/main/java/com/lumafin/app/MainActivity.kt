@@ -220,6 +220,27 @@ class MainActivity : ComponentActivity() {
             else ReceiptUi(ReceiptPhase.REVIEW,"Check Activity or Review for missing or uncertain details.")
         }
     }
+    fun retryReceipt(capture:ReceiptCapture){
+        if(receiptUi.value.busy||!capture.hasAttachment)return
+        work.launch{
+            receiptMutex.withLock{
+                receiptUi.value=ReceiptUi(ReceiptPhase.READING,"Retrying the encrypted original with contrast and orientation recovery.")
+                try{
+                    val stillUnresolved=withContext(Dispatchers.IO){Ledger.unresolvedReceipts(store.load()).any{it.fingerprint==capture.fingerprint}}
+                    if(!stillUnresolved){receiptUi.value=ReceiptUi(ReceiptPhase.DUPLICATE,"Receipt already linked or reviewed.");return@withLock}
+                    val read=ReceiptReader.retry(this@MainActivity,capture)
+                    val retryCapture=capture.copy(text=read.text,paymentAt=ReceiptTimes.paymentTime(read.text,capture.capturedAt))
+                    if(retryCapture.evidence()==null){
+                        receiptUi.value=ReceiptUi(ReceiptPhase.REVIEW,"Still unreadable. Original retained; complete details manually.")
+                        return@withLock
+                    }
+                    receiptUi.value=persistReceipt(read,capture.capturedAt,capture.location)
+                    smsRevision.intValue++
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Could not retry the original. Existing data was not changed.")}
+            }
+        }
+    }
     private suspend fun saveReceipt(receipt:SharedReceipt,capturedAt:Long,location:CaptureLocation?){
         receiptUi.value=ReceiptUi(ReceiptPhase.SAVING,"Recording details in the encrypted ledger.")
         receiptUi.value=persistReceipt(receipt,capturedAt,location)
@@ -461,6 +482,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
         }
     }
     val sortableEntries=remember(snapshot){snapshot.entries.count{Ledger.needsSorting(it.canonical)}}
+    val unresolvedReceiptCount=remember(snapshot){Ledger.unresolvedReceipts(snapshot).size}
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Scaffold(
         containerColor = background,
@@ -476,7 +498,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                 FinNavItem(
                                     label = when(p) { Page.HOME -> "Home"; Page.HISTORY -> "Activity"; Page.REVIEW -> "Review"; Page.ADD -> "Add"; Page.VEHICLE -> "Vehicle"; Page.SMS -> "Capture"; Page.SETTINGS -> "Settings" },
                                     glyph = when(p) { Page.HOME -> Glyph.OVERVIEW; Page.HISTORY -> Glyph.HISTORY; Page.REVIEW -> Glyph.REVIEW; Page.ADD -> Glyph.ADD; Page.VEHICLE -> Glyph.VEHICLE; Page.SMS -> Glyph.CAPTURE; Page.SETTINGS -> Glyph.SETTINGS },
-                                    active = p == page, newItem = p == Page.ADD, badge = if(p == Page.REVIEW) snapshot.reviews.size+sortableEntries else 0,
+                                    active = p == page, newItem = p == Page.ADD, badge = if(p == Page.REVIEW) snapshot.reviews.size+sortableEntries+unresolvedReceiptCount else 0,
                                     onClick = {
                                         if(p == Page.HOME && page == Page.HOME) analyticsTab=AnalyticsTab.SUMMARY
                                         if(p == Page.HISTORY && page != Page.HISTORY) {recentReceipt=null;historyFilter=HistoryFilter.ALL;historyQuery=""}
@@ -599,7 +621,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                 }
                 Page.HISTORY -> {
                     HistoryPanel(snapshot, historyQuery, { historyQuery = it }, historyFilter,{historyFilter=it},activity, recentReceipt,
-                        openReview={ page=Page.REVIEW }, confirm = { id -> persist { Ledger.confirmPending(it,id) } },
+                        openReview={ page=Page.REVIEW }, setReceiptIgnored={capture,ignored->persist{Ledger.setReceiptIgnored(it,capture.fingerprint,ignored)}}, confirm = { id -> persist { Ledger.confirmPending(it,id) } },
                         undo = { id -> persist { Ledger.undoEdit(it,id) } },
                         edit = { item -> editingEntry=item; correction=null; editingCapture=null; draftText=null; page=Page.ADD },
                         editReceipt = { capture ->
@@ -614,19 +636,37 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     val unsorted=snapshot.reviews.filter(Ledger::readyToSort).sortedByDescending{it.evidence.epochMillis}
                     val uncategorized=snapshot.entries.filter{Ledger.needsSorting(it.canonical)}.sortedByDescending{it.canonical.epochMillis}
                     val conflicts=snapshot.reviews.filterNot(Ledger::readyToSort)
-                    FinSection("Sort & review", "${unsorted.size+uncategorized.size} ready to sort · ${conflicts.size} to verify", Glyph.REVIEW)
+                    val missing=remember(snapshot){Ledger.unresolvedReceipts(snapshot).sortedByDescending{it.capturedAt}}
+                    FinSection("Sort & review", "${unsorted.size+uncategorized.size} ready to sort · ${conflicts.size+missing.size} to verify", Glyph.REVIEW)
                     val automatic=Ledger.autoCategoryCount(snapshot)
                     if(automatic>0) Panel {
                         Text("$automatic confirmed purchases can be categorized automatically")
                         FinAction(onClick={persist{Ledger.categorizeExisting(it)}}){Text("Apply categories")}
                     }
                     QuickSortPanel(snapshot,unsorted,uncategorized,
-                        sortReview={r,category->persist{Ledger.sortReview(it,r.id,category)};activity.dismissReceiptStatus()},
-                        sortEntry={entry,category->persist{Ledger.sortEntry(it,entry.id,category)};activity.dismissReceiptStatus()},
+                        sortReview={r,category,rememberMerchant->persist{Ledger.sortReview(it,r.id,category,rememberMerchant)};activity.dismissReceiptStatus()},
+                        sortEntry={entry,category,rememberMerchant->persist{Ledger.sortEntry(it,entry.id,category,rememberMerchant)};activity.dismissReceiptStatus()},
                         editReview={r->correction=r;draftText=null;editingEntry=null;editingCapture=null;page=Page.ADD},
                         editEntry={entry->editingEntry=entry;correction=null;draftText=null;editingCapture=null;page=Page.ADD})
+                    if(missing.isNotEmpty()){
+                        Panel {
+                            Text("Saved receipts needing details · ${missing.size}",style=MaterialTheme.typography.titleLarge)
+                            Text("Unrecognized receipts are safe in the encrypted vault and excluded from totals.",color=muted)
+                        }
+                        missing.take(10).forEach{capture->
+                            key(capture.fingerprint){Panel{
+                                ReceiptLogCard(activity,capture,null,false,false,{},
+                                    retry=if(capture.hasAttachment){{activity.retryReceipt(capture)}}else null){
+                                    editingEntry=null;correction=null;editingCapture=capture
+                                    draftText=SharedReceipt(capture.text,capture.fingerprint,capture.hasAttachment,capture.mime);page=Page.ADD
+                                }
+                                TextButton(onClick={persist{Ledger.setReceiptIgnored(it,capture.fingerprint,true)}}){Text("Keep original, skip review")}
+                            }}
+                        }
+                        if(missing.size>10) TextButton(onClick={recentReceipt=missing.first().fingerprint;historyFilter=HistoryFilter.ALL;historyQuery="";page=Page.HISTORY}){Text("View all saved receipts")}
+                    }
                     Text("Only items requiring verification are listed below. Unconfirmed payments stay outside spending totals.", color = muted)
-                    if (conflicts.isEmpty()) Panel {
+                    if (conflicts.isEmpty()&&missing.isEmpty()) Panel {
                         Box(Modifier.fillMaxWidth().height(84.dp),contentAlignment=Alignment.Center) {
                             Box(Modifier.size(64.dp).background(Color(0xFF304325),CircleShape),contentAlignment=Alignment.Center) { FinGlyph(Glyph.CHECK,lime,Modifier.size(32.dp)) }
                         }
@@ -655,7 +695,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         }
                     }
                 }
-                Page.SETTINGS -> SettingsPanel(activity,revision,palette,choosePalette) { page=Page.SMS }
+                Page.SETTINGS -> SettingsPanel(activity,revision,palette,choosePalette,snapshot,{change->persist(change)}) { page=Page.SMS }
                 Page.SMS -> SmsPanel(activity, revision, smsMessage, requestSms, stopSms, scanSms)
                 Page.VEHICLE -> {
                     val vehicleCurrencies=(listOf("INR")+snapshot.budgets.map { it.currency }+snapshot.entries.map { it.canonical.currency }).distinct()
@@ -931,6 +971,7 @@ private fun SmsPanel(activity: MainActivity, revision: Int, message: String,
         if (message.isNotBlank()) Text(message, color = cyan)
     }
     PaymentNotificationPanel(activity, revision)
+    CaptureDiagnosticsPanel(activity,revision)
     Text("If SMS access cannot be granted, try approved payment-app notifications or manually share receipts. Notification access may also be restricted by Android.", color = muted)
 }
 
@@ -1294,7 +1335,7 @@ private fun BudgetPanel(snapshot: Snapshot, currency: String, trip: String?, sav
 }
 
 @Composable
-private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> Unit, filter:HistoryFilter,changeFilter:(HistoryFilter)->Unit,activity:MainActivity, recentReceipt:String?, openReview:()->Unit, confirm: (String) -> Unit, undo:(String)->Unit, edit:(Entry)->Unit, editReceipt:(ReceiptCapture)->Unit) {
+private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> Unit, filter:HistoryFilter,changeFilter:(HistoryFilter)->Unit,activity:MainActivity, recentReceipt:String?, openReview:()->Unit, setReceiptIgnored:(ReceiptCapture,Boolean)->Unit, confirm: (String) -> Unit, undo:(String)->Unit, edit:(Entry)->Unit, editReceipt:(ReceiptCapture)->Unit) {
     var confirming by remember { mutableStateOf<Entry?>(null) }
     var receiptOnly by remember { mutableStateOf(recentReceipt != null) }
     var receiptQuery by remember { mutableStateOf("") }
@@ -1336,7 +1377,8 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
             val queued=snapshot.reviews.any { it.evidence.sourceId==capture.fingerprint && it.evidence.source==capture.source }
             val dismissed=snapshot.dismissed.any { it.sourceId==capture.fingerprint && it.source==capture.source }
             Panel {
-                ReceiptLogCard(activity,capture,linked,queued,dismissed,openReview) { editReceipt(capture) }
+                ReceiptLogCard(activity,capture,linked,queued,dismissed,openReview,retry=if(linked==null&&!queued&&!dismissed&&capture.hasAttachment&&!capture.ignoredForReview){{activity.retryReceipt(capture)}}else null) { editReceipt(capture) }
+                if(linked==null&&!queued&&!dismissed)TextButton(onClick={setReceiptIgnored(capture,!capture.ignoredForReview)}){Text(if(capture.ignoredForReview)"Return to review" else "Keep original, skip review")}
             }
             }
         }
