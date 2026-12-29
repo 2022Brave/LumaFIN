@@ -113,7 +113,7 @@ internal class FrameBenchmark(private val activity:Activity){
             if(r.truncated)Text("Frame sample cap reached; report covers captured samples only.",color=muted)
             TextButton(onClick={
                 copied=copyDiagnostic(activity,"LumaFIN frame report",buildString{
-                    appendLine("LumaFIN v0.18.0 motion report — ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
+                    appendLine("LumaFIN v0.19.0 motion report — ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
                     appendLine("Frames ${r.frames}; over deadline ${r.missed}; callback drops ${r.dropped}; cap reached ${r.truncated}")
                     appendLine(String.format(Locale.US,"p50 %.2f ms; p95 %.2f ms; p99 %.2f ms",r.p50,r.p95,r.p99))
                     appendLine("Within 120Hz ${r.within120}/${r.frames}; within 144Hz ${r.within144}/${r.frames}")

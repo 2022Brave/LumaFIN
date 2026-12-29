@@ -39,7 +39,7 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
             LinearProgressIndicator(progress={completion},modifier=Modifier.weight(1f),color=lime,trackColor=raised)
         }
         AnimatedContent(targetState=head,contentKey={it?.id},transitionSpec={
-            (fadeIn(tween(180))+slideInHorizontally(tween(320,easing=LumaEase)){it/4}+scaleIn(tween(320),initialScale=.94f)) togetherWith
+            (fadeIn(tween(180,delayMillis=145))+slideInHorizontally(tween(320,easing=LumaEase)){it/4}+scaleIn(tween(320),initialScale=.94f)) togetherWith
                 (fadeOut(tween(145))+slideOutHorizontally(tween(220,easing=LumaEase)){-it/3})
         },label="Sort next payment"){item->
             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -49,18 +49,19 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                 }else{
                     val e=item.evidence
                     var rememberMerchant by remember(item.id){mutableStateOf(false)}
+                    var showMore by remember(item.id){mutableStateOf(false)}
                     val suggestion=remember(snapshot,e){MerchantLearning.suggest(snapshot,e)}
+                    FinAmount(money(e.minor,e.currency),MaterialTheme.typography.headlineLarge,lime)
+                    Text(e.party.ifBlank{"Captured payment"},style=MaterialTheme.typography.titleMedium)
+                    Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a")),color=muted)
+                    PaymentSummary(e)
                     if(suggestion!=null) {
                         FinAction(onClick={if(head?.id==item.id){item.review?.let{sortReview(it,suggestion.category,rememberMerchant)} ?: item.entry?.let{sortEntry(it,suggestion.category,rememberMerchant)}}},modifier=Modifier.fillMaxWidth()){
                             Text("Suggested: ${suggestion.category}")
                         }
                         Text(when(suggestion.origin){CategoryOrigin.LEARNED->"Learned from your corrections";CategoryOrigin.PREFERENCE->"Your saved merchant preference";else->"Merchant name match"},color=muted,style=MaterialTheme.typography.labelMedium)
                     }
-                    FinAmount(money(e.minor,e.currency),MaterialTheme.typography.headlineLarge,lime)
-                    Text(e.party.ifBlank{"Captured payment"},style=MaterialTheme.typography.titleMedium)
-                    Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a")),color=muted)
-                    PaymentSummary(e)
-                    Text(if(item.review!=null) "Tap a category to confirm this was spending." else "Choose what this spending was for.",color=ivory,style=MaterialTheme.typography.bodySmall)
+                    Text(if(item.review!=null) "Choose a category to confirm this was spending." else "Already counted · choose a category.",color=ivory,style=MaterialTheme.typography.bodySmall)
                     if(MerchantLearning.canRemember(e.party)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Checkbox(checked=rememberMerchant,onCheckedChange={rememberMerchant=it})
@@ -70,7 +71,9 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                             }
                         }
                     }
-                    Ledger.quickCategories.filter{it!=suggestion?.category}.chunked(2).forEach{group->
+                    val categories=Ledger.quickCategories.filter{it!=suggestion?.category}
+                    val visible=if(showMore)categories else categories.take(6)
+                    visible.chunked(2).forEach{group->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             group.forEach{category->
                                 FinAction(onClick={if(head?.id==item.id){
@@ -79,6 +82,9 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                             }
                             if(group.size==1)Spacer(Modifier.weight(1f))
                         }
+                    }
+                    if(categories.size>6)TextButton(onClick={showMore=!showMore}){
+                        Text(if(showMore)"Fewer categories" else "More categories");FinChevron(showMore)
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         TextButton(onClick={skipped=skipped+item.id}){Text("Later")}

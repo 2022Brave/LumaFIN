@@ -238,10 +238,19 @@ object Ledger {
                 // Existing unedited alerts can gain metadata during an inbox rescan;
                 // never alter already resolved or conflicting items.
                 if(savedReview.reason.startsWith("Payment alert:") && savedReview.candidates.isEmpty() &&
-                    old.kind==Kind.UNKNOWN && e.kind==Kind.CARD_SETTLEMENT && old.minor==e.minor && old.currency==e.currency && old.status==Status.SETTLED && e.status==Status.SETTLED &&
-                    (old.reference.isBlank()||old.reference==e.reference)){
+                    old.kind==Kind.UNKNOWN && e.kind!=Kind.UNKNOWN && !e.kind.adjustment && old.minor==e.minor && old.currency==e.currency && old.status==Status.SETTLED && e.status==Status.SETTLED &&
+                    (old.reference.isBlank()||old.reference==e.reference) &&
+                    (old.account.isBlank()||e.account.isBlank()||old.account==e.account) &&
+                    (old.payment.cardSuffix.isBlank()||e.payment.cardSuffix.isBlank()||
+                        old.payment.cardSuffix.endsWith(e.payment.cardSuffix)||e.payment.cardSuffix.endsWith(old.payment.cardSuffix)) &&
+                    (MerchantLearning.generic(old.party)||MerchantLearning.generic(e.party)||key(old.party)==key(e.party))){
                     val base=next.copy(reviews=next.reviews.filterNot{it.id==savedReview.id})
-                    next=reconcileOutgoing(ingest(base,e).snapshot);changed++;continue
+                    val refined=ActiveTrips.tag(base,MerchantLearning.apply(base,e.copy(
+                        payment=old.payment.merge(e.payment).copy(timeOrigin=e.payment.timeOrigin),
+                        account=e.account.ifBlank{old.account},
+                        party=if(MerchantLearning.generic(e.party))old.party else e.party
+                    )),true)
+                    next=reconcileOutgoing(ingest(base,refined).snapshot);changed++;continue
                 }
                 if(savedReview.reason.startsWith("Payment alert:") && savedReview.candidates.isEmpty() &&
                     old.kind==e.kind && old.minor==e.minor && old.currency==e.currency && old.status==e.status &&

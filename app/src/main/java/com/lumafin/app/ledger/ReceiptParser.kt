@@ -32,10 +32,10 @@ object ReceiptParser {
         val amount = if (foreign) "" else candidates.singleOrNull().orEmpty()
         return Draft(amount, "INR", if (general.kind == Kind.UNKNOWN) Kind.UNKNOWN else general.kind, Status.PENDING)
     }
-    private val successLine=Regex("""(?im)^\s*(?:paid successfully|payment successful(?:ly)?|money sent successfully|sent successfully|payment completed|transaction successful(?:ly)?|transaction completed|money sent\s*[✅✔✓])(?:[ \t]+[✅✔✓])?(?:[ \t]+share(?:[ \t]+help)?)?[ \t]*$""")
+    private val successLine=Regex("""(?im)^\s*(?:paid successfully|payment successful(?:ly)?|money sent successfully|sent successfully|payment completed|transaction successful(?:ly)?|transaction completed|payment done successfully|transaction completed successfully|money sent\s*[✅✔✓])(?:[ \t]+[✅✔✓])?(?:[ \t]+share(?:[ \t]+help)?)?[ \t]*$""")
     // A complete INR amount and explicit success on the same line. Never infer
     // payment from generic "paid", an invoice total, or status-bar numbers.
-    private val successWithAmount=Regex("""(?im)^[ \t]*(?:(?:payment successful(?:ly)?|paid successfully|transaction successful)[ \t]*[:–-]?[ \t]*(?:₹|INR|Rs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?|(?:₹|INR|Rs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?[ \t]+paid successfully)[ \t]*[✅✔✓]?[ \t]*$""")
+    private val successWithAmount=Regex("""(?im)^[ \t]*(?:(?:payment successful(?:ly)?|paid successfully|transaction successful(?:ly)?|payment completed|transaction completed|payment done successfully)[ \t]*[:–-]?[ \t]*(?:₹|INR|Rs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?|(?:₹|INR|Rs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?[ \t]+paid successfully)[ \t]*[✅✔✓]?[ \t]*$""")
     fun explicitSuccess(text: String): Boolean =
         (successLine.containsMatchIn(text)||successWithAmount.containsMatchIn(text)) &&
         !Regex("(?i)\\b(?:failed|unsuccessful|declined|reversed|pending|processing|cancelled|canceled|not (?:paid|successful|completed)|amount due|otp)\\b").containsMatchIn(text)
@@ -46,7 +46,7 @@ object ReceiptParser {
     // arbitrary number, transaction ID, account suffix, or an unrelated app.
     internal fun explicitTransferAmounts(text: String): List<String> {
         val lines = text.take(12000).lines().map { it.trim() }.filter { it.isNotBlank() }
-        val heading = Regex("(?i)^(?:money sent successfully|payment successful(?:ly)?|paid successfully|sent successfully|transaction successful(?:ly)?)$")
+        val heading = Regex("(?i)^(?:money sent successfully|payment successful(?:ly)?|paid successfully|sent successfully|transaction successful(?:ly)?|payment done successfully|transaction completed successfully)$")
         val rupees = Regex("(?i)^rupees\\s+[a-z][a-z\\s-]{1,90}\\s+only[.!]?$")
         if (Regex("(?i)\\b(?:failed|unsuccessful|declined|reversed|pending|processing|cancelled|canceled|not (?:paid|successful|completed)|amount due|otp)\\b").containsMatchIn(text)) return emptyList()
         return lines.mapIndexedNotNull { index, line ->

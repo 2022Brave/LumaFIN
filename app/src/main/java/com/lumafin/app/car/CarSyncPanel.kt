@@ -97,7 +97,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
         Text("Fuel rate: "+(if(health.fuelRateFresh)"available" else "not available; mileage must remain unknown without it"),color=muted)
         TextButton(onClick={
             diagnosticCopied=copyDiagnostic(context,"LumaFIN CarLink report",buildString{
-                appendLine("LumaFIN v0.18.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
+                appendLine("LumaFIN v0.19.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
                 appendLine("Device ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
                 appendLine("Authenticated connections: ${state.authenticatedConnections}; replies: ${state.validReplies}; failed attempts: ${state.connectionFailures}")
                 appendLine("Connected: ${state.connected}; fresh reply: ${health.freshReply}; scanner: ${health.scannerConnected}")

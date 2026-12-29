@@ -83,15 +83,16 @@ import java.time.LocalDate
         FeedbackSettings(activity)
         FrameBenchmarkSettings(activity)
     }
-    SettingsGroup("App updates","Installed v0.18.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+    SettingsGroup("App updates","Installed v0.19.0 · signed updates",expanded=="updates",{toggle("updates")}) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
-            Text("v0.18.0 — Salary-cycle budgets, alerts, forecasts and scoped exports; predictive back, grouped payment types, stronger recognition and shareable device validation reports.",color=muted)
+            Text("v0.19.0 — Clearer SMS scan ranges, capture reconciliation, compact sorting and settings, improved recognition and directional motion.",color=muted)
             var older by rememberSaveable{mutableStateOf(false)}
             TextButton(onClick={older=!older}){Text(if(older)"Hide older releases" else "Show older releases");FinChevron(older)}
             AnimatedVisibility(older){Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("v0.18.0 — Salary-cycle budgets, alerts, forecasts and scoped exports; predictive back, grouped payment types, stronger recognition and shareable device validation reports.",color=muted)
             Text("v0.17.0 — Salary-cycle and custom date reports, date-bounded SMS import, cautious settlement matching, compact settings, navigation and optional interaction feedback.",color=muted)
             Text("v0.16.0 — Editable merchant preferences, saved receipt recovery, capture health, stronger SMS handling and receipt time recognition.",color=muted)
             Text("v0.15.0 — Merchant learning, private evening reminders, improved payment recognition, a live frame-time benchmark and CarLink pairing diagnostics.",color=muted)
@@ -126,8 +127,9 @@ import java.time.LocalDate
 }
 
 @Composable private fun SettingsGroup(title:String,summary:String,expanded:Boolean,toggle:()->Unit,content:@Composable ColumnScope.()->Unit){
-    Panel {
-        Row(Modifier.fillMaxWidth().heightIn(min=54.dp).finPress(onClick=toggle),verticalAlignment=Alignment.CenterVertically){
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(surface)
+        .padding(horizontal=14.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress(onClick=toggle),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(title,style=MaterialTheme.typography.titleMedium,color=ivory)
                 Text(summary,style=MaterialTheme.typography.bodySmall,color=muted)

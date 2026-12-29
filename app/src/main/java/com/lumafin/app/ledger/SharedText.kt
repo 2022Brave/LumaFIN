@@ -37,7 +37,7 @@ object SharedText {
         val status = when {
             Regex("\\b(failed|declined|unsuccessful|cancelled|canceled|reversed|not (?:paid|successful|completed|debited|spent|charged|used))\\b").containsMatchIn(t) -> Status.FAILED
             Regex("\\b(pending|processing|initiated|due|otp|will be charged|will be debited|will be used|scheduled)\\b").containsMatchIn(t) -> Status.PENDING
-            Regex("\\b(successful|payment completed|transaction completed|charged|purchased|(?:was|has been) used|card[^.\\n]{0,24}used|debited|credited|paid|spent|deducted|received|transferred|withdrawn)\\b").containsMatchIn(t) -> Status.SETTLED
+            Regex("\\b(successful(?:ly)?|payment completed|transaction completed|charged|purchased|(?:was|has been) used|card[^.\\n]{0,24}used|debited|credited|paid|spent|deducted|received|transferred|withdrawn|recharged|refunded|money sent|sent successfully)\\b").containsMatchIn(t) -> Status.SETTLED
             else -> Status.PENDING
         }
         val kind = when {

@@ -107,9 +107,12 @@ class MainActivity : ComponentActivity() {
         private set
     var reportDefault by mutableStateOf(Period.THIS_MONTH)
     fun configureSalaryDay(day:Int){salaryDay=day;FinancialPreferences.setSalaryDay(this,day)}
+    var manualSmsResult by mutableStateOf("")
+        private set
     fun scanSmsRange(range:DateRange) {
+        manualSmsResult="Scanning ${range.start} – ${range.end}…"
         SmsIngress.scan(this,range.days.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),range=range,
-            completed={smsMessage.value=it;smsRevision.intValue++})
+            completed={manualSmsResult=if(it.startsWith("${range.start} – ${range.end}"))it else "${range.start} – ${range.end}: $it";smsRevision.intValue++})
     }
 
     var openReviewRequest by mutableStateOf(false)
@@ -620,7 +623,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                 alpha=1f-.12f*progress
             }, transitionSpec = {
                 val direction=navigationDirection
-                ((fadeIn(tween(220)) + slideInHorizontally(tween(340,easing=LumaEase)){direction*it/7} + scaleIn(tween(340,easing=LumaEase),initialScale=.975f)) togetherWith
+                ((fadeIn(tween(195,delayMillis=145)) + slideInHorizontally(tween(340,easing=LumaEase)){direction*it/7} + scaleIn(tween(340,easing=LumaEase),initialScale=.975f)) togetherWith
                     (fadeOut(tween(145))+slideOutHorizontally(tween(200,easing=LumaEase)){-direction*it/12})).using(SizeTransform(clip=true){_,_->snap()})
             },label="Page transition") { shown ->
             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(15.dp)) {
@@ -644,7 +647,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         if(analyticsTab!=AnalyticsTab.BUDGETS && trips.isNotEmpty())Box(Modifier.weight(1.4f)){Choice("Trip",listOf<String?>(null)+trips,selectedTrip,{it?:"All expenses"}){selectedTrip=it}}
                     }
                     AnimatedContent(targetState=analyticsTab,transitionSpec={
-                        ((fadeIn(tween(FinMotion.CHANGE))+slideInHorizontally(tween(FinMotion.PANEL,easing=LumaEase)){it/12}+scaleIn(tween(FinMotion.PANEL),initialScale=.97f)) togetherWith fadeOut(tween(FinMotion.QUICK)))
+                        ((fadeIn(tween(FinMotion.CHANGE,delayMillis=FinMotion.QUICK))+slideInHorizontally(tween(FinMotion.PANEL,easing=LumaEase)){it/12}+scaleIn(tween(FinMotion.PANEL),initialScale=.97f)) togetherWith fadeOut(tween(FinMotion.QUICK)))
                             .using(SizeTransform(clip=true){_,_->snap()})
                     },label="Analytics view"){tab->
                         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(15.dp)){
@@ -660,15 +663,16 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                             FinGlyph(Glyph.ADD,heroInk,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Expense")
                                         }
                                     }
-                                    if (snapshot.reviews.isNotEmpty() || sortableEntries>0 || snapshot.entries.any { it.canonical.status == Status.PENDING }) {
+                                    val missingReceipts=remember(snapshot){Ledger.unresolvedReceipts(snapshot).size}
+                                    if (snapshot.reviews.isNotEmpty() || sortableEntries>0 || missingReceipts>0 || snapshot.entries.any { it.canonical.status == Status.PENDING }) {
                                         Panel {
                                             val pending = snapshot.entries.count { it.canonical.status == Status.PENDING }
                                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                                                 FinGlyph(Glyph.REVIEW,warm); Text("Sort & review", fontWeight = FontWeight.Bold, color = warm, modifier=Modifier.weight(1f))
-                                                FinChip("${snapshot.reviews.size + pending + sortableEntries}",warm)
+                                                FinChip("${snapshot.reviews.size + pending + sortableEntries + missingReceipts}",warm)
                                             }
                                             val sortCount=snapshot.reviews.count(Ledger::readyToSort)+sortableEntries
-                                            Text("$sortCount ready to sort · ${snapshot.reviews.count{!Ledger.readyToSort(it)}} need verification · $pending pending.", color = muted)
+                                            Text("$sortCount ready to sort · ${snapshot.reviews.count{!Ledger.readyToSort(it)}+missingReceipts} need verification · $pending pending.", color = muted)
                                             Row {
                                                 TextButton(onClick = { navigate(Page.REVIEW) }) { Text("Sort payments") }
                                                 TextButton(onClick = { recentReceipt=null; period=Period.ALL; navigate(Page.HISTORY); historyQuery = "";historyFilter=HistoryFilter.PENDING }) { Text("Pending") }
@@ -1062,7 +1066,8 @@ private fun SmsPanel(activity: MainActivity, revision: Int, message: String,
         if(importPeriod==Period.CUSTOM)DateRangeFields(importRange){importRange=it}
         Text(range.displayRange()+" · inbox receipt dates",color=muted)
         Button(onClick = { activity.scanSmsRange(range) }, enabled = settings.enabled && canRead && (settings.approved.isNotEmpty() || settings.detectBanks), modifier = Modifier.fillMaxWidth()) { Text("Scan approved SMS") }
-        if (message.isNotBlank()) Text(message, color = cyan)
+        if(activity.manualSmsResult.isNotBlank())Text("Last requested import: "+activity.manualSmsResult,color=cyan)
+        if(message.isNotBlank())Text("Automatic capture: $message",color=muted,style=MaterialTheme.typography.bodySmall)
     }
     PaymentNotificationPanel(activity, revision)
     CaptureDiagnosticsPanel(activity,revision)
@@ -1077,6 +1082,7 @@ private fun PaymentNotificationPanel(activity: MainActivity, revision: Int) {
     var captureEnabled by remember(revision) { mutableStateOf(prefs.enabled) }
     var selectedApp by remember { mutableStateOf("") }
     var configMessage by remember { mutableStateOf("") }
+    var showPackageIds by remember { mutableStateOf(false) }
     val approved = PaymentNotification.approvedPackages(packageText)
     val launchers = remember(revision) {
         runCatching {
@@ -1103,17 +1109,27 @@ private fun PaymentNotificationPanel(activity: MainActivity, revision: Int) {
             }
         }
         Choice("Add an installed app", listOf("") + launchers.map { it.first }, selectedApp, { pkg ->
-            launchers.find { it.first == pkg }?.let { "${it.second} · ${it.first}" } ?: "Choose a financial app"
+            launchers.find { it.first == pkg }?.second ?: "Choose a financial app"
         }) { selectedApp = it }
         if (selectedApp.isNotBlank()) TextButton(onClick = {
             packageText = (approved + selectedApp).take(30).sorted().joinToString(", ")
             selectedApp = ""
         }) { Text("Add to approved list") }
-        OutlinedTextField(packageText, { packageText = it.take(6000) }, label = { Text("Approved app package IDs") },
-            supportingText = { Text("${approved.size} selected · separate IDs with commas. Select only financial apps.") }, modifier = Modifier.fillMaxWidth())
+        Text("${approved.size} approved apps",style=MaterialTheme.typography.titleSmall)
+        approved.sorted().forEach{pkg->
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text(PaymentDetails.knownPaymentApps[pkg]?:launchers.find{it.first==pkg}?.second?:pkg,modifier=Modifier.weight(1f),maxLines=2)
+                TextButton(onClick={packageText=(approved-pkg).sorted().joinToString(", ")}){Text("Remove")}
+            }
+        }
+        TextButton(onClick={showPackageIds=!showPackageIds}){Text(if(showPackageIds)"Hide advanced IDs" else "Advanced package IDs");FinChevron(showPackageIds)}
+        AnimatedVisibility(showPackageIds){
+            OutlinedTextField(packageText, { packageText = it.take(6000) }, label = { Text("Approved app package IDs") },
+                supportingText = { Text("Separate IDs with commas. Select only financial apps.") }, modifier = Modifier.fillMaxWidth())
+        }
         Button(onClick = {
             PaymentNotifications.configure(activity, true, packageText); captureEnabled = true
-            configMessage = "Saved. Grant LumaFIN notification access in Android settings if required."
+            configMessage = if(allowed)"Saved. Listening to approved apps." else "Saved. Grant LumaFIN notification access in Android settings."
             if (!allowed) runCatching { activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         }, enabled = approved.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text(if (allowed) "Save & enable" else "Save & open notification access") }
         OutlinedButton(onClick = {
@@ -1137,18 +1153,20 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
         .finHeroGradient(background,surface,lime,cyan)
         .border(1.dp,lime.copy(alpha=.33f),RoundedCornerShape(26.dp))
-        .padding(20.dp), verticalArrangement=Arrangement.spacedBy(9.dp)) {
+        .padding(16.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Text("Net spending", color=muted, style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
             FinChip(currency,lime)
         }
         FinAmount(money(totals.net,currency),MaterialTheme.typography.displayMedium)
-        Text(trip ?: "All expenses",color=muted,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-        if (report.trend.isNotEmpty() && totals.net > 0) {
+        if(trip!=null)Text(trip,color=muted,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+        if (report.trend.isNotEmpty() && report.trend.any{it.minor!=0L}) {
             val cumulative = report.trend.runningFold(0L) { sum,b -> sum+b.minor }
-            Canvas(Modifier.fillMaxWidth().height(75.dp).semantics { contentDescription = "Cumulative net spending: "+money(totals.net,currency) }) {
+            val low=cumulative.minOrNull()!!.toDouble()
+            val span=(cumulative.maxOrNull()!!.toDouble()-low).coerceAtLeast(1.0)
+            Canvas(Modifier.fillMaxWidth().height(62.dp).semantics { contentDescription = "Cumulative net spending: "+money(totals.net,currency) }) {
                 val points=cumulative.mapIndexed { i,v ->
-                    Offset(size.width*i/(cumulative.size-1),size.height-4.dp.toPx()-(size.height-8.dp.toPx())*(v.toDouble()/totals.net).toFloat())
+                    Offset(size.width*i/(cumulative.size-1),size.height-4.dp.toPx()-(size.height-8.dp.toPx())*((v.toDouble()-low)/span).toFloat())
                 }
                 val path=androidx.compose.ui.graphics.Path().apply {
                     moveTo(points.first().x,size.height)
@@ -1160,6 +1178,10 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
                     for(i in 1 until points.size) drawLine(lime,points[i-1],points[i],2.5.dp.toPx(),StrokeCap.Round)
                     if(chartReveal>=.99f) drawCircle(lime,3.5.dp.toPx(),points.last())
                 }
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Text(report.trend.first().from.format(dateLabel),color=muted,style=MaterialTheme.typography.labelSmall)
+                Text(report.trend.last().through.format(dateLabel),color=muted,style=MaterialTheme.typography.labelSmall)
             }
         } else Text("No confirmed net spending",color=muted,style=MaterialTheme.typography.bodySmall)
         report.previousNet?.let { prior ->
@@ -1182,7 +1204,6 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
                 Text(money(totals.adjustments,currency),color=ivory,style=MaterialTheme.typography.titleLarge)
             }
         }
-        report.range?.let { Text("${it.start.format(dateLabel)} – ${it.end.format(dateLabel)} ${it.end.year}",style=MaterialTheme.typography.labelMedium,color=muted) }
     }
 }
 @Composable
@@ -1446,10 +1467,14 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
     val lastPage = ((entries.size - 1).coerceAtLeast(0)) / 40
     val visiblePage = historyPage.coerceIn(0, lastPage)
     FinSection("Activity",if(receiptOnly)"${snapshot.receipts.size} saved receipts" else "${entries.size} transactions",Glyph.HISTORY)
-    if(snapshot.reviews.isNotEmpty()) Panel {
-        Text("${snapshot.reviews.size} captured payment(s) to sort or verify",fontWeight=FontWeight.SemiBold,color=warm)
-        Text("These logs are saved, but not included in spending until classified.",color=muted,style=MaterialTheme.typography.bodySmall)
-        TextButton(onClick=openReview) { Text("Open captured alerts") }
+    val sortPosted=remember(snapshot){snapshot.entries.count{Ledger.needsSorting(it.canonical)}}
+    val sortUnposted=remember(snapshot){snapshot.reviews.count(Ledger::readyToSort)}
+    val verify=remember(snapshot){snapshot.reviews.count{!Ledger.readyToSort(it)}+Ledger.unresolvedReceipts(snapshot).size}
+    if(sortPosted+sortUnposted+verify>0) Panel {
+        Text("${sortPosted+sortUnposted} to categorize · $verify to verify",fontWeight=FontWeight.SemiBold,color=warm)
+        if(sortPosted>0)Text("$sortPosted confirmed purchase(s) already included in spending.",color=muted,style=MaterialTheme.typography.bodySmall)
+        if(sortUnposted+verify>0)Text("Unconfirmed payments stay outside spending until verified.",color=muted,style=MaterialTheme.typography.bodySmall)
+        TextButton(onClick=openReview) { Text("Open sort & review") }
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         FinPill("Transactions",!receiptOnly,{receiptOnly=false},Modifier.weight(1f))
