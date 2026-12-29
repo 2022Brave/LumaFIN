@@ -22,12 +22,17 @@ object ReceiptParser {
         val general = SharedText.parse(text)
         // Do not assume INR for a receipt with signs of another currency.
         val foreign = SharedText.hasForeignCurrency(text)
-        val candidates = amounts(text, paid).ifEmpty { amounts(text, total) }.ifEmpty { explicitTransferAmounts(text) }.ifEmpty { if (explicitSuccess(text)) amounts(text, Regex("(?i)^\\s*amount\\s*[:=–-]?\\s*")) else emptyList() }
+        val candidates = amounts(text, paid).ifEmpty { amounts(text, total) }.ifEmpty { explicitTransferAmounts(text) }.ifEmpty { if (explicitSuccess(text)) amounts(text, Regex("(?i)^\\s*amount\\s*[:=–-]?\\s*")) else emptyList() }.ifEmpty {
+            // A standalone INR amount on a successful payment screen is valid only
+            // when there are no competing amounts or balance/due/promo markers.
+            if(explicitSuccess(text) && !Regex("""(?i)\b(?:balance|limit|due|statement|subtotal|cashback|offer|refund|tax|discount)\b""").containsMatchIn(text))
+                listOfNotNull(general.amount.takeIf{it.isNotBlank()}) else emptyList()
+        }
         val amount = if (foreign) "" else candidates.singleOrNull().orEmpty()
         return Draft(amount, "INR", if (general.kind == Kind.UNKNOWN) Kind.UNKNOWN else general.kind, Status.PENDING)
     }
     fun explicitSuccess(text: String): Boolean =
-        Regex("(?im)^\\s*(?:paid successfully|payment successful(?:ly)?|money sent successfully|sent successfully|payment completed|transaction successful(?:ly)?|transaction completed)(?:\\s+share(?:\\s+help)?)?\\s*$").containsMatchIn(text) &&
+        Regex("""(?im)^\s*(?:paid successfully|payment successful(?:ly)?|money sent successfully|sent successfully|payment completed|transaction successful(?:ly)?|transaction completed|money sent\s*[✅✔✓])(?:[ \t]+[✅✔✓])?(?:[ \t]+share(?:[ \t]+help)?)?[ \t]*$""").containsMatchIn(text) &&
         !Regex("(?i)\\b(?:failed|unsuccessful|declined|reversed|pending|processing|cancelled|canceled|not (?:paid|successful|completed)|amount due|otp)\\b").containsMatchIn(text)
     fun successfulMerchant(text: String): Boolean = explicitSuccess(text) &&
         !Regex("(?i)\\b(?:money transfer|own.account|self transfer|credit card bill|repayment|recharge|cash withdrawal|refund|payment received|received from|credited to|collect request)\\b").containsMatchIn(text)
@@ -42,7 +47,7 @@ object ReceiptParser {
         return lines.mapIndexedNotNull { index, line ->
             if (!heading.matches(line)) return@mapIndexedNotNull null
             val next = index + if (lines.getOrNull(index + 1)?.equals("Amount", true) == true) 2 else 1
-            val numeric = lines.getOrNull(next) ?: return@mapIndexedNotNull null
+            val numeric = lines.getOrNull(next)?.replace(Regex("[✅✔✓]"),"")?.trim() ?: return@mapIndexedNotNull null
             if (!rupees.matches(lines.getOrNull(next + 1).orEmpty())) return@mapIndexedNotNull null
             val amount = amountPattern.matchEntire(SharedText.asciiDigits(numeric))?.groupValues?.get(1) ?: return@mapIndexedNotNull null
             SharedText.normalizedAmount(amount)

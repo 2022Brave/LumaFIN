@@ -54,7 +54,7 @@ import com.lumafin.app.update.UpdateEntry
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Receipt location")
-                    Text("Use a recent permitted device fix when sharing. No background tracking.",color=muted,style=MaterialTheme.typography.bodySmall)
+                    Text("Use a recent or one-time permitted device fix when sharing. No background tracking.",color=muted,style=MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked=enabled,onCheckedChange={activity.enableReceiptLocation(it)})
             }
@@ -64,11 +64,12 @@ import com.lumafin.app.update.UpdateEntry
     Card(colors=CardDefaults.cardColors(containerColor=surface)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("App updates",style=MaterialTheme.typography.titleLarge)
-            Text("Installed v0.13.0",color=muted)
+            Text("Installed v0.14.0",color=muted)
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
-            Text("v0.13.0 — More precise INR recognition and timestamp parsing, independent category forecasts with budget warnings, CarLink diagnostics and power/heat-aware interactive refresh.",color=muted)
+            Text("v0.14.0 — Dark receipt recognition, payment metadata, one-tap evening sorting, foreground share-location capture and more expressive transitions.",color=muted)
+            Text("v0.13.0 — Recognition, independent category forecasts, CarLink diagnostics and adaptive refresh.",color=muted)
             Text("v0.12.0 — Import up to ten receipts at once, real document-level progress and independent save, match, duplicate, review and failure outcomes.",color=muted)
             Text("v0.11.0 — Focused analytics views, money activity and equal-period comparison, interactive budget ring, palette-aware gradient hero, exact transaction filters and independent receipt search.",color=muted)
             Text("v0.10.0 — Native D3Motion-inspired control responses, day drill-down, swipeable saved receipts, real import states, animated budget and fuel values.",color=muted)

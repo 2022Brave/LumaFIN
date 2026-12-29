@@ -39,7 +39,8 @@ data class Evidence(
     val trip: String = "",
     val category: String = "Other",
     // Optional, user-verified volume purchased on a fuel receipt; never OBD consumption.
-    val fuelPurchasedMillilitres: Long? = null
+    val fuelPurchasedMillilitres: Long? = null,
+    val payment: PaymentMetadata = PaymentMetadata()
 ) {
     val key get() = "${source.name}:$sourceId"
     init {
@@ -67,6 +68,8 @@ private fun compatible(a: Evidence, b: Evidence): Boolean {
         a.fuelPurchasedMillilitres != b.fuelPurchasedMillilitres) return false
     // Opposite legs of an explicitly classified transfer may display different accounts.
     if (a.kind.expense || a.kind.adjustment || a.kind == Kind.INCOME) {
+        if (a.payment.cardSuffix.isNotBlank() && b.payment.cardSuffix.isNotBlank() &&
+            !a.payment.cardSuffix.endsWith(b.payment.cardSuffix) && !b.payment.cardSuffix.endsWith(a.payment.cardSuffix)) return false
         if (a.account.isNotBlank() && b.account.isNotBlank() && key(a.account) != key(b.account)) return false
         if (a.party.isNotBlank() && b.party.isNotBlank() && key(a.party) != key(b.party)) {
             // An app/bank header is not a merchant; relax this only for the same explicit UPI reference.
@@ -108,18 +111,72 @@ object Ledger {
         else Result(s.copy(reviews = s.reviews + added), Outcome.REVIEW, "${added.size} alert(s) awaiting review")
     }
 
+    // Only a strict UPI reference can resolve an unclassified outgoing source automatically.
+    // Unknown incoming, movement, failed, or pending evidence stays outside spending.
+    private fun matchingPurchase(s:Snapshot,e:Evidence):Entry? {
+        if(e.kind!=Kind.UNKNOWN || e.status!=Status.SETTLED || !e.payment.outgoing || !PaymentReference.isUpi(e.reference)) return null
+        return s.entries.singleOrNull { entry ->
+            val a=entry.canonical
+            a.kind.expense && a.status==Status.SETTLED &&
+                entry.evidence.any { it.reference.equals(e.reference,true) } &&
+                abs(a.epochMillis-e.epochMillis)<=7*86_400_000L &&
+                compatible(a,e.copy(kind=a.kind))
+        }
+    }
+    private fun reconcileOutgoing(s:Snapshot):Snapshot {
+        var next=s
+        for(r in s.reviews.filter { it.candidates.isEmpty() }) {
+            val target=matchingPurchase(next,r.evidence) ?: continue
+            val base=next.copy(reviews=next.reviews.filterNot{it.id==r.id})
+            val linked=attach(base,target,r.evidence.copy(kind=target.canonical.kind))
+            if(linked.outcome==Outcome.ATTACHED) next=linked.snapshot
+        }
+        return next
+    }
+    fun readyToSort(r:Review):Boolean =
+        r.evidence.kind==Kind.UNKNOWN && r.evidence.status==Status.SETTLED && r.evidence.payment.outgoing &&
+        r.candidates.isEmpty() && !r.canKeepSeparate &&
+        (r.reason.startsWith("Receipt stored") || r.reason.startsWith("Payment alert:"))
+    fun sortReview(s:Snapshot,reviewId:String,category:String):Result {
+        val r=s.reviews.find{it.id==reviewId} ?: return Result(s,Outcome.DUPLICATE,"Already sorted")
+        require(readyToSort(r) && category in quickCategories)
+        val original=r.evidence
+        val e=ActiveTrips.tag(s,original.copy(kind=Kind.PURCHASE,category=category),
+            original.source in setOf(Source.SMS,Source.NOTIFICATION) || original.payment.timeOrigin==TimeOrigin.PAYMENT)
+        val next=ingest(s.copy(reviews=s.reviews.filterNot{it.id==reviewId}),e)
+        return next.copy(snapshot=reconcileOutgoing(next.snapshot))
+    }
+    val quickCategories=listOf("Chai","Coffee","Parking","Food","Fuel","Transport","Shopping","Personal","Miscellaneous")
+    fun sortEntry(s:Snapshot,entryId:String,category:String):Result {
+        val entry=s.entries.find{it.id==entryId} ?: return Result(s,Outcome.DUPLICATE,"Already sorted")
+        require(entry.canonical.kind.expense && entry.canonical.status==Status.SETTLED && entry.canonical.category=="Other" && category in quickCategories && category!="Other")
+        return edit(s,entryId,entry.canonical,entry.canonical.copy(category=category))
+    }
+
     /** Capture first; uncertain amounts remain in the receipt log instead of inventing zero-rupee entries. */
     fun captureReceipt(s: Snapshot, capture: ReceiptCapture): Result {
-        if (s.receipts.any { it.fingerprint == capture.fingerprint }) return Result(s, Outcome.DUPLICATE, "Receipt already saved")
+        val old=s.receipts.firstOrNull{it.fingerprint==capture.fingerprint}
+        if(old!=null){
+            val alreadyResolved=s.entries.any{entry->entry.evidence.any{it.key=="${old.source.name}:${old.fingerprint}"}} ||
+                s.dismissed.any{it.source==old.source&&it.sourceId==old.fingerprint} ||
+                s.reviews.any{it.evidence.source==old.source&&it.evidence.sourceId==old.fingerprint}
+            if(alreadyResolved || capture.evidence()==null)
+                return Result(s, Outcome.DUPLICATE, "Receipt already saved")
+            // Re-import of the exact encrypted image with newly readable text.
+            val refreshed=old.copy(text=capture.text,paymentAt=ReceiptTimes.paymentTime(capture.text,old.capturedAt))
+            return captureReceipt(s.copy(receipts=s.receipts.filterNot{it.fingerprint==old.fingerprint}),refreshed)
+        }
         val saved = s.copy(receipts = s.receipts + capture)
         if(s.entries.any { it.evidence.any { ev -> ev.source==capture.source && ev.sourceId==capture.fingerprint } } ||
             s.reviews.any { it.evidence.source==capture.source && it.evidence.sourceId==capture.fingerprint } ||
             s.dismissed.any { it.source==capture.source && it.sourceId==capture.fingerprint })
             return Result(saved,Outcome.ATTACHED,"Original receipt saved with existing log")
-        val event = capture.evidence() ?: return Result(saved, Outcome.REVIEW, "Receipt saved; enter the missing amount in Activity")
+        val event = capture.evidence() ?: return Result(saved, Outcome.REVIEW, "Receipt saved; amount unreadable")
+        matchingPurchase(saved,event)?.let { return attach(saved,it,event.copy(kind=it.canonical.kind)) }
         if (event.kind == Kind.UNKNOWN || event.status != Status.SETTLED || event.kind.adjustment)
             return review(saved, event, emptyList(), "Receipt stored; verify payment purpose and status", false)
-        return ingest(saved, ActiveTrips.tag(saved, MerchantLearning.apply(saved,event), capture.paymentAt != null))
+        val posted=ingest(saved, ActiveTrips.tag(saved, MerchantLearning.apply(saved,event), capture.paymentAt != null))
+        return posted.copy(snapshot=reconcileOutgoing(posted.snapshot))
     }
 
     /** Auto-post only unambiguous classified payment alerts; existing review semantics remain for the rest. */
@@ -128,11 +185,31 @@ object Ledger {
         var changed = 0
         for(e in rows) {
             require(e.source == Source.SMS || e.source == Source.NOTIFICATION)
-            if(next.entries.any { it.evidence.any { old -> old.key == e.key } } ||
-                next.reviews.any { it.evidence.key == e.key } || next.dismissed.any { it.key == e.key }) continue
-            val result = if(e.kind != Kind.UNKNOWN && !e.kind.adjustment && e.status == Status.SETTLED)
+            if(next.entries.any { it.evidence.any { old -> old.key == e.key } } || next.dismissed.any { it.key == e.key }) continue
+            val savedReview=next.reviews.firstOrNull{it.evidence.key==e.key}
+            if(savedReview!=null){
+                val old=savedReview.evidence
+                // Existing unedited alerts can gain metadata during an inbox rescan;
+                // never alter already resolved or conflicting items.
+                if(savedReview.reason.startsWith("Payment alert:") && savedReview.candidates.isEmpty() &&
+                    old.kind==e.kind && old.minor==e.minor && old.currency==e.currency && old.status==e.status &&
+                    (old.reference.isBlank()||old.reference==e.reference)){
+                    val enriched=old.copy(payment=old.payment.merge(e.payment),
+                        epochMillis=if(e.payment.timeOrigin==TimeOrigin.PAYMENT)e.epochMillis else old.epochMillis,
+                        reference=old.reference.ifBlank{e.reference},
+                        party=if(MerchantLearning.generic(old.party))e.party else old.party)
+                    if(enriched!=old){
+                        next=reconcileOutgoing(next.copy(reviews=next.reviews.map{if(it.id==savedReview.id)it.copy(evidence=enriched)else it}))
+                        changed++
+                    }
+                }
+                continue
+            }
+            val match=matchingPurchase(next,e)
+            val result = if(match!=null) attach(next,match,e.copy(kind=match.canonical.kind))
+                else if(e.kind != Kind.UNKNOWN && !e.kind.adjustment && e.status == Status.SETTLED)
                 ingest(next,ActiveTrips.tag(next,MerchantLearning.apply(next,e),true)) else queueAlerts(next,listOf(e))
-            if(result.snapshot != next) { next = result.snapshot; changed++ }
+            if(result.snapshot != next) { next = reconcileOutgoing(result.snapshot); changed++ }
         }
         return Result(next, if(changed == 0) Outcome.DUPLICATE else Outcome.ADDED, "$changed payment alert(s) captured")
     }
@@ -247,7 +324,13 @@ object Ledger {
         val mergedVolume = a.fuelPurchasedMillilitres ?: e.fuelPurchasedMillilitres
         if (mergedVolume != null && !mergedCategory.equals("Fuel", true))
             return review(s, e, listOf(entry.id), "Fuel volume conflicts with the recorded category", false)
+        val usePaymentTime = entry.revisions.isEmpty() && a.payment.timeOrigin != TimeOrigin.PAYMENT && e.payment.timeOrigin == TimeOrigin.PAYMENT
+        val mergedPayment = a.payment.merge(e.payment).let {
+            if (usePaymentTime) it else it.copy(timeOrigin=a.payment.timeOrigin)
+        }
         val merged = a.copy(
+            epochMillis = if(usePaymentTime) e.epochMillis else a.epochMillis,
+            payment = mergedPayment,
             status = status,
             party = if (a.source != Source.MANUAL && MerchantLearning.generic(a.party) && !MerchantLearning.generic(e.party)) e.party else a.party.ifBlank { e.party },
             account = a.account.ifBlank { e.account },

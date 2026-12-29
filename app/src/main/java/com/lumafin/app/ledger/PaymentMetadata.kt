@@ -1,0 +1,45 @@
+package com.lumafin.app.ledger
+
+enum class PaymentMode(val label:String) { UNKNOWN(""), UPI("UPI"), CREDIT_CARD("Credit card"), DEBIT_CARD("Debit card"), CARD("Card"), CASH("Cash"), WALLET("Wallet"), NET_BANKING("Net banking") }
+enum class TimeOrigin(val label:String) { UNKNOWN("Time source unknown"), PAYMENT("Payment time printed"), SMS("SMS received"), NOTIFICATION("Notification posted"), SHARED("Receipt shared"), MANUAL("Manually entered") }
+data class PaymentMetadata(
+    val app:String="", val mode:PaymentMode=PaymentMode.UNKNOWN, val card:String="", val cardSuffix:String="",
+    val timeOrigin:TimeOrigin=TimeOrigin.UNKNOWN, val outgoing:Boolean=false
+) {
+    init { require(app.length<=80 && card.length<=80 && (cardSuffix.isEmpty() || cardSuffix.matches(Regex("[0-9]{2,4}")))) }
+    fun description():String = listOf(app,mode.label,card,cardSuffix.takeIf{it.isNotBlank()}?.let{"•••• $it"}.orEmpty()).filter{it.isNotBlank()}.distinct().joinToString(" · ")
+    fun merge(other:PaymentMetadata):PaymentMetadata = copy(
+        app=app.ifBlank{other.app}, mode=if(mode==PaymentMode.UNKNOWN)other.mode else mode,
+        card=card.ifBlank{other.card},cardSuffix=if(other.cardSuffix.length>cardSuffix.length && other.cardSuffix.endsWith(cardSuffix))other.cardSuffix else cardSuffix,
+        timeOrigin=if(other.timeOrigin==TimeOrigin.PAYMENT && timeOrigin!=TimeOrigin.MANUAL)TimeOrigin.PAYMENT
+            else if(timeOrigin==TimeOrigin.UNKNOWN)other.timeOrigin else timeOrigin,
+        outgoing=outgoing||other.outgoing)
+}
+object PaymentDetails {
+    val knownPaymentApps = mapOf("net.one97.paytm" to "Paytm","com.phonepe.app" to "PhonePe","com.google.android.apps.nbu.paisa.user" to "Google Pay","in.org.npci.upiapp" to "BHIM","com.cred.club" to "CRED")
+    private val cardSuffix = Regex("""(?i)\bcard\s*(?:(?:ending(?:\s+in)?|last\s*(?:four|4)\s*digits)\s*[:–-]?\s*|(?:no\.?|number)?\s*[:–-]?\s*[xX*•●]{1,12}\s*)([0-9]{2,4})(?![0-9A-Za-z])""")
+    private val cardIssuer = Regex("""(?i)\b(HDFC|ICICI|SBI|Axis|Kotak|IDFC(?: First)?|IndusInd|YES|RBL|Federal|Bank of Baroda|American Express)\s*(?:Bank\s*)?(RuPay|Visa|Mastercard|Amex)?\s*(?:credit|debit)?\s*card\b""")
+    private val outgoing = Regex("""(?i)\b(?:debited|spent|paid|deducted|charged|money sent|sent successfully|payment successful|transaction successful|purchased)\b""")
+    private val incomingOrUncertain = Regex("""(?i)\b(?:credited|received from|payment received|money received|refund(?:ed)?|revers(?:ed|al)|self transfer|own.account|cash withdrawal|repayment|recharge|top.?up|card bill|loan|deposit|failed|pending|processing|declined|cancelled|canceled|otp|amount due|collect request|request money)\b""")
+    fun parse(text:String, origin:TimeOrigin, sourcePackage:String?=null):PaymentMetadata {
+        val appCandidates = listOf("Paytm" to Regex("""(?im)^\s*pay\s*tm\s*$|\b(?:via|using|on)\s+Paytm\b"""),
+            "PhonePe" to Regex("""(?im)^\s*phone\s*pe\s*$|\b(?:via|using|on)\s+PhonePe\b"""),
+            "Google Pay" to Regex("""(?im)^\s*(?:google pay|gpay)\s*$|\b(?:via|using|on)\s+(?:Google Pay|GPay)\b"""),
+            "BHIM" to Regex("""(?im)^\s*BHIM\s*$|\b(?:via|using|on)\s+BHIM\b"""),
+            "CRED" to Regex("""(?im)^\s*CRED\s*$|\b(?:via|using|on)\s+CRED\b"""))
+        val app=sourcePackage?.let{knownPaymentApps[it]} ?: appCandidates.filter{it.second.containsMatchIn(text)}.map{it.first}.singleOrNull().orEmpty()
+        val mode = when {
+            Regex("""(?i)\bUPI\b""").containsMatchIn(text) -> PaymentMode.UPI
+            Regex("""(?i)\b(?:credit card|RuPay credit)\b""").containsMatchIn(text) -> PaymentMode.CREDIT_CARD
+            Regex("""(?i)\bdebit card\b""").containsMatchIn(text) -> PaymentMode.DEBIT_CARD
+            Regex("""(?i)\b(?:visa|mastercard|rupay|card)\b""").containsMatchIn(text) -> PaymentMode.CARD
+            Regex("""(?i)\b(?:paid in cash|cash payment|payment mode\s*:?\s*cash)\b""").containsMatchIn(text) -> PaymentMode.CASH
+            Regex("""(?i)\bwallet\b""").containsMatchIn(text) -> PaymentMode.WALLET
+            Regex("""(?i)\bnet.?banking\b""").containsMatchIn(text) -> PaymentMode.NET_BANKING
+            else -> PaymentMode.UNKNOWN
+        }
+        val card=cardIssuer.findAll(text).map{it.value.replace(Regex("\\s+")," ").trim().take(80)}.distinct().toList().singleOrNull().orEmpty()
+        val suffix=cardSuffix.findAll(text).map{it.groupValues[1]}.distinct().toList().singleOrNull().orEmpty()
+        return PaymentMetadata(app,mode,card,suffix,origin,outgoing.containsMatchIn(text)&&!incomingOrUncertain.containsMatchIn(text))
+    }
+}
