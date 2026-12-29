@@ -68,6 +68,7 @@ private fun compatible(a: Evidence, b: Evidence): Boolean {
     if (a.fuelPurchasedMillilitres != null && b.fuelPurchasedMillilitres != null &&
         a.fuelPurchasedMillilitres != b.fuelPurchasedMillilitres) return false
     // Opposite legs of an explicitly classified transfer may display different accounts.
+    if(a.kind==Kind.CARD_SETTLEMENT && a.payment.cardSuffix.isNotBlank() && b.payment.cardSuffix.isNotBlank() && !a.payment.cardSuffix.endsWith(b.payment.cardSuffix) && !b.payment.cardSuffix.endsWith(a.payment.cardSuffix)) return false
     if (a.kind.expense || a.kind.adjustment || a.kind == Kind.INCOME) {
         if (a.payment.cardSuffix.isNotBlank() && b.payment.cardSuffix.isNotBlank() &&
             !a.payment.cardSuffix.endsWith(b.payment.cardSuffix) && !b.payment.cardSuffix.endsWith(a.payment.cardSuffix)) return false
@@ -112,25 +113,41 @@ object Ledger {
         else Result(s.copy(reviews = s.reviews + added), Outcome.REVIEW, "${added.size} alert(s) awaiting review")
     }
 
-    // Only a strict UPI reference can resolve an unclassified outgoing source automatically.
-    // Unknown incoming, movement, failed, or pending evidence stays outside spending.
+    // An unknown debit can support a purchase or settlement ONLY with a shared labelled UPI reference.
+    // An issuer confirmation without that reference is a review suggestion, not an automatic merge.
     private fun matchingPurchase(s:Snapshot,e:Evidence):Entry? {
         if(e.kind!=Kind.UNKNOWN || e.status!=Status.SETTLED || !e.payment.outgoing || !PaymentReference.isUpi(e.reference)) return null
         return s.entries.singleOrNull { entry ->
             val a=entry.canonical
-            a.kind.expense && a.status==Status.SETTLED &&
+            (a.kind.expense || a.kind==Kind.CARD_SETTLEMENT) && a.status==Status.SETTLED &&
                 entry.evidence.any { it.reference.equals(e.reference,true) } &&
                 abs(a.epochMillis-e.epochMillis)<=7*86_400_000L &&
                 compatible(a,e.copy(kind=a.kind))
         }
     }
+    private fun settlementCandidates(s:Snapshot,e:Evidence):List<String> {
+        if(e.status!=Status.SETTLED || !(e.kind==Kind.CARD_SETTLEMENT || e.kind==Kind.UNKNOWN && e.payment.outgoing)) return emptyList()
+        return s.entries.filter { entry ->
+            val a=entry.canonical
+            a.kind==Kind.CARD_SETTLEMENT && a.status==Status.SETTLED &&
+                a.minor==e.minor && a.currency==e.currency && abs(a.epochMillis-e.epochMillis)<=3*86_400_000L &&
+                (a.payment.cardSuffix.isBlank() || e.payment.cardSuffix.isBlank() || a.payment.cardSuffix.endsWith(e.payment.cardSuffix) || e.payment.cardSuffix.endsWith(a.payment.cardSuffix))
+        }.map { it.id }
+    }
     private fun reconcileOutgoing(s:Snapshot):Snapshot {
         var next=s
-        for(r in s.reviews.filter { it.candidates.isEmpty() }) {
-            val target=matchingPurchase(next,r.evidence) ?: continue
-            val base=next.copy(reviews=next.reviews.filterNot{it.id==r.id})
-            val linked=attach(base,target,r.evidence.copy(kind=target.canonical.kind))
-            if(linked.outcome==Outcome.ATTACHED) next=linked.snapshot
+        for(r in s.reviews.filter { it.evidence.kind==Kind.UNKNOWN && (it.candidates.isEmpty() || it.reason.startsWith("Possible card settlement")) }) {
+            val target=matchingPurchase(next,r.evidence)
+            if(target!=null) {
+                val base=next.copy(reviews=next.reviews.filterNot{it.id==r.id})
+                val linked=attach(base,target,r.evidence.copy(kind=target.canonical.kind))
+                if(linked.outcome==Outcome.ATTACHED) next=linked.snapshot
+            } else {
+                val candidates=settlementCandidates(next,r.evidence)
+                if(candidates.isNotEmpty()) next=next.copy(reviews=next.reviews.map {
+                    if(it.id==r.id) it.copy(candidates=candidates,reason="Possible card settlement; verify whether this is the same payment",canKeepSeparate=false) else it
+                })
+            }
         }
         return next
     }
@@ -203,7 +220,7 @@ object Ledger {
         val event = capture.evidence() ?: return Result(saved, Outcome.REVIEW, "Receipt saved; amount unreadable")
         matchingPurchase(saved,event)?.let { return attach(saved,it,event.copy(kind=it.canonical.kind)) }
         if (event.kind == Kind.UNKNOWN || event.status != Status.SETTLED || event.kind.adjustment)
-            return review(saved, event, emptyList(), "Receipt stored; verify payment purpose and status", false)
+            return review(saved, event, emptyList(), "Receipt stored; verify payment purpose and status", false).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
         val posted=ingest(saved, ActiveTrips.tag(saved, MerchantLearning.apply(saved,event), capture.paymentAt != null))
         return posted.copy(snapshot=reconcileOutgoing(posted.snapshot))
     }
@@ -220,6 +237,12 @@ object Ledger {
                 val old=savedReview.evidence
                 // Existing unedited alerts can gain metadata during an inbox rescan;
                 // never alter already resolved or conflicting items.
+                if(savedReview.reason.startsWith("Payment alert:") && savedReview.candidates.isEmpty() &&
+                    old.kind==Kind.UNKNOWN && e.kind==Kind.CARD_SETTLEMENT && old.minor==e.minor && old.currency==e.currency && old.status==Status.SETTLED && e.status==Status.SETTLED &&
+                    (old.reference.isBlank()||old.reference==e.reference)){
+                    val base=next.copy(reviews=next.reviews.filterNot{it.id==savedReview.id})
+                    next=reconcileOutgoing(ingest(base,e).snapshot);changed++;continue
+                }
                 if(savedReview.reason.startsWith("Payment alert:") && savedReview.candidates.isEmpty() &&
                     old.kind==e.kind && old.minor==e.minor && old.currency==e.currency && old.status==e.status &&
                     (old.reference.isBlank()||old.reference==e.reference)){
@@ -299,6 +322,10 @@ object Ledger {
                 return review(s, e, listOf(original.id), "Refund / reimbursement exceeds remaining original expense", false)
         }
         if (!confirmedSeparate) {
+            if(e.kind==Kind.CARD_SETTLEMENT) {
+                val candidates=settlementCandidates(s,e)
+                if(candidates.isNotEmpty()) return review(s,e,candidates,"Possible card settlement; verify whether this is the same payment",true)
+            }
             val possible = s.entries.filter { entry ->
                 val a = entry.canonical
                 val sameParty = compatible(a, e) && a.party.isNotBlank() && e.party.isNotBlank() && key(a.party) == key(e.party)
@@ -380,10 +407,15 @@ object Ledger {
         val r = s.reviews.find { it.id == reviewId } ?: return Result(s, Outcome.DUPLICATE, "Review already resolved")
         val base = s.copy(reviews = s.reviews.filterNot { it.id == reviewId })
         if (dismiss) return Result(base.copy(dismissed = base.dismissed + r.evidence), Outcome.DISMISSED, "Dismissed; excluded from totals")
+        if(!r.canKeepSeparate && r.reason.startsWith("Possible card settlement") && r.evidence.kind==Kind.UNKNOWN && targetId!=null && !keepSeparate) {
+            val target=base.entries.find{it.id==targetId && it.id in settlementCandidates(base,r.evidence) && it.id in r.candidates}
+                ?: return Result(s,Outcome.REVIEW,"Select a matching card settlement")
+            return attach(base,target,r.evidence.copy(kind=Kind.CARD_SETTLEMENT)).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
+        }
         if (!r.canKeepSeparate) return Result(s, Outcome.REVIEW, "Correct the transaction details before recording")
         if (keepSeparate) return ingest(base, r.evidence, confirmedSeparate = true)
         val target = base.entries.find { it.id == targetId && it.id in r.candidates } ?: return Result(s, Outcome.REVIEW, "Select a matching purchase")
-        return attach(base, target, r.evidence)
+        return attach(base, target, r.evidence).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
     }
 
     // Adjustments reduce the original expense's category, trip and date. Income/movement

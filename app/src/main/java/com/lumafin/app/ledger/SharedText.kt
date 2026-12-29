@@ -42,13 +42,14 @@ object SharedText {
         }
         val kind = when {
             ("otp" in t || "statement" in t || "payment due" in t || "amount due" in t) -> Kind.UNKNOWN
-            Regex("credit card bill|credit card payment received|payment towards (?:your )?credit card|payment received (?:for|towards|on) (?:your )?credit card|credit card (?:repayment|settlement)|payment (?:of|to) (?:your )?credit card").containsMatchIn(t) -> Kind.CARD_SETTLEMENT
             Regex("\\b(refund|refunded|reversal)\\b").containsMatchIn(t) -> Kind.REFUND
+            Regex("credit card bill|credit card payment received|payment towards (?:your )?credit card|payment received (?:for|towards|on) (?:your )?(?:[a-z]+ )?credit card|credit card (?:repayment|settlement)|payment (?:of|to) (?:your )?(?:[a-z]+ )?credit card|credit card[^.\\n]{0,50}payment (?:received|successful)|payment[^.\\n]{0,50}(?:received|credited)[^.\\n]{0,50}credit card").containsMatchIn(t) -> Kind.CARD_SETTLEMENT
             Regex("\\b(?:own[ -]account transfer|transfer(?:red)? (?:to|from) (?:your )?own account|self transfer)\\b").containsMatchIn(t) -> Kind.TRANSFER
             "fastag" in t && Regex("\\b(recharge|top.?up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP
             "fastag" in t && Regex("\\b(toll|deducted)\\b").containsMatchIn(t) -> Kind.TOLL
             "atm" in t && ("withdraw" in t || "cash withdrawn" in t) -> Kind.CASH_WITHDRAWAL
             "wallet" in t && Regex("\\b(recharge|top.?up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP
+            Regex("\\b(?:salary (?:credited|received)|credited[^.]{0,40}salary|salary credit)\\b").containsMatchIn(t) && status==Status.SETTLED -> Kind.INCOME
             // Debits might be own-account transfers; credits might be refunds or transfers.
             else -> Kind.UNKNOWN
         }
