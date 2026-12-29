@@ -10,7 +10,8 @@ class SmartCaptureRecoveryTest {
     private fun expense(id:String,party:String="Example Cafe")=Evidence(Source.SMS,id,Kind.PURCHASE,10000,party=party,epochMillis=now)
     @Test fun explicitPreferenceResolvesConflictingCorrectionsWithoutChangingType(){
         val a=Ledger.ingest(Snapshot(),expense("a").copy(category="Chai",categoryOrigin=CategoryOrigin.USER)).snapshot
-        val b=Ledger.ingest(a,expense("b").copy(epochMillis=now+86400000,category="Parking",categoryOrigin=CategoryOrigin.USER)).snapshot
+        val b=Ledger.ingest(a,expense("b").copy(epochMillis=now+3*86400000L,category="Parking",categoryOrigin=CategoryOrigin.USER)).snapshot
+        assertEquals(2,b.entries.size)
         assertNull(MerchantLearning.suggest(b,expense("c")))
         val configured=MerchantLearning.setPreference(b,"  EXAMPLE Cafe  ","INR","Coffee").snapshot
         assertEquals(b.entries,configured.entries)
@@ -63,6 +64,7 @@ class SmartCaptureRecoveryTest {
         assertEquals(expected,ReceiptTimes.paymentTime("₹100\nTransaction date: 29-12-2026\nTransaction time: 8:00 PM",now,zone))
         assertNull(ReceiptTimes.paymentTime("Transaction date: 29-12-2026\nTransaction time: 8:00 PM",now,zone))
         assertNull(ReceiptTimes.paymentTime("₹100\nTransaction date: 29-12-2026\n8:00 PM",now,zone))
+        assertNull(ReceiptTimes.paymentTime("₹100\nTransaction time: 8:00 PM\n29-12-2026",now,zone))
         assertEquals("500",SharedText.parse("INR: 500 spent on credit card").amount)
         assertEquals("1234",PaymentDetails.parse("Debit card ending with XX1234",TimeOrigin.SMS).cardSuffix)
     }

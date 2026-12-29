@@ -40,10 +40,10 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
 }
 object ReceiptTimes {
     private const val label = "(?:paid at|payment time|transaction time|paid on|payment date (?:and|&) time|transaction date (?:and|&) time|payment date|transaction date)"
-    private const val time = "(\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:AM|PM)?)"
+    private const val time = "(\\d{1,2}:\\d{2}(?::\\d{2})?[ \\t]*(?:AM|PM)?)"
     private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[ -][A-Za-z]{3,9}[ -]\\d{4}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4})"
-    private val timeFirst = Regex("(?i)\\b$label\\s*:?\\s*$time\\s*[,–-]?\\s*$date(?![0-9])")
-    private val dateFirst = Regex("(?i)\\b$label\\s*:?\\s*$date\\s*(?:[,–]|at)?\\s*$time(?![0-9:])")
+    private val timeFirst = Regex("(?i)\\b$label[ \\t]*:?[ \\t]*$time[ \\t]*[,–-]?[ \\t]*$date(?![0-9])")
+    private val dateFirst = Regex("(?i)\\b$label[ \\t]*:?[ \\t]*$date[ \\t]*(?:[,–]|at)?[ \\t]*$time(?![0-9:])")
     fun paymentTime(text: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
         fun parse(rawDate:String,rawTime:String):Long?=runCatching{
             val cleanDate=rawDate.replace(Regex("\\s+")," ").let{if(it.any(Char::isLetter))it.replace('-',' ') else if(it.matches(Regex("\\d{1,2}-.*")))it.replace('-','/') else it}
@@ -86,8 +86,8 @@ object ReceiptTimes {
         }else emptyList()
         // Pair separately labelled payment/transaction Date and Time fields only.
         // A date label alone does not justify inventing the clock time.
-        val separateDate=Regex("(?im)^\\s*(?:payment|transaction) date\\s*[:=]\\s*$date[ \\t]*$")
-        val separateTime=Regex("(?im)^\\s*(?:payment|transaction) time\\s*[:=]\\s*$time[ \\t]*$")
+        val separateDate=Regex("(?im)^[ \\t]*(?:payment|transaction) date[ \\t]*[:=][ \\t]*$date[ \\t]*$")
+        val separateTime=Regex("(?im)^[ \\t]*(?:payment|transaction) time[ \\t]*[:=][ \\t]*$time[ \\t]*$")
         val dates=separateDate.findAll(text).map{it.groupValues[1]}.distinct().toList()
         val times=separateTime.findAll(text).map{it.groupValues[1].trim()}.distinct().toList()
         val separate=if(dates.isNotEmpty()&&times.isNotEmpty()){
