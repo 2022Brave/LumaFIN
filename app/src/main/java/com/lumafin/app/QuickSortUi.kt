@@ -44,7 +44,7 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
         },label="Sort next payment"){item->
             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 if(item==null){
-                    Text(if(queue.isEmpty())"All caught up" else "Remaining payments skipped",style=MaterialTheme.typography.titleMedium)
+                    Text(if(queue.isEmpty())"No categories left to sort" else "Remaining payments skipped",style=MaterialTheme.typography.titleMedium)
                     if(queue.isNotEmpty()) TextButton(onClick={skipped=emptySet()}){Text("Show skipped payments")}
                 }else{
                     val e=item.evidence

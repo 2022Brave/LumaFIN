@@ -37,6 +37,7 @@ import kotlinx.coroutines.sync.withLock
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -91,9 +92,22 @@ internal fun money(minor: Long, code: String): String = NumberFormat.getCurrency
     minimumFractionDigits = currency.defaultFractionDigits
     maximumFractionDigits = currency.defaultFractionDigits
 }.format(BigDecimal.valueOf(minor, Currency.getInstance(code).defaultFractionDigits))
+private fun percentLabel(minor:Long,total:Long):String {
+    val pct=if(total>0)minor.toDouble()/total*100 else 0.0
+    return if(pct>0 && pct<0.1)"<0.1%" else String.format(Locale.ENGLISH,"%.1f%%",pct)
+}
 private fun decimal(minor: Long, code: String) = BigDecimal.valueOf(minor, Currency.getInstance(code).defaultFractionDigits).toPlainString()
 
 class MainActivity : ComponentActivity() {
+    var salaryDay by mutableIntStateOf(7)
+        private set
+    var reportDefault by mutableStateOf(Period.THIS_MONTH)
+    fun configureSalaryDay(day:Int){salaryDay=day;FinancialPreferences.setSalaryDay(this,day)}
+    fun scanSmsRange(range:DateRange) {
+        SmsIngress.scan(this,range.days.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),range=range,
+            completed={smsMessage.value=it;smsRevision.intValue++})
+    }
+
     var openReviewRequest by mutableStateOf(false)
         private set
     fun consumeReviewRequest(){openReviewRequest=false}
@@ -353,6 +367,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         protection=AppProtection(this); refresh=RefreshControl(this); frameBenchmark=FrameBenchmark(this)
+        salaryDay=FinancialPreferences.salaryDay(this);reportDefault=FinancialPreferences.defaultPeriod(this)
         enableEdgeToEdge()
         protection.configureWindow()
         budgetNotificationsEnabled=BudgetAlerts.enabled(this)
@@ -448,6 +463,24 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                        requestSms: (String,Boolean) -> Unit, stopSms: (String) -> Unit, scanSms: (Int) -> Unit) {
     var snapshot by remember { mutableStateOf(initial) }
     var page by remember { mutableStateOf(Page.HOME) }
+    val backStack=remember{mutableStateListOf<Page>()}
+    fun navigate(target:Page){
+        if(target==page)return
+        if(target==Page.HOME)backStack.clear()
+        else { backStack.removeAll{it==target || it==page};backStack.add(page) }
+        page=target
+    }
+    var discardEditor by remember {mutableStateOf(false)}
+    fun popPage(){
+        page=if(backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) else Page.HOME
+    }
+    fun back(){if(page==Page.ADD)discardEditor=true else popPage()}
+    BackHandler(enabled=page!=Page.HOME){back()}
+    if(discardEditor)AlertDialog(onDismissRequest={discardEditor=false},title={Text("Leave editor?")},
+        text={Text("Unsaved changes will be discarded. Saved financial records are unchanged.")},
+        confirmButton={TextButton(onClick={discardEditor=false;popPage()}){Text("Leave")}},
+        dismissButton={TextButton(onClick={discardEditor=false}){Text("Keep editing")}})
+
     var liveVehicle by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
     var draftText by remember { mutableStateOf<SharedReceipt?>(null) }
@@ -456,15 +489,18 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     var editingCapture by remember { mutableStateOf<ReceiptCapture?>(null) }
     var selectedCurrency by remember { mutableStateOf("INR") }
     var selectedTrip by remember { mutableStateOf<String?>(null) }
-    var period by remember { mutableStateOf(Period.THIS_MONTH) }
+    var period by remember { mutableStateOf(activity.reportDefault) }
+    LaunchedEffect(activity.reportDefault){period=activity.reportDefault}
+    var customRange by remember { mutableStateOf(DateRange(LocalDate.now().minusDays(29),LocalDate.now())) }
+    val activeRange=ReportPeriods.range(period,LocalDate.now(),activity.salaryDay,customRange)
     var historyQuery by remember { mutableStateOf("") }
     var historyFilter by remember { mutableStateOf(HistoryFilter.ALL) }
     var analyticsTab by remember { mutableStateOf(AnalyticsTab.SUMMARY) }
     var recentReceipt by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(activity.openReviewRequest){if(activity.openReviewRequest){page=Page.REVIEW;activity.consumeReviewRequest()}}
+    LaunchedEffect(activity.openReviewRequest){if(activity.openReviewRequest){navigate(Page.REVIEW);activity.consumeReviewRequest()}}
     LaunchedEffect(page,analyticsTab,period){activity.refresh.boost()}
     LaunchedEffect(shared) {
-        if (shared != null) { draftText = null; correction = null; editingEntry = null; editingCapture = null; historyQuery = ""; historyFilter=HistoryFilter.ALL; recentReceipt=shared.fingerprint; page = Page.HISTORY; consume() }
+        if (shared != null) { draftText = null; correction = null; editingEntry = null; editingCapture = null; historyQuery = ""; historyFilter=HistoryFilter.ALL; recentReceipt=shared.fingerprint; navigate(Page.HISTORY); consume() }
     }
     LaunchedEffect(revision) {
         runCatching { store.load() }.onSuccess { snapshot = it }
@@ -478,6 +514,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     }
     LaunchedEffect(receiptUi.phase) {
         if(receiptUi.phase in setOf(ReceiptPhase.SAVED,ReceiptPhase.LINKED,ReceiptPhase.DUPLICATE,ReceiptPhase.SORT)){
+            if(receiptUi.phase in setOf(ReceiptPhase.SAVED,ReceiptPhase.LINKED)) activity.feedback(true)
             delay(5500);activity.dismissReceiptStatus()
         }
     }
@@ -503,7 +540,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                         if(p == Page.HOME && page == Page.HOME) analyticsTab=AnalyticsTab.SUMMARY
                                         if(p == Page.HISTORY && page != Page.HISTORY) {recentReceipt=null;historyFilter=HistoryFilter.ALL;historyQuery=""}
                                         if (p == Page.ADD && page != Page.ADD) { draftText = null; correction = null; editingEntry = null; editingCapture = null }
-                                        page = p; message = ""; activity.dismissReceiptStatus()
+                                        navigate(p); message = ""; activity.dismissReceiptStatus()
                                     })
                             }
                         }
@@ -520,6 +557,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val compact = maxWidth < 320.dp
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if(page!=Page.HOME){IconButton(onClick={back()}){Text("‹",style=MaterialTheme.typography.headlineLarge,color=lime,modifier=Modifier.semantics{contentDescription="Back"})}}
                     if (!compact) {
                         Box(Modifier.size(34.dp).background(lime,RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center) {
                             FinGlyph(Glyph.UP,heroInk,Modifier.size(23.dp))
@@ -531,7 +569,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         pushStyle(androidx.compose.ui.text.SpanStyle(color=lime)); append("FIN"); pop()
                     }, style=if(compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, color=ivory,
                         modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                    IconButton(onClick = { page = Page.SETTINGS }) { FinGlyph(Glyph.SETTINGS,lime,Modifier.size(25.dp).semantics { contentDescription = "Settings" }) }
+                    IconButton(onClick = { navigate(Page.SETTINGS) }) { FinGlyph(Glyph.SETTINGS,lime,Modifier.size(25.dp).semantics { contentDescription = "Settings" }) }
                 }
             }
             if (message.isNotBlank()) Text(message, color = cyan)
@@ -551,17 +589,15 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         (snapshot.entries.map { it.canonical.trip } + snapshot.budgets.map { it.trip }).filter { it.isNotBlank() }.distinct().sorted()
                     }
                     val day = LocalDate.now()
-                    val report = remember(snapshot, selectedCurrency, selectedTrip, period, day) {
-                        Insights.report(snapshot, selectedCurrency, selectedTrip, period, day)
+                    val report = remember(snapshot, selectedCurrency, selectedTrip, period, day,activity.salaryDay,customRange) {
+                        Insights.report(snapshot, selectedCurrency, selectedTrip, period, day,salaryDay=activity.salaryDay,custom=customRange)
                     }
-                    FinSection("Overview", day.format(DateTimeFormatter.ofPattern("MMMM yyyy")))
+                    FinSection("Overview", report.range?.displayRange() ?: "All recorded activity")
                     AnalyticsTabs(analyticsTab){analyticsTab=it}
-                    if(analyticsTab!=AnalyticsTab.BUDGETS) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                        Period.entries.forEach { p -> FinPill(p.label,period==p,{period=p}) }
-                    }
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        Box(Modifier.weight(1f)){Choice("Currency",currencies,selectedCurrency,{it}){selectedCurrency=it}}
-                        if(analyticsTab!=AnalyticsTab.BUDGETS)Box(Modifier.weight(1.4f)){Choice("Trip",listOf<String?>(null)+trips,selectedTrip,{it?:"All expenses"}){selectedTrip=it}}
+                    if(analyticsTab!=AnalyticsTab.BUDGETS) ReportPeriodControls(period,customRange,activity.salaryDay,{period=it},{customRange=it})
+                    if(currencies.size>1 || (analyticsTab!=AnalyticsTab.BUDGETS && trips.isNotEmpty())) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        if(currencies.size>1)Box(Modifier.weight(1f)){Choice("Currency",currencies,selectedCurrency,{it}){selectedCurrency=it}}
+                        if(analyticsTab!=AnalyticsTab.BUDGETS && trips.isNotEmpty())Box(Modifier.weight(1.4f)){Choice("Trip",listOf<String?>(null)+trips,selectedTrip,{it?:"All expenses"}){selectedTrip=it}}
                     }
                     AnimatedContent(targetState=analyticsTab,transitionSpec={
                         ((fadeIn(tween(FinMotion.CHANGE))+slideInHorizontally(tween(FinMotion.PANEL,easing=LumaEase)){it/12}+scaleIn(tween(FinMotion.PANEL),initialScale=.97f)) togetherWith fadeOut(tween(FinMotion.QUICK)))
@@ -576,7 +612,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                             modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
                                             FinGlyph(Glyph.RECEIPT,lime,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Import receipts")
                                         }
-                                        FinAction(onClick = { draftText = null; correction = null; editingEntry=null; editingCapture=null; page = Page.ADD }, modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
+                                        FinAction(onClick = { draftText = null; correction = null; editingEntry=null; editingCapture=null; navigate(Page.ADD) }, modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
                                             FinGlyph(Glyph.ADD,heroInk,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Expense")
                                         }
                                     }
@@ -590,15 +626,15 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                             val sortCount=snapshot.reviews.count(Ledger::readyToSort)+sortableEntries
                                             Text("$sortCount ready to sort · ${snapshot.reviews.count{!Ledger.readyToSort(it)}} need verification · $pending pending.", color = muted)
                                             Row {
-                                                TextButton(onClick = { page = Page.REVIEW }) { Text("Sort payments") }
-                                                TextButton(onClick = { recentReceipt=null; page = Page.HISTORY; historyQuery = "";historyFilter=HistoryFilter.PENDING }) { Text("Pending") }
+                                                TextButton(onClick = { navigate(Page.REVIEW) }) { Text("Sort payments") }
+                                                TextButton(onClick = { recentReceipt=null; period=Period.ALL; navigate(Page.HISTORY); historyQuery = "";historyFilter=HistoryFilter.PENDING }) { Text("Pending") }
                                             }
                                         }
                                     }
                                     MoneyActivityPanel(report,selectedCurrency)
                                     RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range,onAll={
-                                        historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null;page=Page.HISTORY
-                                    },onEdit={item->editingEntry=item;correction=null;editingCapture=null;draftText=null;page=Page.ADD})
+                                        historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null;navigate(Page.HISTORY)
+                                    },onEdit={item->editingEntry=item;correction=null;editingCapture=null;draftText=null;navigate(Page.ADD)})
                                 }
                                 AnalyticsTab.TRENDS->{
                                     PeriodComparison(report,selectedCurrency)
@@ -612,7 +648,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                         persist { latest -> Result(MonthlyBudgets.save(latest,category,selectedCurrency,amount),Outcome.ADDED,if(amount==null)"Monthly limit removed" else "Monthly limit saved") }
                                     }
                                     ForecastPanel(snapshot,selectedCurrency,day)
-                                    OutlinedButton(onClick={page=Page.VEHICLE},modifier=Modifier.fillMaxWidth()){Text("Manage trip budgets")}
+                                    OutlinedButton(onClick={navigate(Page.VEHICLE)},modifier=Modifier.fillMaxWidth()){Text("Manage trip budgets")}
                                 }
                             }
                         }
@@ -620,16 +656,17 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
 
                 }
                 Page.HISTORY -> {
-                    HistoryPanel(snapshot, historyQuery, { historyQuery = it }, historyFilter,{historyFilter=it},activity, recentReceipt,
-                        openReview={ page=Page.REVIEW }, setReceiptIgnored={capture,ignored->persist{Ledger.setReceiptIgnored(it,capture.fingerprint,ignored)}}, confirm = { id -> persist { Ledger.confirmPending(it,id) } },
+                    ReportPeriodControls(period,customRange,activity.salaryDay,{period=it},{customRange=it})
+                    HistoryPanel(snapshot, activeRange, historyQuery, { historyQuery = it }, historyFilter,{historyFilter=it},activity, recentReceipt,
+                        openReview={ navigate(Page.REVIEW) }, setReceiptIgnored={capture,ignored->persist{Ledger.setReceiptIgnored(it,capture.fingerprint,ignored)}}, confirm = { id -> persist { Ledger.confirmPending(it,id) } },
                         undo = { id -> persist { Ledger.undoEdit(it,id) } },
-                        edit = { item -> editingEntry=item; correction=null; editingCapture=null; draftText=null; page=Page.ADD },
+                        edit = { item -> editingEntry=item; correction=null; editingCapture=null; draftText=null; navigate(Page.ADD) },
                         editReceipt = { capture ->
                             val existing=snapshot.entries.find { entry -> entry.evidence.any { it.sourceId==capture.fingerprint && it.source==capture.source } }
                             val review=snapshot.reviews.find { it.evidence.sourceId==capture.fingerprint && it.evidence.source==capture.source }
                             editingEntry=existing; correction=review; editingCapture=capture
                             draftText=SharedReceipt(capture.text,capture.fingerprint,capture.hasAttachment,capture.mime)
-                            page=Page.ADD
+                            navigate(Page.ADD)
                         })
                 }
                 Page.REVIEW -> {
@@ -646,8 +683,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     QuickSortPanel(snapshot,unsorted,uncategorized,
                         sortReview={r,category,rememberMerchant->persist{Ledger.sortReview(it,r.id,category,rememberMerchant)};activity.dismissReceiptStatus()},
                         sortEntry={entry,category,rememberMerchant->persist{Ledger.sortEntry(it,entry.id,category,rememberMerchant)};activity.dismissReceiptStatus()},
-                        editReview={r->correction=r;draftText=null;editingEntry=null;editingCapture=null;page=Page.ADD},
-                        editEntry={entry->editingEntry=entry;correction=null;draftText=null;editingCapture=null;page=Page.ADD})
+                        editReview={r->correction=r;draftText=null;editingEntry=null;editingCapture=null;navigate(Page.ADD)},
+                        editEntry={entry->editingEntry=entry;correction=null;draftText=null;editingCapture=null;navigate(Page.ADD)})
                     if(missing.isNotEmpty()){
                         Panel {
                             Text("Saved receipts needing details · ${missing.size}",style=MaterialTheme.typography.titleLarge)
@@ -658,12 +695,12 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                 ReceiptLogCard(activity,capture,null,false,false,{},
                                     retry=if(capture.hasAttachment){{activity.retryReceipt(capture)}}else null){
                                     editingEntry=null;correction=null;editingCapture=capture
-                                    draftText=SharedReceipt(capture.text,capture.fingerprint,capture.hasAttachment,capture.mime);page=Page.ADD
+                                    draftText=SharedReceipt(capture.text,capture.fingerprint,capture.hasAttachment,capture.mime);navigate(Page.ADD)
                                 }
                                 TextButton(onClick={persist{Ledger.setReceiptIgnored(it,capture.fingerprint,true)}}){Text("Keep original, skip review")}
                             }}
                         }
-                        if(missing.size>10) TextButton(onClick={recentReceipt=missing.first().fingerprint;historyFilter=HistoryFilter.ALL;historyQuery="";page=Page.HISTORY}){Text("View all saved receipts")}
+                        if(missing.size>10) TextButton(onClick={recentReceipt=missing.first().fingerprint;historyFilter=HistoryFilter.ALL;historyQuery="";navigate(Page.HISTORY)}){Text("View all saved receipts")}
                     }
                     Text("Only items requiring verification are listed below. Unconfirmed payments stay outside spending totals.", color = muted)
                     if (conflicts.isEmpty()&&missing.isEmpty()) Panel {
@@ -681,21 +718,21 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                             snapshot.receipts.firstOrNull { it.fingerprint==r.evidence.sourceId && it.source==r.evidence.source }?.let { capture ->
                                 ReceiptAttachment(activity,capture); ReceiptCaptureMetadata(capture)
                             }
-                            if (r.canKeepSeparate) {
+                            if (r.canKeepSeparate || r.reason.startsWith("Possible card settlement")) {
                                 r.candidates.forEach { id ->
                                     val candidate = snapshot.entries.find { it.id == id }
                                     if (candidate != null) OutlinedButton(onClick = { persist { Ledger.resolve(it, r.id, targetId = id) } }, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Link to ${candidate.canonical.party.ifBlank { candidate.canonical.kind.label }}")
+                                        Text("Link to ${candidate.canonical.kind.label} · ${money(candidate.canonical.minor,candidate.canonical.currency)} · ${Instant.ofEpochMilli(candidate.canonical.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()}")
                                     }
                                 }
-                                Button(onClick = { persist { Ledger.resolve(it, r.id, keepSeparate = true) } }, modifier = Modifier.fillMaxWidth()) { Text("Separate payment") }
+                                if(r.canKeepSeparate)Button(onClick = { persist { Ledger.resolve(it, r.id, keepSeparate = true) } }, modifier = Modifier.fillMaxWidth()) { Text("Separate payment") }
                             }
-                            TextButton(onClick = { correction = r; draftText = null; editingEntry = null; editingCapture = null; page = Page.ADD }) { Text("Correct details") }
+                            TextButton(onClick = { correction = r; draftText = null; editingEntry = null; editingCapture = null; navigate(Page.ADD) }) { Text("Correct details") }
                             TextButton(onClick = { persist { Ledger.resolve(it, r.id, dismiss = true) } }) { Text("Dismiss item") }
                         }
                     }
                 }
-                Page.SETTINGS -> SettingsPanel(activity,revision,palette,choosePalette,snapshot,{change->persist(change)}) { page=Page.SMS }
+                Page.SETTINGS -> SettingsPanel(activity,revision,palette,choosePalette,snapshot,{change->persist(change)}) { navigate(Page.SMS) }
                 Page.SMS -> SmsPanel(activity, revision, smsMessage, requestSms, stopSms, scanSms)
                 Page.VEHICLE -> {
                     val vehicleCurrencies=(listOf("INR")+snapshot.budgets.map { it.currency }+snapshot.entries.map { it.canonical.currency }).distinct()
@@ -755,7 +792,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                 Ledger.ingest(base, evidence).also { outcome = it.outcome }
                             }
                         }
-                        if (ok) { activity.dismissReceiptStatus(); draftText = null; correction = null; editingEntry=null; editingCapture=null;historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null; page = if (outcome == Outcome.REVIEW) Page.REVIEW else Page.HISTORY }
+                        if (ok) { activity.dismissReceiptStatus(); draftText = null; correction = null; editingEntry=null; editingCapture=null;historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null; activity.feedback(true); val destination=if(outcome==Outcome.REVIEW)Page.REVIEW else Page.HISTORY; backStack.removeAll{it==Page.ADD||it==destination}; page=destination }
                     }
                 }
             }
@@ -772,6 +809,10 @@ internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
 }
 @Composable
 internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -> String, onChange: (T) -> Unit) {
+    if(values.size<=1){
+        Column { Text(label,color=muted,style=MaterialTheme.typography.labelMedium);Text(display(value),style=MaterialTheme.typography.bodyMedium) }
+        return
+    }
     var expanded by remember { mutableStateOf(false) }
     Column {
         Text(label, color = muted, style = MaterialTheme.typography.labelMedium)
@@ -939,7 +980,9 @@ private fun SmsPanel(activity: MainActivity, revision: Int, message: String,
     val canReceive = remember(revision) { SmsIngress.canReceive(activity) }
     var senderText by remember { mutableStateOf(settings.approved.sorted().joinToString(", ")) }
     var detectBanks by remember { mutableStateOf(settings.detectBanks) }
-    var days by remember { mutableStateOf(30) }
+    var importPeriod by remember { mutableStateOf(Period.MONTH) }
+    var importRange by remember {mutableStateOf(DateRange(LocalDate.now().minusDays(29),LocalDate.now()))}
+    val range=ReportPeriods.range(importPeriod,LocalDate.now(),activity.salaryDay,importRange)!!
     val approved = BankSms.approvedSenders(senderText)
     FinSection("Payment capture","Approved SMS & payment notifications",Glyph.CAPTURE)
     Panel {
@@ -966,8 +1009,10 @@ private fun SmsPanel(activity: MainActivity, revision: Int, message: String,
     Panel {
         Text("Import prior alerts", style = MaterialTheme.typography.titleLarge)
         Text("Capture checks the last two days on resume. You can explicitly import a longer window. Clear classified payments create logs; uncertain alerts go to Review.", color = muted)
-        Choice("Lookback", listOf(7, 30, 90), days, { "$it days" }) { days = it }
-        Button(onClick = { scanSms(days) }, enabled = settings.enabled && canRead && (settings.approved.isNotEmpty() || settings.detectBanks), modifier = Modifier.fillMaxWidth()) { Text("Scan approved SMS") }
+        Choice("Import range",listOf(Period.TODAY,Period.WEEK,Period.MONTH,Period.THIS_MONTH,Period.SALARY,Period.PREVIOUS_SALARY,Period.CUSTOM),importPeriod,{it.label}){importPeriod=it}
+        if(importPeriod==Period.CUSTOM)DateRangeFields(importRange){importRange=it}
+        Text(range.displayRange()+" · inbox receipt dates",color=muted)
+        Button(onClick = { activity.scanSmsRange(range) }, enabled = settings.enabled && canRead && (settings.approved.isNotEmpty() || settings.detectBanks), modifier = Modifier.fillMaxWidth()) { Text("Scan approved SMS") }
         if (message.isNotBlank()) Text(message, color = cyan)
     }
     PaymentNotificationPanel(activity, revision)
@@ -1076,6 +1121,7 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
                 else -> "Same as previous equal period"
             },color=if(difference>0) warm else cyan,style=MaterialTheme.typography.bodySmall)
         }
+        if(report.previousNet==null)Text("No recorded comparison period",color=muted,style=MaterialTheme.typography.bodySmall)
         HorizontalDivider(color=outline)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
@@ -1183,7 +1229,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     val focused=categories.find{it.label==selectedCategory}
-                    FinAmount(if(focused==null)"${report.categories.size}" else "${(focused.minor.toDouble()/totals.net*100).toInt()}%",MaterialTheme.typography.headlineMedium)
+                    FinAmount(if(focused==null)"${report.categories.size}" else percentLabel(focused.minor,totals.net),MaterialTheme.typography.headlineMedium)
                     Text(if(focused==null)"categories" else "of net spend",style=MaterialTheme.typography.labelMedium,color=muted)
                 }
             }
@@ -1195,7 +1241,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
                     .semantics{this.selected=chosen}.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
                     Box(Modifier.size(10.dp).background(chartColors[i % chartColors.size], RoundedCornerShape(3.dp)))
                     Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) { Text(item.label, maxLines=2); Text("${(item.minor.toDouble()/totals.net*100).toInt()}%",color=muted,style=MaterialTheme.typography.labelMedium) }
+                    Column(Modifier.weight(1f)) { Text(item.label, maxLines=2); Text(percentLabel(item.minor,totals.net),color=muted,style=MaterialTheme.typography.labelMedium) }
                     Text(money(item.minor, currency), fontWeight = FontWeight.Medium)
                 }
                 val fraction by animateFloatAsState(if(ready)(item.minor.toDouble() / totals.net).toFloat().coerceIn(0f, 1f) else 0f,
@@ -1335,7 +1381,7 @@ private fun BudgetPanel(snapshot: Snapshot, currency: String, trip: String?, sav
 }
 
 @Composable
-private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> Unit, filter:HistoryFilter,changeFilter:(HistoryFilter)->Unit,activity:MainActivity, recentReceipt:String?, openReview:()->Unit, setReceiptIgnored:(ReceiptCapture,Boolean)->Unit, confirm: (String) -> Unit, undo:(String)->Unit, edit:(Entry)->Unit, editReceipt:(ReceiptCapture)->Unit) {
+private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, change: (String) -> Unit, filter:HistoryFilter,changeFilter:(HistoryFilter)->Unit,activity:MainActivity, recentReceipt:String?, openReview:()->Unit, setReceiptIgnored:(ReceiptCapture,Boolean)->Unit, confirm: (String) -> Unit, undo:(String)->Unit, edit:(Entry)->Unit, editReceipt:(ReceiptCapture)->Unit) {
     var confirming by remember { mutableStateOf<Entry?>(null) }
     var receiptOnly by remember { mutableStateOf(recentReceipt != null) }
     var receiptQuery by remember { mutableStateOf("") }
@@ -1346,8 +1392,8 @@ private fun HistoryPanel(snapshot: Snapshot, query: String, change: (String) -> 
     var applied by remember { mutableStateOf(query) }
     var historyPage by remember { mutableIntStateOf(0) }
     LaunchedEffect(query) { delay(220); applied = query; historyPage = 0 }
-    LaunchedEffect(filter){historyPage=0}
-    val entries = remember(snapshot, applied,filter) { Insights.filteredHistory(snapshot,applied,filter) }
+    LaunchedEffect(filter,range){historyPage=0}
+    val entries = remember(snapshot, applied,filter,range) { Insights.filteredHistory(snapshot,applied,filter,range) }
     val lastPage = ((entries.size - 1).coerceAtLeast(0)) / 40
     val visiblePage = historyPage.coerceIn(0, lastPage)
     FinSection("Activity",if(receiptOnly)"${snapshot.receipts.size} saved receipts" else "${entries.size} transactions",Glyph.HISTORY)

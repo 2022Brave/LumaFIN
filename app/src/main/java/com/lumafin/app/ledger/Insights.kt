@@ -19,11 +19,34 @@ enum class HistoryFilter(val label:String){
         FAILED->e.status==Status.FAILED
     }
 }
-enum class Period(val label: String) { WEEK("7 days"), MONTH("30 days"), THIS_MONTH("This month"), ALL("All time") }
+enum class Period(val label: String) { TODAY("Today"), WEEK("7 days"), MONTH("30 days"), THIS_MONTH("This month"), SALARY("Salary cycle"), PREVIOUS_SALARY("Previous salary cycle"), CUSTOM("Custom dates"), ALL("All time") }
 data class DateRange(val start: LocalDate, val end: LocalDate) {
     init { require(!end.isBefore(start)) }
     val days: Long get() = ChronoUnit.DAYS.between(start, end) + 1
     operator fun contains(day: LocalDate) = !day.isBefore(start) && !day.isAfter(end)
+}
+/** Local calendar dates, inclusive. Salary day 29–31 is clamped to each month's last day. */
+object ReportPeriods {
+    fun salary(today: LocalDate, day: Int, previous: Boolean = false): DateRange {
+        require(day in 1..31)
+        fun boundary(month: java.time.YearMonth) = month.atDay(minOf(day,month.lengthOfMonth()))
+        var month = java.time.YearMonth.from(today)
+        if(today < boundary(month)) month=month.minusMonths(1)
+        if(previous) month=month.minusMonths(1)
+        return DateRange(boundary(month),boundary(month.plusMonths(1)).minusDays(1))
+    }
+    fun range(period:Period,today:LocalDate,salaryDay:Int=7,custom:DateRange?=null):DateRange? = when(period){
+        Period.TODAY -> DateRange(today,today)
+        Period.WEEK -> DateRange(today.minusDays(6),today)
+        Period.MONTH -> DateRange(today.minusDays(29),today)
+        Period.THIS_MONTH -> DateRange(today.withDayOfMonth(1),today)
+        Period.SALARY -> salary(today,salaryDay)
+        Period.PREVIOUS_SALARY -> salary(today,salaryDay,true)
+        Period.CUSTOM -> requireNotNull(custom)
+        Period.ALL -> null
+    }
+    fun bounds(range:DateRange,zone:ZoneId=ZoneId.systemDefault()):Pair<Long,Long> =
+        range.start.atStartOfDay(zone).toInstant().toEpochMilli() to range.end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 }
 data class Segment(val label: String, val minor: Long)
 data class TrendBucket(val from: LocalDate, val through: LocalDate, val minor: Long)
@@ -53,7 +76,7 @@ object Insights {
     /** Single indexed pass: adjustments belong to the original purchase's date,
      * merchant, category and trip, never the date on the refund alert. */
     fun report(s: Snapshot, currency: String, trip: String?, period: Period, today: LocalDate,
-               zone: ZoneId = ZoneId.systemDefault()): InsightReport {
+               zone: ZoneId = ZoneId.systemDefault(), salaryDay:Int=7, custom:DateRange?=null): InsightReport {
         val settled = s.entries.filter { it.canonical.currency == currency && it.canonical.status == Status.SETTLED }
         val adjusted = mutableMapOf<String, Long>()
         for (entry in settled) {
@@ -63,14 +86,14 @@ object Insights {
         }
         fun date(e: Evidence) = Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()
         val scoped = settled.filter { !it.canonical.kind.adjustment && (trip == null || it.canonical.trip == trip) }
-        val range = when (period) {
-            Period.WEEK -> DateRange(today.minusDays(6), today)
-            Period.MONTH -> DateRange(today.minusDays(29), today)
-            Period.THIS_MONTH -> DateRange(today.withDayOfMonth(1), today)
-            Period.ALL -> if (scoped.isEmpty()) null else DateRange(scoped.minOf { date(it.canonical) }, scoped.maxOf { date(it.canonical) })
-        }
-        val prior = if (period != Period.ALL && range != null)
-            DateRange(range.start.minusDays(range.days), range.start.minusDays(1)) else null
+        val range = ReportPeriods.range(period,today,salaryDay,custom)
+            ?: if (scoped.isEmpty()) null else DateRange(scoped.minOf { date(it.canonical) }, scoped.maxOf { date(it.canonical) })
+        // Compare recorded data only; future days of a current salary cycle are not elapsed.
+        val observedEnd=range?.let{minOf(it.end,today)}
+        val observedDays=if(range!=null && observedEnd!=null && observedEnd>=range.start) DateRange(range.start,observedEnd).days else 0L
+        val prior = if (period != Period.ALL && range != null && observedDays>0)
+            DateRange(range.start.minusDays(observedDays), range.start.minusDays(1)) else null
+        var hasPriorEvidence=false
         val width = if (range == null) 1L else ((range.days + 11L) / 12L).coerceAtLeast(1L)
         val bins = if (range == null) LongArray(0) else LongArray(((range.days + width - 1) / width).toInt())
         val daily = mutableMapOf<LocalDate, Long>()
@@ -82,7 +105,7 @@ object Insights {
             val day = date(e)
             val adjustment = if (e.kind.expense) (adjusted[entry.id] ?: 0L) else 0L
             val net = e.minor - adjustment
-            if (prior != null && day in prior && e.kind.expense) previousNet = Math.addExact(previousNet, net)
+            if (prior != null && day in prior) { hasPriorEvidence=true; if(e.kind.expense) previousNet = Math.addExact(previousNet, net) }
             if (range == null || day !in range) continue
             when {
                 e.kind.expense -> {
@@ -90,7 +113,7 @@ object Insights {
                     refunds = Math.addExact(refunds, adjustment)
                     count++
                     val category = e.category.ifBlank { "Other" }
-                    val merchant = e.party.ifBlank { "Unknown merchant" }
+                    val merchant = if(MerchantLearning.generic(e.party)) "Unknown merchant" else e.party.ifBlank { "Unknown merchant" }
                     categories[category] = Math.addExact(categories[category] ?: 0L, net)
                     merchants[merchant] = Math.addExact(merchants[merchant] ?: 0L, net)
                     val bin = (ChronoUnit.DAYS.between(range.start, day) / width).toInt()
@@ -115,7 +138,7 @@ object Insights {
             }
         }
         return InsightReport(range, Totals(gross, refunds, income, movement, count), segments(categories), segments(merchants), trend,
-            if (prior == null) null else previousNet, recentDays, daily.values.count { it > 0L })
+            if (prior == null || !hasPriorEvidence) null else previousNet, recentDays, daily.values.count { it > 0L })
     }
 
     fun saveBudget(s: Snapshot, trip: String, currency: String, amount: Long?): Snapshot {
@@ -125,8 +148,8 @@ object Insights {
             activeTrip = s.activeTrip?.takeUnless { amount == null && it.trip == trip && it.currency == currency })
     }
 
-    fun filteredHistory(s:Snapshot,query:String,filter:HistoryFilter):List<Entry> =
-        history(s,query,null,null).filter{filter.matches(it.canonical)}
+    fun filteredHistory(s:Snapshot,query:String,filter:HistoryFilter,range:DateRange?=null,zone:ZoneId=ZoneId.systemDefault()):List<Entry> =
+        history(s,query,null,null).filter{filter.matches(it.canonical) && (range==null || Instant.ofEpochMilli(it.canonical.epochMillis).atZone(zone).toLocalDate() in range)}
 
     /** Receipt text stays searchable after a linked transaction is corrected.
      * Build one evidence index, then filter locally without interpreting a

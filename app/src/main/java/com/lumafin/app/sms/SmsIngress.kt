@@ -15,6 +15,8 @@ import com.lumafin.app.notifications.SmsScanReport
 import com.lumafin.app.ledger.Evidence
 import com.lumafin.app.ledger.Ledger
 import com.lumafin.app.storage.SecureStore
+import com.lumafin.app.ledger.DateRange
+import com.lumafin.app.ledger.ReportPeriods
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -44,7 +46,7 @@ object SmsIngress {
     /** Both live notifications and history import read the same SMS-provider rows.
      * The provider may write a row shortly after the system broadcast; app resume
      * catches up missed signals. No PDU/raw message is persisted or logged. */
-    fun scan(context: Context, days: Int, deferMillis: Long = 0, completed: (String) -> Unit = {}, finished: () -> Unit = {}, liveSignal:Boolean=false) {
+    fun scan(context: Context, days: Int, deferMillis: Long = 0, completed: (String) -> Unit = {}, finished: () -> Unit = {}, liveSignal:Boolean=false, range:DateRange?=null) {
         val app = context.applicationContext
         if (!settings(app).enabled || !canRead(app)) {
             main.post { completed("SMS access is disabled or unavailable.") }; finished(); return
@@ -62,10 +64,12 @@ object SmsIngress {
                     return@Thread
                 }
                 val rows = ArrayList<Evidence>()
-                val since = System.currentTimeMillis() - days.coerceIn(1, 90) * DAY
+                val now=System.currentTimeMillis()
+                val bounds=range?.let{ReportPeriods.bounds(it)} ?: (now-days.coerceIn(1,90)*DAY to now+1)
+                val since=bounds.first
                 val projection = arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.DATE, Telephony.Sms.BODY)
-                val selection = "${Telephony.Sms.DATE} >= ?"
-                val args = arrayOf(since.toString())
+                val selection = "${Telephony.Sms.DATE} >= ? AND ${Telephony.Sms.DATE} < ?"
+                val args = arrayOf(since.toString(),bounds.second.toString())
                 var matched = 0
                 var inspected = 0
                 var truncated = false
@@ -74,7 +78,7 @@ object SmsIngress {
                     ?: error("Inbox unavailable")
                 cursor.use {
                     while (it.moveToNext()) {
-                        if (inspected >= ROW_LIMIT) { truncated = true; break }
+                        if (range==null && inspected >= ROW_LIMIT) { truncated = true; break }
                         inspected++
                         val providerId = it.getLong(0)
                         val sender = it.getString(1).orEmpty()
@@ -104,7 +108,7 @@ object SmsIngress {
                         updated=it.snapshot!=latest
                     }
                 }
-                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),days.coerceIn(1,90),inspected,matched,reasons,added.coerceAtLeast(0)+review.coerceAtLeast(0),truncated,false))
+                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),(range?.days?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()?:days.coerceIn(1,90)),inspected,matched,reasons,added.coerceAtLeast(0)+review.coerceAtLeast(0),truncated,false))
                 val summary = "$added new logs · ${review.coerceAtLeast(0)} new to review · $matched matching SMS · ${rows.size} recognized payment alerts." +
                     if (truncated) " Scan capped at $ROW_LIMIT recent inbox rows." else ""
                 main.post {
@@ -112,7 +116,7 @@ object SmsIngress {
                     completed(summary)
                 }
             } catch (_: Exception) {
-                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),days.coerceIn(1,90),0,0,emptyMap(),0,false,true))
+                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),(range?.days?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()?:days.coerceIn(1,90)),0,0,emptyMap(),0,false,true))
                 // Never put SMS bodies, account details, or exception payloads in logs.
                 main.post { completed("SMS scan could not complete. Check permission and secure storage.") }
             } finally {

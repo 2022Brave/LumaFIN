@@ -1,6 +1,12 @@
 package com.lumafin.app
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -24,7 +30,9 @@ import com.lumafin.app.ledger.Result
 
 @Composable internal fun SettingsPanel(activity:MainActivity,revision:Int,palette:FinancePalette,select:(FinancePalette)->Unit,snapshot:Snapshot,changeRules:((Snapshot)->Result)->Boolean,openCapture:()->Unit) {
     FinSection("Settings","Personalize LumaFIN",Glyph.SETTINGS)
-    Text("Color palettes",style=MaterialTheme.typography.titleLarge)
+    var expanded by rememberSaveable { mutableStateOf("") }
+    fun toggle(id:String){expanded=if(expanded==id)"" else id}
+    SettingsGroup("Appearance","Choose an ambient colour palette",expanded=="appearance",{toggle("appearance")}) {
     FinancePalettes.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             pair.forEach { option ->
@@ -45,9 +53,10 @@ import com.lumafin.app.ledger.Result
             }
         }
     }
-    Card(colors=CardDefaults.cardColors(containerColor=surface)) {
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("Capture & permissions",style=MaterialTheme.typography.titleLarge)
+    }
+    val smsStatus=remember(revision){SmsIngress.settings(activity)}
+    SettingsGroup("Automatic capture","SMS "+(if(smsStatus.enabled && SmsIngress.canRead(activity))"enabled" else "not active")+" · receipts & notifications",expanded=="capture",{toggle("capture")}) {
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             val sms=remember(revision) { SmsIngress.settings(activity) }
             Text("SMS: "+when { !SmsIngress.canRead(activity)->"Permission not granted"; !sms.enabled->"Paused"; else->"Enabled" },color=muted)
             Text("Notifications: "+if(PaymentNotifications.granted(activity)) "Access granted" else "Not granted",color=muted)
@@ -63,16 +72,22 @@ import com.lumafin.app.ledger.Result
             if(enabled && !ReceiptLocation.allowed(activity)) TextButton(onClick={activity.enableReceiptLocation(true)}) { Text("Grant location permission") }
         }
     }
-    MerchantPreferencesPanel(snapshot,changeRules)
-    EveningSortSettings(activity,revision)
-    FrameBenchmarkSettings(activity)
-    Card(colors=CardDefaults.cardColors(containerColor=surface)) {
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("App updates",style=MaterialTheme.typography.titleLarge)
-            Text("Installed v0.16.0",color=muted)
+    SettingsGroup("Salary cycle & reporting","Salary day ${activity.salaryDay} · reporting periods",expanded=="salary",{toggle("salary")}){SalarySettings(activity)}
+    SettingsGroup("Merchant recognition","Learn from your corrections",expanded=="merchant",{toggle("merchant")}){MerchantPreferencesPanel(snapshot,changeRules)}
+    SettingsGroup("Evening review","Private expense-sorting reminders",expanded=="review",{toggle("review")}){EveningSortSettings(activity,revision)}
+    SettingsGroup("Motion, sound & haptics","Interaction feedback and display benchmark",expanded=="motion",{toggle("motion")}){
+        FeedbackSettings(activity)
+        FrameBenchmarkSettings(activity)
+    }
+    SettingsGroup("App updates","Installed v0.17.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.17.0 — Salary-cycle and custom date reports, date-bounded SMS import, cautious settlement matching, compact settings, navigation and optional interaction feedback.",color=muted)
+            var older by rememberSaveable{mutableStateOf(false)}
+            TextButton(onClick={older=!older}){Text(if(older)"Hide older releases" else "Show older releases");FinChevron(older)}
+            AnimatedVisibility(older){Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("v0.16.0 — Editable merchant preferences, saved receipt recovery, capture health, stronger SMS handling and receipt time recognition.",color=muted)
             Text("v0.15.0 — Merchant learning, private evening reminders, improved payment recognition, a live frame-time benchmark and CarLink pairing diagnostics.",color=muted)
             Text("v0.14.0 — Dark receipt recognition, payment metadata, one-tap evening sorting, foreground share-location capture and more expressive transitions.",color=muted)
@@ -84,10 +99,10 @@ import com.lumafin.app.ledger.Result
             Text("v0.8.0 — Dashboard redesign, eight themes, animated charts, reference matching, category learning, trip tagging, export and edit history.",color=muted)
             Text("v0.7.0 — Auto receipt log & encrypted original, editable transactions, improved SMS capture, trip budgets in Vehicle, six themes and native motion.",color=muted)
             Text("v0.6.0 — New dashboard, analytics and navigation.",color=muted)
+            }}
         }
     }
-    Panel {
-        Text("Reports",style=MaterialTheme.typography.titleLarge)
+    SettingsGroup("Reports","Export normalized transactions",expanded=="reports",{toggle("reports")}) {
         Text("Export all normalized transactions to a location you choose. Reports are unencrypted files; no receipt images, account references or locations are included.",color=muted,style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick={activity.chooseReport(false)},modifier=Modifier.weight(1f)) { Text("Export CSV") }
@@ -95,9 +110,26 @@ import com.lumafin.app.ledger.Result
         }
         if(activity.exportStatus.isNotBlank()) Text(activity.exportStatus,color=cyan)
     }
-    ProtectionSettings(activity)
-    Text("Privacy & storage",style=MaterialTheme.typography.titleLarge)
-    Text("Transaction data and original receipt files are encrypted on this device. SMS bodies are not retained. Location is optional; no financial data is sent during update checks.",color=muted)
+    SettingsGroup("Security & backup","Biometrics, encrypted backup and privacy",expanded=="security",{toggle("security")}){
+        ProtectionSettings(activity)
+        Text("Transaction data and original receipt files are encrypted on this device. SMS bodies are not retained. Location is optional; no financial data is sent during update checks.",color=muted)
+    }
+}
+
+@Composable private fun SettingsGroup(title:String,summary:String,expanded:Boolean,toggle:()->Unit,content:@Composable ColumnScope.()->Unit){
+    Panel {
+        Row(Modifier.fillMaxWidth().heightIn(min=54.dp).finPress(onClick=toggle),verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text(title,style=MaterialTheme.typography.titleMedium,color=ivory)
+                Text(summary,style=MaterialTheme.typography.bodySmall,color=muted)
+            }
+            FinChevron(expanded)
+        }
+        AnimatedVisibility(expanded,enter=expandVertically(FinMotion.panel())+fadeIn(FinMotion.change()),
+            exit=shrinkVertically(FinMotion.panel())+fadeOut(FinMotion.change())){
+            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+        }
+    }
 }
 
 

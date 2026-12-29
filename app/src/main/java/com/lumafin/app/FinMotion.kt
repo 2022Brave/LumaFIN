@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -42,10 +43,11 @@ internal object FinMotion {
 
 internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClick:()->Unit):Modifier =
     composed {
+        val activity=LocalContext.current as? MainActivity
         val interaction=remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
         val scale by animateFloatAsState(if(pressed && enabled) .945f else 1f,FinMotion.press(),label="Touch response")
-        this.clickable(interactionSource=interaction,indication=LocalIndication.current,enabled=enabled,role=role,onClick=onClick)
+        this.clickable(interactionSource=interaction,indication=LocalIndication.current,enabled=enabled,role=role,onClick={activity?.feedback();onClick()})
             .graphicsLayer { scaleX=scale;scaleY=scale }
     }
 
@@ -64,10 +66,11 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
     colors:ButtonColors=ButtonDefaults.buttonColors(),
     content:@Composable RowScope.()->Unit
 ){
+    val activity=LocalContext.current as? MainActivity
     val source=remember{MutableInteractionSource()}
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if(pressed&&enabled).935f else 1f,FinMotion.press(),label="Action press")
-    Button(onClick=onClick,modifier=modifier.heightIn(min=48.dp).graphicsLayer{scaleX=scale;scaleY=scale},
+    Button(onClick={activity?.feedback();onClick()},modifier=modifier.heightIn(min=48.dp).graphicsLayer{scaleX=scale;scaleY=scale},
         enabled=enabled,interactionSource=source,shape=RoundedCornerShape(18.dp),colors=colors,content=content)
 }
 
