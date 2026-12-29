@@ -109,6 +109,9 @@ object SnapshotJson {
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)
+        put("merchantPreferences",JSONArray().apply{s.merchantPreferences.forEach{p->put(JSONObject().apply{
+            put("merchant",p.merchant);put("currency",p.currency);put("category",p.category?:JSONObject.NULL)
+        })}})
         put("categoryBudgets",JSONArray().apply { s.categoryBudgets.forEach { b -> put(JSONObject().apply {
             put("category",b.category); put("currency",b.currency); put("limitMinor",b.limitMinor)
         }) } })
@@ -117,7 +120,7 @@ object SnapshotJson {
         }) }
         put("receipts", JSONArray().apply { s.receipts.forEach { r -> put(JSONObject().apply {
             put("fingerprint",r.fingerprint); put("source",r.source.name); put("text",r.text); put("mime",r.mime)
-            put("capturedAt",r.capturedAt); put("paymentAt",r.paymentAt ?: JSONObject.NULL)
+            put("capturedAt",r.capturedAt); put("paymentAt",r.paymentAt ?: JSONObject.NULL);put("ignoredForReview",r.ignoredForReview)
             r.location?.let { l -> put("location",JSONObject().apply {
                 put("latitude",l.latitude); put("longitude",l.longitude); put("accuracy",l.accuracyMetres.toDouble()); put("observedAt",l.observedAt)
             }) }
@@ -170,7 +173,7 @@ object SnapshotJson {
             receipts = (j.optJSONArray("receipts") ?: JSONArray()).objects { r ->
                 ReceiptCapture(r.getString("fingerprint"),Source.valueOf(r.getString("source")),r.getString("text"),r.getString("mime"),
                     r.getLong("capturedAt"),if(r.isNull("paymentAt")) null else r.getLong("paymentAt"),
-                    r.optJSONObject("location")?.let { l -> CaptureLocation(l.getDouble("latitude"),l.getDouble("longitude"),l.getDouble("accuracy").toFloat(),l.getLong("observedAt")) })
+                    r.optJSONObject("location")?.let { l -> CaptureLocation(l.getDouble("latitude"),l.getDouble("longitude"),l.getDouble("accuracy").toFloat(),l.getLong("observedAt")) },r.optBoolean("ignoredForReview",false))
             },
             carTrips = (j.optJSONArray("carTrips") ?: JSONArray()).objects {
                 RecordedCarTrip(it.getString("id"), it.getLong("startedMs"), it.getLong("endedMs"),
@@ -180,6 +183,9 @@ object SnapshotJson {
                     it.optString("label", "")).also { trip -> require(trip.valid()) }
             },
             activeTrip = j.optJSONObject("activeTrip")?.let { t -> ActiveTrip(t.getString("trip"), t.getString("currency"), t.getLong("startedAt"), t.getLong("endsAt")) },
+            merchantPreferences=(j.optJSONArray("merchantPreferences")?:JSONArray()).objects{p->
+                MerchantPreference(p.getString("merchant"),p.getString("currency"),if(p.isNull("category"))null else p.getString("category"))
+            }.also{require(it.size<=1000&&it.distinctBy{p->p.currency to p.merchant}.size==it.size)},
             categoryBudgets = (j.optJSONArray("categoryBudgets") ?: JSONArray()).objects { b ->
                 CategoryBudget(b.getString("category"),b.getString("currency"),b.getLong("limitMinor"))
             }

@@ -18,6 +18,9 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.lumafin.app.ledger.ReceiptParser
 import com.lumafin.app.ledger.ReceiptDetails
 import com.lumafin.app.ledger.PaymentReference
+import com.lumafin.app.ledger.ReceiptRecognition
+import com.lumafin.app.ledger.ReceiptCapture
+import android.graphics.Matrix
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -57,24 +60,31 @@ object ReceiptReader {
             val fingerprint=try{
                 ReceiptParser.fingerprint(original).also{ReceiptVault.put(context,it,original)}
             }finally{original.fill(0)}
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            SharedReceipt(recognizeFile(file,mime,caption,false),fingerprint,true,mime)
+        } finally { file.delete() }
+    }
+    suspend fun retry(context:Context,capture:ReceiptCapture):SharedReceipt=withContext(Dispatchers.IO){
+        require(capture.hasAttachment)
+        val bytes=ReceiptVault.read(context,capture.fingerprint)
+        val file=File.createTempFile("receipt-retry-",".tmp",context.cacheDir)
+        try{
+            require(ReceiptParser.fingerprint(bytes)==capture.fingerprint){"Original fingerprint mismatch"}
+            file.writeBytes(bytes)
+            SharedReceipt(recognizeFile(file,capture.mime,"",true),capture.fingerprint,true,capture.mime)
+        }finally{bytes.fill(0);file.delete()}
+    }
+
+    private fun recognizeFile(file:File,mime:String,caption:String,enhanced:Boolean):String {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             val note=caption.take(2000).trim()
             fun withCaption(text:String)=listOf(text,note).filter{it.isNotBlank()}.distinct().joinToString("\n").take(12000)
-            fun grade(text:String):Int {
-                val combined=withCaption(text)
-                val parsed=ReceiptParser.parse(combined)
-                return (if(parsed.amount.isNotBlank()) 8 else 0) +
-                    (if(ReceiptParser.explicitSuccess(combined)) 4 else 0) +
-                    (if(PaymentReference.extract(combined).isNotBlank()) 3 else 0) +
-                    (if(ReceiptDetails.suggest(combined).merchant.isNotBlank()) 2 else 0) + (text.length.coerceAtMost(500)/100)
-            }
             fun recognize(bitmap: Bitmap): String = try {
                 fun scan(image:Bitmap)=runCatching{
-                    Tasks.await(recognizer.process(InputImage.fromBitmap(image,0)),15,TimeUnit.SECONDS).text
+                    Tasks.await(recognizer.process(InputImage.fromBitmap(image,0)),10,TimeUnit.SECONDS).text
                 }.getOrDefault("")
                 val first=scan(bitmap)
                 val combined=withCaption(first)
-                if(ReceiptParser.parse(combined).amount.isNotBlank() && ReceiptDetails.suggest(combined).merchant.isNotBlank() &&
+                if(!enhanced && ReceiptParser.parse(combined).amount.isNotBlank() && ReceiptDetails.suggest(combined).merchant.isNotBlank() &&
                     (PaymentReference.extract(combined).isNotBlank() || !combined.contains("UPI",true))) first
                 else {
                     // Dark-on-dark and low-resolution receipts fail the default pass.
@@ -97,10 +107,19 @@ object ReceiptReader {
                         Canvas(retry).drawBitmap(bitmap,null,android.graphics.Rect(0,0,retry.width,retry.height),paint)
                         scan(retry)
                     }finally{retry.recycle()}
-                    val a=ReceiptParser.parse(withCaption(first)).amount
-                    val bAmount=ReceiptParser.parse(withCaption(second)).amount
-                    if(a.isNotBlank()&&bAmount.isNotBlank()&&a!=bAmount) "OCR amount conflict; view original receipt"
-                    else if(grade(second)>grade(first))second else first
+                    val passes=mutableListOf(first,second)
+                    if(enhanced&&ReceiptParser.parse(ReceiptRecognition.choose(passes,note)).amount.isBlank()){
+                        // Explicit retry may fix sideways scans. Recheck both orientations;
+                        // competing readable amounts/references must remain in review.
+                        for(angle in listOf(90f,270f)){
+                            val rotated=Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,Matrix().apply{postRotate(angle)},true)
+                            try{passes.add(scan(rotated))}finally{if(rotated!==bitmap)rotated.recycle()}
+                        }
+                    }
+                    // The caption is appended once for the document, not each PDF page.
+                    val chosen=ReceiptRecognition.choose(passes)
+                    chosen
+
                 }
             } finally { bitmap.recycle() }
             val result = try {
@@ -129,7 +148,6 @@ object ReceiptReader {
                     recognize(bitmap)
                 }
             } catch (_: Exception) { "" } finally { recognizer.close() }
-            SharedReceipt(if(result.contains("OCR amount conflict")) "OCR amount conflict; view original receipt" else withCaption(result), fingerprint, true, mime)
-        } finally { file.delete() }
+            return if(result.contains(ReceiptRecognition.CONFLICT)) ReceiptRecognition.CONFLICT else withCaption(result)
     }
 }

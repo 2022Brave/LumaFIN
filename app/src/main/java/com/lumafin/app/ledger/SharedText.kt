@@ -18,7 +18,7 @@ object SharedText {
     // either side. Reject partial matches (e.g. malformed 1,23 or 12.345).
     private const val numeric = "(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:[.][0-9]{1,2})?"
     private const val marker = "(?:₹|\\bINR\\b|\\bRs\\.?(?![A-Za-z])|रु\\.?|रुपये)"
-    private val prefix = Regex("(?i)$marker\\s*($numeric)(?![0-9A-Za-z]|[,.][0-9])")
+    private val prefix = Regex("(?i)$marker\\s*[:=]?\\s*($numeric)(?![0-9A-Za-z]|[,.][0-9])")
     private val suffix = Regex("(?i)(?<![0-9A-Za-z,.-])($numeric)\\s*$marker")
     private val foreign = Regex("(?i)\\b(?:USD|EUR|GBP|AED|SGD|CAD|AUD|JPY|HKD|CHF|CNY|THB|SAR|NZD|MYR|IDR|NPR|BDT|PKR|LKR|BHD|KWD|OMR|QAR|KRW|RUB|ZAR)\\b|[$€£¥]")
     private val numericPattern=Regex("^$numeric$")
@@ -37,7 +37,7 @@ object SharedText {
         val status = when {
             Regex("\\b(failed|declined|unsuccessful|cancelled|canceled|reversed|not (?:paid|successful|completed|debited|spent|charged))\\b").containsMatchIn(t) -> Status.FAILED
             Regex("\\b(pending|processing|initiated|due|otp|will be charged|will be debited|scheduled)\\b").containsMatchIn(t) -> Status.PENDING
-            Regex("\\b(successful|payment completed|transaction completed|charged|purchased|debited|credited|paid|spent|deducted|received|transferred|withdrawn)\\b").containsMatchIn(t) -> Status.SETTLED
+            Regex("\\b(successful|payment completed|transaction completed|charged|purchased|(?:was|has been) used|debited|credited|paid|spent|deducted|received|transferred|withdrawn)\\b").containsMatchIn(t) -> Status.SETTLED
             else -> Status.PENDING
         }
         val kind = when {

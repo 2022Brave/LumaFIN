@@ -22,7 +22,7 @@ import java.time.format.DateTimeFormatter
 
 private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?=null,val review:Review?=null)
 @Composable internal fun QuickSortPanel(snapshot:Snapshot,reviews:List<Review>,entries:List<Entry>,
-    sortReview:(Review,String)->Unit,sortEntry:(Entry,String)->Unit,editReview:(Review)->Unit,editEntry:(Entry)->Unit){
+    sortReview:(Review,String,Boolean)->Unit,sortEntry:(Entry,String,Boolean)->Unit,editReview:(Review)->Unit,editEntry:(Entry)->Unit){
     val queue=remember(reviews,entries){
         (reviews.map{SortItem(it.id,it.evidence,review=it)}+entries.map{SortItem(it.id,it.canonical,entry=it)})
             .sortedByDescending{it.evidence.epochMillis}
@@ -48,23 +48,33 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                     if(queue.isNotEmpty()) TextButton(onClick={skipped=emptySet()}){Text("Show skipped payments")}
                 }else{
                     val e=item.evidence
+                    var rememberMerchant by remember(item.id){mutableStateOf(false)}
                     val suggestion=remember(snapshot,e){MerchantLearning.suggest(snapshot,e)}
                     if(suggestion!=null) {
-                        FinAction(onClick={if(head?.id==item.id){item.review?.let{sortReview(it,suggestion.category)} ?: item.entry?.let{sortEntry(it,suggestion.category)}}},modifier=Modifier.fillMaxWidth()){
+                        FinAction(onClick={if(head?.id==item.id){item.review?.let{sortReview(it,suggestion.category,rememberMerchant)} ?: item.entry?.let{sortEntry(it,suggestion.category,rememberMerchant)}}},modifier=Modifier.fillMaxWidth()){
                             Text("Suggested: ${suggestion.category}")
                         }
-                        Text(if(suggestion.origin==CategoryOrigin.LEARNED)"Learned from your corrections" else "Merchant name match",color=muted,style=MaterialTheme.typography.labelMedium)
+                        Text(when(suggestion.origin){CategoryOrigin.LEARNED->"Learned from your corrections";CategoryOrigin.PREFERENCE->"Your saved merchant preference";else->"Merchant name match"},color=muted,style=MaterialTheme.typography.labelMedium)
                     }
                     FinAmount(money(e.minor,e.currency),MaterialTheme.typography.headlineLarge,lime)
                     Text(e.party.ifBlank{"Captured payment"},style=MaterialTheme.typography.titleMedium)
                     Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a")),color=muted)
                     PaymentSummary(e)
                     Text(if(item.review!=null) "Tap a category to confirm this was spending." else "Choose what this spending was for.",color=ivory,style=MaterialTheme.typography.bodySmall)
+                    if(MerchantLearning.canRemember(e.party)){
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Checkbox(checked=rememberMerchant,onCheckedChange={rememberMerchant=it})
+                            Column(Modifier.weight(1f)){
+                                Text("Remember this merchant",style=MaterialTheme.typography.bodyMedium)
+                                Text("Use this category for future uncategorized purchases.",color=muted,style=MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     Ledger.quickCategories.filter{it!=suggestion?.category}.chunked(2).forEach{group->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             group.forEach{category->
                                 FinAction(onClick={if(head?.id==item.id){
-                                    item.review?.let{sortReview(it,category)} ?: item.entry?.let{sortEntry(it,category)}
+                                    item.review?.let{sortReview(it,category,rememberMerchant)} ?: item.entry?.let{sortEntry(it,category,rememberMerchant)}
                                 }},modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ivory)){Text(category)}
                             }
                             if(group.size==1)Spacer(Modifier.weight(1f))

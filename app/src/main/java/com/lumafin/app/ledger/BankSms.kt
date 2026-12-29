@@ -2,6 +2,9 @@ package com.lumafin.app.ledger
 
 import java.util.Locale
 
+enum class AlertReason { UNAPPROVED, INVALID, SENSITIVE, NOTICE, NO_ACTION, AMOUNT_UNCLEAR, RECOGNIZED }
+data class AlertAssessment(val reason:AlertReason,val evidence:Evidence?=null)
+
 /** Untrusted bank alert, converted to a review candidate, never an authorization. */
 object BankSms {
     fun approvedSenders(input: String): Set<String> = input.split(',', '\n')
@@ -23,17 +26,22 @@ object BankSms {
     private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|transaction successful|txn successful|payment completed|transaction completed|money sent|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
     private val balanceTail = Regex("\\b(?:av[al]?l?\\.?|available|closing|remaining|ledger|current|updated)\\s+(?:credit\\s+)?(?:bal(?:ance)?|limit)\\b|\\b(?:balance|limit)\\s*(?:is|:)\\s*(?:inr|rs\\.?|₹)", RegexOption.IGNORE_CASE)
 
-    fun candidate(sender: String, body: String, sourceId: String, receivedAt: Long, approved: Set<String>): Evidence? {
+    fun candidate(sender:String,body:String,sourceId:String,receivedAt:Long,approved:Set<String>):Evidence? =
+        assess(sender,body,sourceId,receivedAt,approved).evidence
+
+    fun assess(sender: String, body: String, sourceId: String, receivedAt: Long, approved: Set<String>): AlertAssessment {
         val normalizedSender = sender.trim().uppercase(Locale.ROOT)
-        if (normalizedSender !in approved || !normalizedSender.matches(Regex("[A-Z0-9-]{2,40}"))) return null
-        if (body.length !in 1..8192 || receivedAt < 0 || sourceId.isBlank()) return null
-        if (secrets.containsMatchIn(body) || notice.containsMatchIn(body) || !action.containsMatchIn(body)) return null
+        if (normalizedSender !in approved || !normalizedSender.matches(Regex("[A-Z0-9-]{2,40}"))) return AlertAssessment(AlertReason.UNAPPROVED)
+        if (body.length !in 1..8192 || receivedAt < 0 || sourceId.isBlank()) return AlertAssessment(AlertReason.INVALID)
+        if(secrets.containsMatchIn(body))return AlertAssessment(AlertReason.SENSITIVE)
+        if(notice.containsMatchIn(body))return AlertAssessment(AlertReason.NOTICE)
+        if(!action.containsMatchIn(body))return AlertAssessment(AlertReason.NO_ACTION)
         // Remove only an explicitly labeled balance/limit suffix; if more than one
         // payable amount remains, do not invent a transaction value.
         val tail = balanceTail.find(body)
         val primary = if (tail == null) body else body.substring(0, tail.range.first)
         val draft = SharedText.parse(primary)
-        if (draft.amount.isBlank()) return null
+        if (draft.amount.isBlank()) return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         val lower = primary.lowercase(Locale.ROOT)
         val type = when {
             draft.kind != Kind.UNKNOWN -> draft.kind
@@ -44,7 +52,7 @@ object BankSms {
                 !Regex("\\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\\b").containsMatchIn(lower) -> Kind.PURCHASE
             else -> Kind.UNKNOWN
         }
-        val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return null
+        val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         // Retain only a clearly delimited merchant, never account numbers, URL or UPI ID.
         val merchant = if(type==Kind.PURCHASE || type==Kind.UNKNOWN && draft.status==Status.SETTLED && PaymentDetails.parse(primary,TimeOrigin.SMS).outgoing) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
             .find(primary)?.groupValues?.get(1)?.trim()?.takeUnless {
@@ -57,8 +65,8 @@ object BankSms {
             else null
         val printed=ReceiptTimes.paymentTime(primary,receivedAt)
         val metadata=PaymentDetails.parse(primary,if(printed!=null)TimeOrigin.PAYMENT else TimeOrigin.SMS)
-        return Evidence(Source.SMS, sourceId, type, minor, draft.currency,
+        return AlertAssessment(AlertReason.RECOGNIZED,Evidence(Source.SMS, sourceId, type, minor, draft.currency,
             party = merchant ?: recipient ?: "Alert from $normalizedSender", epochMillis = printed ?: receivedAt, status = draft.status, reference = PaymentReference.extract(primary),
-            category = when (type) { Kind.TOLL -> "Tolls"; Kind.FEE -> "Fees"; else -> "Other" }, payment=metadata)
+            category = when (type) { Kind.TOLL -> "Tolls"; Kind.FEE -> "Fees"; else -> "Other" }, payment=metadata))
     }
 }

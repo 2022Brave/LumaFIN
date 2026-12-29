@@ -22,7 +22,7 @@ data class PaymentNotificationSettings(val enabled: Boolean, val packages: Set<S
 object PaymentNotifications {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
-    private val worker = ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS, ArrayBlockingQueue(100), ThreadPoolExecutor.DiscardPolicy())
+    private val worker = ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS, ArrayBlockingQueue(100), ThreadPoolExecutor.AbortPolicy())
     fun settings(context: Context): PaymentNotificationSettings {
         val p = context.getSharedPreferences("payment_notifications", Context.MODE_PRIVATE)
         return PaymentNotificationSettings(p.getBoolean("enabled", false), PaymentNotification.approvedPackages(p.getString("packages", "").orEmpty()))
@@ -49,19 +49,33 @@ object PaymentNotifications {
         val body = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
         if (title.length > 2000 || body.length > 6000) return
         val pkg = sbn.packageName
-        val event = PaymentNotification.candidate(pkg, title, body, sbn.key, sbn.postTime, current.packages) ?: return
-        worker.execute {
+        val key=sbn.key;val posted=sbn.postTime
+        try{worker.execute {
             val latest = settings(app)
             if (!latest.enabled || pkg !in latest.packages || !granted(app)) return@execute
+            CaptureDiagnostics.notification(app,"inspected")
             runCatching {
+                val event=PaymentNotification.candidate(pkg,title,body,key,posted,latest.packages)?:return@execute
+                CaptureDiagnostics.notification(app,"recognized")
                 val result = SecureStore(app).transact { Ledger.captureAlerts(it, listOf(event)) }
-                if (result.outcome != com.lumafin.app.ledger.Outcome.DUPLICATE) main.post { listeners.forEach { it() } }
-            }
+                if (result.outcome != com.lumafin.app.ledger.Outcome.DUPLICATE) {
+                    CaptureDiagnostics.notification(app,"stored")
+                    main.post { listeners.forEach { it() } }
+                }else CaptureDiagnostics.notification(app,"duplicate")
+            }.onFailure{CaptureDiagnostics.notification(app,"errors")}
             // Never log raw notification content, IDs, or exceptions containing them.
-        }
+        }}catch(_:java.util.concurrent.RejectedExecutionException){CaptureDiagnostics.notification(app,"overflow")}
     }
 }
 class PaymentNotificationService : NotificationListenerService() {
+    override fun onListenerConnected(){
+        super.onListenerConnected()
+        // Android only exposes notifications still active. The source fingerprint
+        // makes reconnection delivery idempotent, not a complete historical import.
+        runCatching{activeNotifications.orEmpty().sortedByDescending{it.postTime}.take(100).forEach{
+            PaymentNotifications.received(this,it)
+        }}
+    }
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         runCatching { PaymentNotifications.received(this, sbn) }
     }

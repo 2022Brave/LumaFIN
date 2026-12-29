@@ -18,6 +18,7 @@ object ReceiptParser {
             SharedText.normalizedAmount(found.groupValues[1])
         }.distinct()
     }
+    internal fun competingLabelledAmounts(text:String):Boolean = amounts(text,paid).ifEmpty{amounts(text,total)}.ifEmpty{explicitTransferAmounts(text)}.size>1
     fun parse(text: String): Draft {
         val general = SharedText.parse(text)
         // Do not assume INR for a receipt with signs of another currency.
