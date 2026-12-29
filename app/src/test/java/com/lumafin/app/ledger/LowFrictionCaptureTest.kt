@@ -43,7 +43,7 @@ class LowFrictionCaptureTest {
         assertEquals(Outcome.DUPLICATE,Ledger.captureAlerts(sort,listOf(alert)).outcome)
     }
     @Test fun explicitMerchantWithoutCategoryAutoPostsAndSorts(){
-        val c=make(receipt.replace("To:","Merchant:"))
+        val c=make(receipt.replace("To: Example Cafe","Merchant: Example Merchant"))
         val s=Ledger.captureReceipt(Snapshot(),c).snapshot
         assertEquals(1000L,Ledger.totals(s,"INR").net)
         val sorted=Ledger.sortEntry(s,s.entries.single().id,"Parking").snapshot

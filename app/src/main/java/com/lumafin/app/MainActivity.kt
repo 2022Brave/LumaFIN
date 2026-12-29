@@ -94,7 +94,18 @@ internal fun money(minor: Long, code: String): String = NumberFormat.getCurrency
 private fun decimal(minor: Long, code: String) = BigDecimal.valueOf(minor, Currency.getInstance(code).defaultFractionDigits).toPlainString()
 
 class MainActivity : ComponentActivity() {
+    var openReviewRequest by mutableStateOf(false)
+        private set
+    fun consumeReviewRequest(){openReviewRequest=false}
+    fun configureSortReminder(enabled:Boolean,hour:Int,minute:Int){
+        com.lumafin.app.notifications.SortReminders.configure(this,enabled,hour,minute)
+        smsRevision.intValue++
+        if(enabled&&Build.VERSION.SDK_INT>=33&&!com.lumafin.app.notifications.SortReminders.permitted(this))
+            alertPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
     internal lateinit var protection:AppProtection
+        private set
+    internal lateinit var frameBenchmark:FrameBenchmark
         private set
     internal lateinit var refresh:RefreshControl
         private set
@@ -109,6 +120,7 @@ class MainActivity : ComponentActivity() {
         private set
     private val alertPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){
         budgetNotificationsEnabled=BudgetAlerts.enabled(this)
+        smsRevision.intValue++
     }
     fun configureBudgetAlerts(value:Boolean){
         BudgetAlerts.setEnabled(this,value);budgetNotificationsEnabled=value
@@ -302,13 +314,14 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        com.lumafin.app.notifications.SortReminders.ensure(this)
         refresh.boost()
         smsRevision.intValue++
         bluetoothRevision.intValue++
         if (SmsIngress.settings(this).enabled && SmsIngress.canRead(this)) scanSms(2)
     }
     override fun onPause() {
-        protection.lock();refresh.stop();super.onPause()
+        frameBenchmark.stop(false);protection.lock();refresh.stop();super.onPause()
     }
     override fun onStop() {
         protection.lock(); refresh.stop()
@@ -318,7 +331,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        protection=AppProtection(this); refresh=RefreshControl(this)
+        protection=AppProtection(this); refresh=RefreshControl(this); frameBenchmark=FrameBenchmark(this)
         enableEdgeToEdge()
         protection.configureWindow()
         budgetNotificationsEnabled=BudgetAlerts.enabled(this)
@@ -363,6 +376,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); acceptIntent(intent) }
     private fun acceptIntent(intent: Intent) {
+        if(intent.action==com.lumafin.app.notifications.SortReminders.OPEN_REVIEW){openReviewRequest=true;return}
         if(intent.action==Intent.ACTION_SEND_MULTIPLE){
             val uris=runCatching{
                 @Suppress("DEPRECATION")
@@ -426,6 +440,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     var historyFilter by remember { mutableStateOf(HistoryFilter.ALL) }
     var analyticsTab by remember { mutableStateOf(AnalyticsTab.SUMMARY) }
     var recentReceipt by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(activity.openReviewRequest){if(activity.openReviewRequest){page=Page.REVIEW;activity.consumeReviewRequest()}}
+    LaunchedEffect(page,analyticsTab,period){activity.refresh.boost()}
     LaunchedEffect(shared) {
         if (shared != null) { draftText = null; correction = null; editingEntry = null; editingCapture = null; historyQuery = ""; historyFilter=HistoryFilter.ALL; recentReceipt=shared.fingerprint; page = Page.HISTORY; consume() }
     }
@@ -444,7 +460,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             delay(5500);activity.dismissReceiptStatus()
         }
     }
-    val sortableEntries=remember(snapshot){snapshot.entries.count{it.canonical.kind.expense&&it.canonical.status==Status.SETTLED&&it.canonical.category=="Other"}}
+    val sortableEntries=remember(snapshot){snapshot.entries.count{Ledger.needsSorting(it.canonical)}}
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Scaffold(
         containerColor = background,
@@ -596,10 +612,15 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                 }
                 Page.REVIEW -> {
                     val unsorted=snapshot.reviews.filter(Ledger::readyToSort).sortedByDescending{it.evidence.epochMillis}
-                    val uncategorized=snapshot.entries.filter{it.canonical.kind.expense&&it.canonical.status==Status.SETTLED&&it.canonical.category=="Other"}.sortedByDescending{it.canonical.epochMillis}
+                    val uncategorized=snapshot.entries.filter{Ledger.needsSorting(it.canonical)}.sortedByDescending{it.canonical.epochMillis}
                     val conflicts=snapshot.reviews.filterNot(Ledger::readyToSort)
                     FinSection("Sort & review", "${unsorted.size+uncategorized.size} ready to sort · ${conflicts.size} to verify", Glyph.REVIEW)
-                    QuickSortPanel(unsorted,uncategorized,
+                    val automatic=Ledger.autoCategoryCount(snapshot)
+                    if(automatic>0) Panel {
+                        Text("$automatic confirmed purchases can be categorized automatically")
+                        FinAction(onClick={persist{Ledger.categorizeExisting(it)}}){Text("Apply categories")}
+                    }
+                    QuickSortPanel(snapshot,unsorted,uncategorized,
                         sortReview={r,category->persist{Ledger.sortReview(it,r.id,category)};activity.dismissReceiptStatus()},
                         sortEntry={entry,category->persist{Ledger.sortEntry(it,entry.id,category)};activity.dismissReceiptStatus()},
                         editReview={r->correction=r;draftText=null;editingEntry=null;editingCapture=null;page=Page.ADD},
@@ -755,8 +776,9 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     var clock by remember { mutableStateOf(Instant.ofEpochMilli(initialEpoch).atZone(ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm:ss"))) }
     var trip by remember { mutableStateOf(prior?.trip.orEmpty()) }
     var category by remember { mutableStateOf(prior?.category ?: hints.category) }
+    var categoryTouched by remember { mutableStateOf(false) }
     var volume by remember { mutableStateOf(prior?.fuelPurchasedMillilitres?.let { BigDecimal.valueOf(it, 3).stripTrailingZeros().toPlainString() } ?: hints.fuelLitres) }
-    var reference by remember { mutableStateOf(prior?.reference.orEmpty()) }
+    var reference by remember { mutableStateOf(prior?.reference ?: raw?.let(PaymentReference::extract).orEmpty()) }
     var original by remember { mutableStateOf(prior?.originalId) }
     var error by remember { mutableStateOf("") }
     FinSection(if (receipt?.fromDocument == true) "Review receipt" else if (raw != null) "Review payment" else if (prior != null) "Edit transaction" else "New transaction",
@@ -799,7 +821,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
         OutlinedTextField(party, { party = it }, label = { Text("Merchant / counterparty") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(date, { date = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(clock,{ clock=it },label={ Text("Time (HH:mm:ss)") },singleLine=true,modifier=Modifier.fillMaxWidth())
-        if (kind.expense) Choice("Category", (listOf("Chai","Coffee","Fuel","Tolls","Food","Stay","Shopping","Transport","Subscriptions","Fees","Parking","Personal","Miscellaneous","Other") + category).distinct(), category, { it }) { category = it }
+        if (kind.expense) Choice("Category", (listOf("Chai","Coffee","Fuel","Tolls","Food","Stay","Shopping","Transport","Subscriptions","Fees","Parking","Personal","Miscellaneous","Groceries","Health","Other") + category).distinct(), category, { it }) { categoryTouched=true;category = it }
         if (kind.expense && category.equals("Fuel", true)) OutlinedTextField(volume, { volume = it.take(14) },
             label = { Text("Fuel purchased (litres, optional)") }, supportingText = { Text("Receipt quantity, not fuel consumed while driving.") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -862,7 +884,8 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
                 status, reference.trim(), if (kind.adjustment) original else null, trip.trim(), if (kind.expense) category else "Other",
                 if (kind.expense && category.equals("Fuel", true) && volume.isNotBlank()) ReceiptDetails.millilitres(volume) else null,
                 initialPayment.copy(app=paymentApp.trim(),mode=paymentMode,card=cardLabel.trim(),cardSuffix=cardSuffix,
-                    timeOrigin=if(epoch==initialEpoch && initialPayment.timeOrigin!=TimeOrigin.UNKNOWN)initialPayment.timeOrigin else TimeOrigin.MANUAL))
+                    timeOrigin=if(epoch==initialEpoch && initialPayment.timeOrigin!=TimeOrigin.UNKNOWN)initialPayment.timeOrigin else TimeOrigin.MANUAL),
+                categoryOrigin=if(kind.expense && (categoryTouched || category!="Other" && (prior==null || prior.category!=category || correction!=null)))CategoryOrigin.USER else prior?.categoryOrigin?:CategoryOrigin.UNSPECIFIED)
             submit(e)
         } catch (_: Exception) { error = "Check type, amount, currency, merchant, date, reference, original purchase and any fuel quantity." }
     }, modifier = Modifier.fillMaxWidth().heightIn(min=56.dp)) { FinGlyph(Glyph.CHECK,heroInk,Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(if(editing != null) "Save changes" else "Confirm & record") }

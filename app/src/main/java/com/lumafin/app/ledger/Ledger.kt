@@ -40,7 +40,8 @@ data class Evidence(
     val category: String = "Other",
     // Optional, user-verified volume purchased on a fuel receipt; never OBD consumption.
     val fuelPurchasedMillilitres: Long? = null,
-    val payment: PaymentMetadata = PaymentMetadata()
+    val payment: PaymentMetadata = PaymentMetadata(),
+    val categoryOrigin: CategoryOrigin = CategoryOrigin.UNSPECIFIED
 ) {
     val key get() = "${source.name}:$sourceId"
     init {
@@ -139,18 +140,26 @@ object Ledger {
         (r.reason.startsWith("Receipt stored") || r.reason.startsWith("Payment alert:"))
     fun sortReview(s:Snapshot,reviewId:String,category:String):Result {
         val r=s.reviews.find{it.id==reviewId} ?: return Result(s,Outcome.DUPLICATE,"Already sorted")
-        require(readyToSort(r) && category in quickCategories)
+        require(readyToSort(r) && (category in quickCategories || MerchantLearning.suggest(s,r.evidence)?.category==category))
         val original=r.evidence
-        val e=ActiveTrips.tag(s,original.copy(kind=Kind.PURCHASE,category=category),
+        val e=ActiveTrips.tag(s,original.copy(kind=Kind.PURCHASE,category=category,categoryOrigin=CategoryOrigin.USER),
             original.source in setOf(Source.SMS,Source.NOTIFICATION) || original.payment.timeOrigin==TimeOrigin.PAYMENT)
         val next=ingest(s.copy(reviews=s.reviews.filterNot{it.id==reviewId}),e)
         return next.copy(snapshot=reconcileOutgoing(next.snapshot))
     }
-    val quickCategories=listOf("Chai","Coffee","Parking","Food","Fuel","Transport","Shopping","Personal","Miscellaneous")
+    val quickCategories=listOf("Chai","Coffee","Parking","Food","Fuel","Transport","Shopping","Personal","Miscellaneous","Groceries","Health","Tolls","Stay","Subscriptions","Fees")
     fun sortEntry(s:Snapshot,entryId:String,category:String):Result {
         val entry=s.entries.find{it.id==entryId} ?: return Result(s,Outcome.DUPLICATE,"Already sorted")
-        require(entry.canonical.kind.expense && entry.canonical.status==Status.SETTLED && entry.canonical.category=="Other" && category in quickCategories && category!="Other")
-        return edit(s,entryId,entry.canonical,entry.canonical.copy(category=category))
+        require(entry.canonical.kind.expense && entry.canonical.status==Status.SETTLED && entry.canonical.category=="Other" && (category in quickCategories || MerchantLearning.suggest(s,entry.canonical)?.category==category) && category!="Other")
+        return edit(s,entryId,entry.canonical,entry.canonical.copy(category=category,categoryOrigin=CategoryOrigin.USER))
+    }
+
+    fun needsSorting(e:Evidence)=e.kind.expense&&e.status==Status.SETTLED&&e.category=="Other"&&e.categoryOrigin!=CategoryOrigin.USER
+    fun autoCategoryCount(s:Snapshot)=s.entries.count{it.revisions.isEmpty()&&MerchantLearning.apply(s,it.canonical)!=it.canonical}
+    fun categorizeExisting(s:Snapshot):Result {
+        val entries=s.entries.map{entry->if(entry.revisions.isEmpty())entry.copy(canonical=MerchantLearning.apply(s,entry.canonical)) else entry}
+        val count=entries.zip(s.entries).count{it.first!=it.second}
+        return Result(s.copy(entries=entries),if(count>0)Outcome.ADDED else Outcome.DUPLICATE,"$count purchases categorized; financial totals unchanged")
     }
 
     /** Capture first; uncertain amounts remain in the receipt log instead of inventing zero-rupee entries. */
@@ -232,7 +241,8 @@ object Ledger {
             val used = s.entries.filter { it.id != entryId && it.canonical.kind.adjustment && it.canonical.originalId == original.id && it.canonical.status == Status.SETTLED }.sumOf { it.canonical.minor }
             require(updated.status != Status.SETTLED || updated.minor <= original.canonical.minor - used) { "Adjustment exceeds original purchase" }
         }
-        val correction = updated.copy(source = Source.MANUAL, sourceId = id())
+        val correction = updated.copy(source = Source.MANUAL, sourceId = id(), categoryOrigin =
+            if(!undo && (updated.category!=expected.category || updated.categoryOrigin==CategoryOrigin.USER)) CategoryOrigin.USER else updated.categoryOrigin)
         return Result(s.copy(entries = s.entries.map { if(it.id == entryId) it.copy(canonical = correction, evidence = it.evidence + correction, revisions = it.revisions + EditRevision(entry.canonical, correction, now, undo)) else it }), Outcome.ADDED, "Transaction updated")
     }
 
@@ -320,7 +330,9 @@ object Ledger {
             if (original == null || remaining(s, original) < e.minor)
                 return review(s, e, listOf(entry.id), "Adjustment would exceed original expense", false)
         }
-        val mergedCategory = if (a.category == "Other" && entry.revisions.isEmpty()) e.category else a.category
+        val takeCategory = a.categoryOrigin!=CategoryOrigin.USER && entry.revisions.isEmpty() &&
+            (a.category=="Other" || e.categoryOrigin==CategoryOrigin.USER)
+        val mergedCategory = if(takeCategory) e.category else a.category
         val mergedVolume = a.fuelPurchasedMillilitres ?: e.fuelPurchasedMillilitres
         if (mergedVolume != null && !mergedCategory.equals("Fuel", true))
             return review(s, e, listOf(entry.id), "Fuel volume conflicts with the recorded category", false)
@@ -337,6 +349,7 @@ object Ledger {
             reference = a.reference.ifBlank { e.reference },
             trip = if(entry.revisions.isNotEmpty()) a.trip else a.trip.ifBlank { e.trip },
             category = mergedCategory,
+            categoryOrigin = if(takeCategory) e.categoryOrigin else a.categoryOrigin,
             fuelPurchasedMillilitres = mergedVolume
         )
         val updated = entry.copy(canonical = merged, evidence = entry.evidence + e)

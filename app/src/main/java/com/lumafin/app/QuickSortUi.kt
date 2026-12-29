@@ -2,6 +2,8 @@ package com.lumafin.app
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,7 +21,7 @@ import java.time.format.DateTimeFormatter
 }
 
 private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?=null,val review:Review?=null)
-@Composable internal fun QuickSortPanel(reviews:List<Review>,entries:List<Entry>,
+@Composable internal fun QuickSortPanel(snapshot:Snapshot,reviews:List<Review>,entries:List<Entry>,
     sortReview:(Review,String)->Unit,sortEntry:(Entry,String)->Unit,editReview:(Review)->Unit,editEntry:(Entry)->Unit){
     val queue=remember(reviews,entries){
         (reviews.map{SortItem(it.id,it.evidence,review=it)}+entries.map{SortItem(it.id,it.canonical,entry=it)})
@@ -27,9 +29,15 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
     }
     var skipped by remember { mutableStateOf(setOf<String>()) }
     val head=queue.firstOrNull{it.id !in skipped}
+    var initialSize by remember{mutableIntStateOf(queue.size)}
+    LaunchedEffect(queue.size){if(queue.size>initialSize)initialSize=queue.size}
+    val completion by animateFloatAsState(if(initialSize==0)1f else (1f-queue.size.toFloat()/initialSize).coerceIn(0f,1f),FinMotion.chart(),label="Sort session progress")
     Panel {
         Text("Sort payments",style=MaterialTheme.typography.titleLarge)
-        Text("${queue.size} remaining",color=lime,style=MaterialTheme.typography.labelLarge)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("${queue.size} remaining",color=lime,style=MaterialTheme.typography.labelLarge)
+            LinearProgressIndicator(progress={completion},modifier=Modifier.weight(1f),color=lime,trackColor=raised)
+        }
         AnimatedContent(targetState=head,contentKey={it?.id},transitionSpec={
             (fadeIn(tween(180))+slideInHorizontally(tween(320,easing=LumaEase)){it/4}+scaleIn(tween(320),initialScale=.94f)) togetherWith
                 (fadeOut(tween(145))+slideOutHorizontally(tween(220,easing=LumaEase)){-it/3})
@@ -40,12 +48,19 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                     if(queue.isNotEmpty()) TextButton(onClick={skipped=emptySet()}){Text("Show skipped payments")}
                 }else{
                     val e=item.evidence
+                    val suggestion=remember(snapshot,e){MerchantLearning.suggest(snapshot,e)}
+                    if(suggestion!=null) {
+                        FinAction(onClick={if(head?.id==item.id){item.review?.let{sortReview(it,suggestion.category)} ?: item.entry?.let{sortEntry(it,suggestion.category)}}},modifier=Modifier.fillMaxWidth()){
+                            Text("Suggested: ${suggestion.category}")
+                        }
+                        Text(if(suggestion.origin==CategoryOrigin.LEARNED)"Learned from your corrections" else "Merchant name match",color=muted,style=MaterialTheme.typography.labelMedium)
+                    }
                     FinAmount(money(e.minor,e.currency),MaterialTheme.typography.headlineLarge,lime)
                     Text(e.party.ifBlank{"Captured payment"},style=MaterialTheme.typography.titleMedium)
                     Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a")),color=muted)
                     PaymentSummary(e)
                     Text(if(item.review!=null) "Tap a category to confirm this was spending." else "Choose what this spending was for.",color=ivory,style=MaterialTheme.typography.bodySmall)
-                    Ledger.quickCategories.chunked(2).forEach{group->
+                    Ledger.quickCategories.filter{it!=suggestion?.category}.chunked(2).forEach{group->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             group.forEach{category->
                                 FinAction(onClick={if(head?.id==item.id){

@@ -36,13 +36,13 @@ object SharedText {
             (prefix.findAll(asciiDigits(text))+suffix.findAll(asciiDigits(text))).mapNotNull{normalizedAmount(it.groupValues[1])}.distinct().toList()
         val status = when {
             Regex("\\b(failed|declined|unsuccessful|cancelled|canceled|reversed|not (?:paid|successful|completed|debited|spent|charged))\\b").containsMatchIn(t) -> Status.FAILED
-            Regex("\\b(pending|processing|initiated|due|otp)\\b").containsMatchIn(t) -> Status.PENDING
-            Regex("\\b(successful|debited|credited|paid|spent|deducted|received|transferred|withdrawn)\\b").containsMatchIn(t) -> Status.SETTLED
+            Regex("\\b(pending|processing|initiated|due|otp|will be charged|will be debited|scheduled)\\b").containsMatchIn(t) -> Status.PENDING
+            Regex("\\b(successful|payment completed|transaction completed|charged|purchased|debited|credited|paid|spent|deducted|received|transferred|withdrawn)\\b").containsMatchIn(t) -> Status.SETTLED
             else -> Status.PENDING
         }
         val kind = when {
             ("otp" in t || "statement" in t || "payment due" in t || "amount due" in t) -> Kind.UNKNOWN
-            Regex("credit card bill|payment towards (?:your )?credit card|payment received (?:for|towards|on) (?:your )?credit card|credit card (?:repayment|settlement)|payment (?:of|to) (?:your )?credit card").containsMatchIn(t) -> Kind.CARD_SETTLEMENT
+            Regex("credit card bill|credit card payment received|payment towards (?:your )?credit card|payment received (?:for|towards|on) (?:your )?credit card|credit card (?:repayment|settlement)|payment (?:of|to) (?:your )?credit card").containsMatchIn(t) -> Kind.CARD_SETTLEMENT
             Regex("\\b(refund|refunded|reversal)\\b").containsMatchIn(t) -> Kind.REFUND
             Regex("\\b(?:own[ -]account transfer|transfer(?:red)? (?:to|from) (?:your )?own account|self transfer)\\b").containsMatchIn(t) -> Kind.TRANSFER
             "fastag" in t && Regex("\\b(recharge|top.?up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP

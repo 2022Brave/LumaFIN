@@ -9,7 +9,7 @@ object BankSms {
         .map { it.uppercase(Locale.ROOT) }.take(50).toSet()
 
     // Operator/region prefixes and TRAI suffixes can vary. Only opt-in, recognized financial header codes.
-    private val bankCodes = setOf("HDFCBK","HDFCBA","HDFCBN","ICICIB","ICICIT","SBIINB","SBIUPI","SBICRD","AXISBK","AXISCC","KOTAKB","KOTAKM","IDFCFB","IDFCBK","INDUSB","INDBNK","YESBNK","BOIIND","BOBUPI","BOBCRD","PNBSMS","CANBNK","RBLBNK","RBLCRD","AMEXIN","FEDBNK","PAYTMB","PHONEP","GPAYUP","AIRTEL","FASTAG")
+    private val bankCodes = setOf("HDFCBK","HDFCBA","HDFCBN","ICICIB","ICICIT","SBIINB","SBIUPI","SBICRD","AXISBK","AXISCC","KOTAKB","KOTAKM","IDFCFB","IDFCBK","INDUSB","INDBNK","YESBNK","BOIIND","BOBUPI","BOBCRD","PNBSMS","CANBNK","RBLBNK","RBLCRD","AMEXIN","FEDBNK","PAYTMB","PHONEP","GPAYUP","AIRTEL","FASTAG","HDFCCC","ICICCC","SBICAR","KOTAKC","AXISCB","AMEXCC","IDFCUP","BOBMSG","UCOBNK","UNIONB")
     fun recognizedBankHeader(sender:String): Boolean {
         val normalized=sender.trim().uppercase(Locale.ROOT)
         val parts=normalized.split('-')
@@ -20,7 +20,7 @@ object BankSms {
         sender.trim().uppercase(Locale.ROOT) in approved || detect && recognizedBankHeader(sender)
     private val secrets = Regex("\\b(?:otp|one[ -]time (?:password|passcode|pin)|verification code|security code|authentication code|login code|cvv|mpin|upi pin|password)\\b", RegexOption.IGNORE_CASE)
     private val notice = Regex("\\b(?:statement (?:generated|ready|available)|payment due|amount due|minimum due|pay by|pay before|reminder|offer|pre[ -]?approved|reward points|cashback offer)\\b", RegexOption.IGNORE_CASE)
-    private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|transaction successful|payment completed|money sent|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
+    private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|transaction successful|txn successful|payment completed|transaction completed|money sent|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
     private val balanceTail = Regex("\\b(?:av[al]?l?\\.?|available|closing|remaining|ledger|current|updated)\\s+(?:credit\\s+)?(?:bal(?:ance)?|limit)\\b|\\b(?:balance|limit)\\s*(?:is|:)\\s*(?:inr|rs\\.?|₹)", RegexOption.IGNORE_CASE)
 
     fun candidate(sender: String, body: String, sourceId: String, receivedAt: Long, approved: Set<String>): Evidence? {
@@ -40,7 +40,7 @@ object BankSms {
             // Explicit card purchase only. Generic UPI/debit/credit is ambiguous.
             (Regex("\\b(?:spent|purchase[d]?)\\b").containsMatchIn(lower) ||
                 Regex("\\b(?:was|has been) (?:used|charged)\\b").containsMatchIn(lower) && Regex("\\bat\\s+[a-z]").containsMatchIn(lower)) &&
-                Regex("\\b(?:credit card|debit card|rupay credit|bank card)\\b").containsMatchIn(lower) &&
+                Regex("\\b(?:credit card|debit card|rupay credit|bank card|(?:hdfc|icici|sbi|axis|kotak|idfc)\\s+card)\\b").containsMatchIn(lower) &&
                 !Regex("\\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\\b").containsMatchIn(lower) -> Kind.PURCHASE
             else -> Kind.UNKNOWN
         }

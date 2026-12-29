@@ -44,7 +44,7 @@ object ReceiptDetails {
             }.getOrNull()?.takeIf { !it.isAfter(today) && it.year >= 1990 }
         }.distinct()
         val explicit = if(confirmedLayout) lines.map { it.trim().replace(Regex("^[^A-Za-z]+"), "").replace(Regex("(?i)\\s+edit$"), "").trim() }
-            .filter { it in listOf("Food","Fuel","Tolls","Stay","Shopping","Transport","Parking","Fees","Subscriptions") }.distinct() else emptyList()
+            .mapNotNull { raw -> listOf("Food","Fuel","Tolls","Stay","Shopping","Transport","Parking","Fees","Subscriptions","Chai","Coffee","Groceries","Health").firstOrNull{it.equals(raw,true)} }.distinct() else emptyList()
         val categories = (categoryRules.filter { (_, rule) -> rule.containsMatchIn(text) }.map { it.first } + explicit).distinct()
         val category = categories.singleOrNull() ?: "Other"
         val volumes = if (category == "Fuel") lines.mapNotNull { volume.matchEntire(it)?.groupValues?.get(1) }
