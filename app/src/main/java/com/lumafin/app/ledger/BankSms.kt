@@ -23,7 +23,9 @@ object BankSms {
         sender.trim().uppercase(Locale.ROOT) in approved || detect && recognizedBankHeader(sender)
     private val secrets = Regex("\\b(?:otp|one[ -]time (?:password|passcode|pin)|verification code|security code|authentication code|login code|cvv|mpin|upi pin|password)\\b", RegexOption.IGNORE_CASE)
     private val notice = Regex("\\b(?:statement (?:generated|ready|available)|payment due|amount due|minimum due|pay by|pay before|reminder|offer|pre[ -]?approved|reward points|cashback offer)\\b", RegexOption.IGNORE_CASE)
-    private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|transaction successful|txn successful|payment completed|transaction completed|money sent|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
+    private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|transaction successful|txn successful|payment completed|transaction completed|money sent|sent successfully|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
+    // Some banks/apps place the amount between the event and its outcome.
+    private val explicitEvent = Regex("""(?i)\b(?:payment|transaction|txn)\b[^\n]{0,100}\b(?:successful(?:ly)?|completed|received|failed|declined)\b|\b(?:successful|completed)\s+(?:payment|transaction|txn)\b""")
     private val balanceTail = Regex("\\b(?:av[al]?l?\\.?|available|closing|remaining|ledger|current|updated)\\s+(?:credit\\s+)?(?:bal(?:ance)?|limit)\\b|\\b(?:balance|limit)\\s*(?:is|:)\\s*(?:inr|rs\\.?|₹)", RegexOption.IGNORE_CASE)
 
     fun candidate(sender:String,body:String,sourceId:String,receivedAt:Long,approved:Set<String>):Evidence? =
@@ -35,7 +37,7 @@ object BankSms {
         if (body.length !in 1..8192 || receivedAt < 0 || sourceId.isBlank()) return AlertAssessment(AlertReason.INVALID)
         if(secrets.containsMatchIn(body))return AlertAssessment(AlertReason.SENSITIVE)
         if(notice.containsMatchIn(body))return AlertAssessment(AlertReason.NOTICE)
-        if(!action.containsMatchIn(body))return AlertAssessment(AlertReason.NO_ACTION)
+        if(!action.containsMatchIn(body) && !explicitEvent.containsMatchIn(body))return AlertAssessment(AlertReason.NO_ACTION)
         // Remove only an explicitly labeled balance/limit suffix; if more than one
         // payable amount remains, do not invent a transaction value.
         val tail = balanceTail.find(body)
@@ -63,12 +65,12 @@ object BankSms {
         }
         val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         // Retain only a clearly delimited merchant, never account numbers, URL or UPI ID.
-        val merchant = labelledMerchant ?: if(type==Kind.PURCHASE || type==Kind.UNKNOWN && draft.status==Status.SETTLED && PaymentDetails.parse(primary,TimeOrigin.SMS).outgoing) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
+        val merchant = labelledMerchant ?: if(type==Kind.PURCHASE || type==Kind.UNKNOWN && draft.status==Status.SETTLED && metadata.outgoing) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
             .find(primary)?.groupValues?.get(1)?.trim()?.takeUnless {
                 Regex("(?i)\\b(?:card|account|otp|pin|balance|bank)\\b|\\d{6,}|@|https?").containsMatchIn(it)
             } else null
         val recipient=if(merchant==null && Regex("""(?i)\bUPI\b""").containsMatchIn(primary) &&
-            PaymentDetails.parse(primary,TimeOrigin.SMS).outgoing)
+            metadata.outgoing)
             Regex("""(?i)\b(?:paid to|sent to|to)\s+([a-z][a-z0-9 &.'_-]{1,60}?)(?=\s+(?:on|ref(?:erence)?|UPI|VPA|via|avl|available)\b|[,.]\s|\.$|$)""").find(primary)?.groupValues?.get(1)?.trim()
                 ?.takeUnless{Regex("""(?i)\b(?:your|own|account|card|bank|otp|pin|balance|from)\b|\d{6,}|@|https?""").containsMatchIn(it)}
             else null

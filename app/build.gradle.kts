@@ -11,8 +11,8 @@ android {
         applicationId = "com.lumastats.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.18.0"
+        versionCode = 25
+        versionName = "0.19.0"
     }
     buildFeatures { compose = true }
     compileOptions {

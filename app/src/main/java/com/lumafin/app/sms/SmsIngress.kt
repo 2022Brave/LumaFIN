@@ -55,6 +55,7 @@ object SmsIngress {
             if(liveSignal){pendingLiveScan.set(true);if(!scanning.get()&&pendingLiveScan.getAndSet(false))scan(app,2,800,liveSignal=true)}
             main.post { completed("An SMS scan is already running.") }; finished(); return
         }
+        val scope=range?.let{"${it.start} – ${it.end}"} ?: "Rolling ${days.coerceIn(1,90)} days"
         Thread {
             try {
                 if (deferMillis > 0) Thread.sleep(deferMillis)
@@ -99,24 +100,31 @@ object SmsIngress {
                 }
                 var added = 0
                 var review = 0
+                var linked = 0
                 var updated = false
                 val secure = SecureStore(app)
                 secure.transact { latest ->
                     Ledger.captureAlerts(latest, rows.sortedBy { it.epochMillis }).also {
-                        added = it.snapshot.entries.size - latest.entries.size
-                        review = it.snapshot.reviews.size - latest.reviews.size
+                        val oldEntries=latest.entries.associateBy{entry->entry.id}
+                        val oldReviews=latest.reviews.map{review->review.id}.toSet()
+                        added=it.snapshot.entries.count{entry->entry.id !in oldEntries}
+                        review=it.snapshot.reviews.count{item->item.id !in oldReviews}
+                        linked=it.snapshot.entries.sumOf{entry->
+                            val previous=oldEntries[entry.id]
+                            if(previous==null)0 else entry.evidence.count{ev->previous.evidence.none{old->old.key==ev.key}}
+                        }
                         updated=it.snapshot!=latest
                     }
                 }
-                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),(range?.days?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()?:days.coerceIn(1,90)),inspected,matched,reasons,added.coerceAtLeast(0)+review.coerceAtLeast(0),truncated,false))
-                val summary = "$added new logs · ${review.coerceAtLeast(0)} new to review · $matched matching SMS · ${rows.size} recognized payment alerts." +
+                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),(range?.days?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()?:days.coerceIn(1,90)),inspected,matched,reasons,added+review+linked,truncated,false,scope,range!=null))
+                val summary = "$scope: $added new logs · $review new review items · $linked linked alerts · $matched approved SMS · ${rows.size} recognized." +
                     if (truncated) " Scan capped at $ROW_LIMIT recent inbox rows." else ""
                 main.post {
                     if (updated) registered.forEach { it() }
                     completed(summary)
                 }
             } catch (_: Exception) {
-                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),(range?.days?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()?:days.coerceIn(1,90)),0,0,emptyMap(),0,false,true))
+                CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),(range?.days?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()?:days.coerceIn(1,90)),0,0,emptyMap(),0,false,true,scope,range!=null))
                 // Never put SMS bodies, account details, or exception payloads in logs.
                 main.post { completed("SMS scan could not complete. Check permission and secure storage.") }
             } finally {
