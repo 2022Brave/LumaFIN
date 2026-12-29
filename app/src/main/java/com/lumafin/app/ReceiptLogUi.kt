@@ -125,13 +125,15 @@ private sealed interface PreviewState {
 @Composable internal fun ReceiptAttachment(context:Context,capture:ReceiptCapture) =
     ReceiptGalleryButton(context,listOf(capture),0,if(capture.hasAttachment)"View original receipt" else "View shared text")
 
-@Composable internal fun ReceiptLogCard(context:Context,capture:ReceiptCapture,linked:Entry?,queued:Boolean,dismissed:Boolean,edit:()->Unit) {
+@Composable internal fun ReceiptLogCard(context:Context,capture:ReceiptCapture,linked:Entry?,queued:Boolean,dismissed:Boolean,openReview:()->Unit,edit:()->Unit) {
     val event=linked?.canonical ?: capture.evidence()
     Text(event?.party?.ifBlank { "Shared receipt" } ?: "Shared receipt",style=MaterialTheme.typography.titleLarge)
     val amount=event?.let { java.text.NumberFormat.getCurrencyInstance(Locale("en","IN")).apply { currency=java.util.Currency.getInstance(it.currency) }.format(java.math.BigDecimal.valueOf(it.minor,java.util.Currency.getInstance(it.currency).defaultFractionDigits)) }
     Text(amount ?: "Amount not detected",style=MaterialTheme.typography.headlineSmall,color=if(linked!=null) lime else warm)
     FinChip(when { linked!=null->"Logged"; dismissed->"Dismissed"; queued->"Needs review"; else->"Saved · missing details" },if(linked!=null) lime else warm)
+    event?.let{PaymentSummary(it)}
     ReceiptCaptureMetadata(capture)
     ReceiptAttachment(context,capture)
-    if(!dismissed) Button(onClick=edit,modifier=Modifier.fillMaxWidth()) { Text(if(linked!=null) "Edit log" else "Complete or edit details") }
+    if(queued&&!dismissed) FinAction(onClick=openReview,modifier=Modifier.fillMaxWidth()){Text("Open sort & review")}
+    if(!dismissed) OutlinedButton(onClick=edit,modifier=Modifier.fillMaxWidth()) { Text(if(linked!=null) "Edit log" else "Complete or edit details") }
 }

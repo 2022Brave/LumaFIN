@@ -92,13 +92,19 @@ object SnapshotJson {
         put("epochMillis", e.epochMillis); put("status", e.status.name); put("reference", e.reference)
         put("originalId", e.originalId ?: JSONObject.NULL); put("trip", e.trip); put("category", e.category)
         put("fuelPurchasedMillilitres", e.fuelPurchasedMillilitres ?: JSONObject.NULL)
+        put("payment", JSONObject().apply {
+            put("app",e.payment.app); put("mode",e.payment.mode.name); put("card",e.payment.card)
+            put("suffix",e.payment.cardSuffix); put("timeOrigin",e.payment.timeOrigin.name); put("outgoing",e.payment.outgoing)
+        })
     }
     private fun readEvidence(j: JSONObject) = Evidence(
         Source.valueOf(j.getString("source")), j.getString("sourceId"), Kind.valueOf(j.getString("kind")),
         j.getLong("minor"), j.getString("currency"), j.getString("party"), j.getString("account"),
         j.getLong("epochMillis"), Status.valueOf(j.getString("status")), j.getString("reference"),
         if (j.isNull("originalId")) null else j.getString("originalId"), j.getString("trip"), j.getString("category"),
-        if (j.isNull("fuelPurchasedMillilitres")) null else j.getLong("fuelPurchasedMillilitres")
+        if (j.isNull("fuelPurchasedMillilitres")) null else j.getLong("fuelPurchasedMillilitres"),
+        j.optJSONObject("payment")?.let { PaymentMetadata(it.optString("app"),PaymentMode.valueOf(it.optString("mode","UNKNOWN")),
+            it.optString("card"),it.optString("suffix"),TimeOrigin.valueOf(it.optString("timeOrigin","UNKNOWN")),it.optBoolean("outgoing")) } ?: PaymentMetadata()
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)

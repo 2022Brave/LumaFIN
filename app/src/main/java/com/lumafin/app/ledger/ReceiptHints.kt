@@ -11,6 +11,8 @@ data class ReceiptHints(val merchant: String = "", val date: String = "", val ca
 /** High-confidence suggestions only. All fields remain visibly editable and are never posted automatically. */
 object ReceiptDetails {
     private val merchantLabel = Regex("(?i)^\\s*(?:merchant|seller|vendor|store name|outlet|station name|paid to|payee|merchant name)\\s*[:=]\\s*(.{2,100})$")
+    fun explicitMerchant(text:String):Boolean =
+        Regex("""(?im)^\s*(?:merchant(?: name)?|seller|vendor|store name|outlet|station name)\s*[:=]\s*\S""").containsMatchIn(text)
     private val dateLabel = Regex("(?i)^\\s*(?:invoice date|transaction date|payment date|sale date|date)\\s*[:=]?\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})(?:\\s.*)?$")
     private val privateValue = Regex("(?i)\\b(?:otp|pin|password|account|card number|cvv)\\b|\\d{8,}|@|https?://")
     private val categoryRules = listOf(
@@ -29,7 +31,7 @@ object ReceiptDetails {
         val recipientLabel = Regex("(?i)^\\s*to\\s*:\\s*(.{2,100})$")
         val merchants = lines.mapIndexedNotNull { index, line ->
             (merchantLabel.matchEntire(line) ?: if (confirmedLayout) recipientLabel.matchEntire(line) else null)?.groupValues?.get(1)?.trim()
-                ?: if (confirmedLayout && line.trim().matches(Regex("(?i)^to:?$"))) lines.getOrNull(index+1)?.trim() else null
+                ?: if (confirmedLayout && line.trim().matches(Regex("(?i)^(?:to|paid to|merchant(?: name)?|seller|vendor|store name):?$"))) lines.getOrNull(index+1)?.trim() else null
         }
             .filter { it.any(Char::isLetter) && !privateValue.containsMatchIn(it) }.distinct()
         val inr = Regex("(?i)₹|\\b(?:INR|Rs\\.?)\\b").containsMatchIn(text)

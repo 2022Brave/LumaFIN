@@ -37,14 +37,14 @@ internal object FinMotion {
     fun <T> change(): TweenSpec<T> = tween(CHANGE,easing=LumaEase)
     fun <T> panel(): TweenSpec<T> = tween(PANEL,easing=LumaEase)
     fun <T> chart(): TweenSpec<T> = tween(CHART,easing=LumaEase)
-    fun press(): SpringSpec<Float> = spring(dampingRatio=.85f,stiffness=550f)
+    fun press(): SpringSpec<Float> = spring(dampingRatio=.72f,stiffness=620f)
 }
 
 internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClick:()->Unit):Modifier =
     composed {
         val interaction=remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
-        val scale by animateFloatAsState(if(pressed && enabled) .975f else 1f,FinMotion.press(),label="Touch response")
+        val scale by animateFloatAsState(if(pressed && enabled) .945f else 1f,FinMotion.press(),label="Touch response")
         this.clickable(interactionSource=interaction,indication=LocalIndication.current,enabled=enabled,role=role,onClick=onClick)
             .graphicsLayer { scaleX=scale;scaleY=scale }
     }
@@ -66,7 +66,7 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
 ){
     val source=remember{MutableInteractionSource()}
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if(pressed&&enabled).965f else 1f,FinMotion.press(),label="Action press")
+    val scale by animateFloatAsState(if(pressed&&enabled).935f else 1f,FinMotion.press(),label="Action press")
     Button(onClick=onClick,modifier=modifier.heightIn(min=48.dp).graphicsLayer{scaleX=scale;scaleY=scale},
         enabled=enabled,interactionSource=source,shape=RoundedCornerShape(18.dp),colors=colors,content=content)
 }
@@ -90,7 +90,7 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
     LinearProgressIndicator(progress={animated},modifier=modifier.fillMaxWidth().height(8.dp),color=tint,trackColor=raised)
 }
 
-internal enum class ReceiptPhase { IDLE, READING, SAVING, SAVED, LINKED, DUPLICATE, REVIEW, ERROR, BATCH_READING, BATCH_DONE }
+internal enum class ReceiptPhase { IDLE, READING, SAVING, SAVED, LINKED, DUPLICATE, SORT, REVIEW, ERROR, BATCH_READING, BATCH_DONE }
 internal data class ReceiptUi(val phase:ReceiptPhase=ReceiptPhase.IDLE,val detail:String="",val batch:ReceiptBatchCounts?=null,val total:Int=0){
     val busy:Boolean get()=phase==ReceiptPhase.READING||phase==ReceiptPhase.SAVING||phase==ReceiptPhase.BATCH_READING
 }
@@ -120,6 +120,7 @@ internal data class ReceiptUi(val phase:ReceiptPhase=ReceiptPhase.IDLE,val detai
         ReceiptPhase.SAVED->Triple("Transaction recorded",lime,Glyph.CHECK)
         ReceiptPhase.LINKED->Triple("Matched existing payment",lime,Glyph.CHECK)
         ReceiptPhase.DUPLICATE->Triple("Already saved",cyan,Glyph.RECEIPT)
+        ReceiptPhase.SORT->Triple("Payment captured · sort later",lime,Glyph.CHECK)
         ReceiptPhase.REVIEW->Triple("Receipt saved · check details",warm,Glyph.REVIEW)
         ReceiptPhase.ERROR->Triple("Receipt not logged",warm,Glyph.REVIEW)
         ReceiptPhase.BATCH_READING->Triple("Importing receipts",cyan,Glyph.RECEIPT)

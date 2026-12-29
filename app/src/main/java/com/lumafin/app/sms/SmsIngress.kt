@@ -87,17 +87,19 @@ object SmsIngress {
                 }
                 var added = 0
                 var review = 0
+                var updated = false
                 val secure = SecureStore(app)
                 secure.transact { latest ->
                     Ledger.captureAlerts(latest, rows.sortedBy { it.epochMillis }).also {
                         added = it.snapshot.entries.size - latest.entries.size
                         review = it.snapshot.reviews.size - latest.reviews.size
+                        updated=it.snapshot!=latest
                     }
                 }
-                val summary = "$added new logs · $review to review · $matched matching SMS · ${rows.size} recognized payment alerts." +
+                val summary = "$added new logs · ${review.coerceAtLeast(0)} new to review · $matched matching SMS · ${rows.size} recognized payment alerts." +
                     if (truncated) " Scan capped at $ROW_LIMIT recent matching SMS rows." else ""
                 main.post {
-                    if (added > 0 || review > 0) registered.forEach { it() }
+                    if (updated) registered.forEach { it() }
                     completed(summary)
                 }
             } catch (_: Exception) {

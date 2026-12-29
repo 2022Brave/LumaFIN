@@ -25,18 +25,23 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
         val hint = ReceiptDetails.suggest(text)
         val minor = runCatching { SharedText.minor(parsed.amount, parsed.currency) }.getOrNull() ?: return null
         val payment = ReceiptParser.successfulMerchant(text)
-        val kind = if (parsed.kind != Kind.UNKNOWN) parsed.kind else if (payment && hint.category != "Other" && hint.merchant.isNotBlank()) Kind.PURCHASE else Kind.UNKNOWN
-        val status = if (ReceiptParser.explicitSuccess(text) && kind != Kind.UNKNOWN) Status.SETTLED else Status.PENDING
+        val kind = if (parsed.kind != Kind.UNKNOWN) parsed.kind else if (payment && hint.merchant.isNotBlank() && (hint.category != "Other" || ReceiptDetails.explicitMerchant(text))) Kind.PURCHASE else Kind.UNKNOWN
+        val status = when {
+            SharedText.parse(text).status == Status.FAILED -> Status.FAILED
+            ReceiptParser.explicitSuccess(text) -> Status.SETTLED
+            else -> Status.PENDING
+        }
+        val metadata=PaymentDetails.parse(text,if(paymentAt!=null)TimeOrigin.PAYMENT else TimeOrigin.SHARED)
         // Refunds need an original purchase, and generic transfers cannot be inferred.
         return Evidence(source, fingerprint, kind, minor, parsed.currency, hint.merchant.ifBlank { "Shared receipt" },
             epochMillis = paymentAt ?: capturedAt, status = status, reference = PaymentReference.extract(text), category = if(kind.expense) hint.category else "Other",
-            fuelPurchasedMillilitres = if(kind.expense && hint.category == "Fuel") runCatching { ReceiptDetails.millilitres(hint.fuelLitres) }.getOrNull() else null)
+            fuelPurchasedMillilitres = if(kind.expense && hint.category == "Fuel") runCatching { ReceiptDetails.millilitres(hint.fuelLitres) }.getOrNull() else null, payment=metadata)
     }
 }
 object ReceiptTimes {
     private const val label = "(?:paid at|payment time|transaction time|paid on|payment date and time|transaction date and time)"
     private const val time = "(\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:AM|PM)?)"
-    private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+[A-Za-z]{3}\\s+\\d{4}|\\d{1,2}/\\d{1,2}/\\d{4})"
+    private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+[A-Za-z]{3,9}\\s+\\d{4}|\\d{1,2}/\\d{1,2}/\\d{4})"
     private val timeFirst = Regex("(?i)\\b$label\\s*:?\\s*$time\\s*[,–-]?\\s*$date(?![0-9])")
     private val dateFirst = Regex("(?i)\\b$label\\s*:?\\s*$date\\s*(?:[,–]|at)?\\s*$time(?![0-9:])")
     fun paymentTime(text: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
@@ -51,7 +56,7 @@ object ReceiptTimes {
                     require(!SharedText.hasForeignCurrency(text) && Regex("(?i)₹|\\bINR\\b|\\bRs\\.?").containsMatchIn(text))
                     "d/M/uuuu"
                 }
-                else->"d MMM uuuu"
+                else-> if(cleanDate.split(" ").getOrNull(1)?.length==3) "d MMM uuuu" else "d MMMM uuuu"
             }
             val timeFormat=(if(cleanTime.endsWith("AM")||cleanTime.endsWith("PM"))"h" else "H")+
                 (if(cleanTime.count{it==':'}==2)":mm:ss" else ":mm")+
@@ -64,7 +69,22 @@ object ReceiptTimes {
         }.getOrNull()
         val matches=timeFirst.findAll(text).map{it.groupValues[2] to it.groupValues[1]}+
             dateFirst.findAll(text).map{it.groupValues[1] to it.groupValues[2]}
-        val values=matches.map{parse(it.first,it.second)}.toList()
+        val labelled=matches.map{parse(it.first,it.second)}.toList()
+        // Paytm and similar UPI receipt layouts print an unlabelled timestamp
+        // directly after a labelled reference. Never use a phone status-bar clock.
+        val printed = if(ReceiptParser.explicitSuccess(text) && PaymentReference.extract(text).isNotBlank()) {
+            val lines=text.lines().map{it.trim()}.filter{it.isNotBlank()}
+            val refLine=Regex("""(?i)\b(?:UPI\s+ref(?:erence)?(?:\s+(?:id|number|no))?|UPI\s+transaction\s+(?:id|number|no)|RRN|UTR)\b""")
+            val tf=Regex("(?i)^$time\\s*[,–-]?\\s*$date$")
+            val df=Regex("(?i)^$date\\s*(?:[,–]|at)?\\s*$time$")
+            lines.mapIndexedNotNull { index,line ->
+                if(!refLine.containsMatchIn(line)) return@mapIndexedNotNull null
+                val following=lines.getOrNull(index+1).orEmpty()
+                val a=tf.matchEntire(following);val b=df.matchEntire(following)
+                when { a!=null -> a.groupValues[2] to a.groupValues[1]; b!=null -> b.groupValues[1] to b.groupValues[2]; else -> null }
+            }.map{parse(it.first,it.second)}
+        }else emptyList()
+        val values=labelled+printed
         return if(values.any{it==null})null else values.filterNotNull().distinct().singleOrNull()
     }
 }

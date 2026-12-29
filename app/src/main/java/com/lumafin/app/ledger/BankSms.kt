@@ -20,7 +20,7 @@ object BankSms {
         sender.trim().uppercase(Locale.ROOT) in approved || detect && recognizedBankHeader(sender)
     private val secrets = Regex("\\b(?:otp|one[ -]time (?:password|passcode|pin)|verification code|security code|authentication code|login code|cvv|mpin|upi pin|password)\\b", RegexOption.IGNORE_CASE)
     private val notice = Regex("\\b(?:statement (?:generated|ready|available)|payment due|amount due|minimum due|pay by|pay before|reminder|offer|pre[ -]?approved|reward points|cashback offer)\\b", RegexOption.IGNORE_CASE)
-    private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
+    private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|transaction successful|payment completed|money sent|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
     private val balanceTail = Regex("\\b(?:av[al]?l?\\.?|available|closing|remaining|ledger|current|updated)\\s+(?:credit\\s+)?(?:bal(?:ance)?|limit)\\b|\\b(?:balance|limit)\\s*(?:is|:)\\s*(?:inr|rs\\.?|₹)", RegexOption.IGNORE_CASE)
 
     fun candidate(sender: String, body: String, sourceId: String, receivedAt: Long, approved: Set<String>): Evidence? {
@@ -46,12 +46,19 @@ object BankSms {
         }
         val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return null
         // Retain only a clearly delimited merchant, never account numbers, URL or UPI ID.
-        val merchant = if(type==Kind.PURCHASE) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
+        val merchant = if(type==Kind.PURCHASE || type==Kind.UNKNOWN && draft.status==Status.SETTLED && PaymentDetails.parse(primary,TimeOrigin.SMS).outgoing) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
             .find(primary)?.groupValues?.get(1)?.trim()?.takeUnless {
                 Regex("(?i)\\b(?:card|account|otp|pin|balance|bank)\\b|\\d{6,}|@|https?").containsMatchIn(it)
             } else null
+        val recipient=if(merchant==null && Regex("""(?i)\bUPI\b""").containsMatchIn(primary) &&
+            PaymentDetails.parse(primary,TimeOrigin.SMS).outgoing)
+            Regex("""(?i)\b(?:paid to|sent to|to)\s+([a-z][a-z0-9 &.'_-]{1,60}?)(?=\s+(?:on|ref(?:erence)?|UPI|VPA|via|avl|available)\b|[,.]\s|\.$|$)""").find(primary)?.groupValues?.get(1)?.trim()
+                ?.takeUnless{Regex("""(?i)\b(?:your|own|account|card|bank|otp|pin|balance|from)\b|\d{6,}|@|https?""").containsMatchIn(it)}
+            else null
+        val printed=ReceiptTimes.paymentTime(primary,receivedAt)
+        val metadata=PaymentDetails.parse(primary,if(printed!=null)TimeOrigin.PAYMENT else TimeOrigin.SMS)
         return Evidence(Source.SMS, sourceId, type, minor, draft.currency,
-            party = merchant ?: "Alert from $normalizedSender", epochMillis = receivedAt, status = draft.status, reference = PaymentReference.extract(primary),
-            category = when (type) { Kind.TOLL -> "Tolls"; Kind.FEE -> "Fees"; else -> "Other" })
+            party = merchant ?: recipient ?: "Alert from $normalizedSender", epochMillis = printed ?: receivedAt, status = draft.status, reference = PaymentReference.extract(primary),
+            category = when (type) { Kind.TOLL -> "Tolls"; Kind.FEE -> "Fees"; else -> "Other" }, payment=metadata)
     }
 }
