@@ -44,7 +44,7 @@ class BulkUpgradeTest {
     @Test fun categoryLearningRequiresConsistentManualDecision() {
         val a=Ledger.ingest(Snapshot(),payment("a",source=Source.MANUAL,category="Food")).snapshot
         assertEquals("Food",MerchantLearning.apply(a,payment("b"," CAFE ")).category)
-        assertEquals("Other",MerchantLearning.apply(a,payment("b","Another Cafe")).category)
+        assertEquals("Coffee",MerchantLearning.apply(a,payment("b","Another Cafe")).category)
         assertEquals("Other",MerchantLearning.apply(a,payment("b").copy(kind=Kind.UNKNOWN)).category)
         val conflict=Ledger.ingest(a,payment("c",source=Source.MANUAL,time=now+3*86_400_000L,category="Shopping")).snapshot
         assertEquals("Other",MerchantLearning.apply(conflict,payment("d")).category)

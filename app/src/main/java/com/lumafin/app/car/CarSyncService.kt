@@ -111,9 +111,12 @@ class CarSyncService:Service(){
                     }
                     val link=CarLinkTransport();transport=link
                     var connectionStarted=0L
+                    var socketConnected=false
                     try{
                         if(stopping)break
                         val socket=link.connect(this,peer,retry.remaining(SystemClock.elapsedRealtime()))
+                        socketConnected=true
+                        update(current.copy(detail="Bluetooth connected · verifying LumaOS code"))
                         val input=DataInputStream(socket.inputStream);val output=DataOutputStream(socket.outputStream)
                         link.deadline(10000){CarLinkProtocol.write(output,CarLinkProtocol.Hello(code));require(CarLinkProtocol.read(input)==CarLinkProtocol.Ready)}
                         if(stopping)break
@@ -160,7 +163,7 @@ class CarSyncService:Service(){
                         retry.lost(now);accumulator?.breakContinuity()
                         finalDetail=if(retry.authorized)"Recovery window expired · start sync again" else "Pairing window expired · check LumaOS and pairing code"
                         update(current.copy(connected=false,obd=null,fuelSent=null,fuelTotal=null,connectionFailures=current.connectionFailures+1,
-                            detail=if(retry.authorized)"Connection lost · reconnecting to selected LumaOS" else "Waiting for LumaOS pairing window"))
+                            detail=if(retry.authorized)"Connection lost · reconnecting to selected LumaOS" else if(socketConnected)"Handshake failed · check code and compatible LumaOS build" else "Cannot reach LumaOS listener · start Vehicle sync on paired head unit"))
                     }finally{link.close();if(transport===link)transport=null}
                     if(!stopping)waitRetry()
                 }

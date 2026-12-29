@@ -19,7 +19,7 @@ object PaymentDetails {
     val knownPaymentApps = mapOf("net.one97.paytm" to "Paytm","com.phonepe.app" to "PhonePe","com.google.android.apps.nbu.paisa.user" to "Google Pay","in.org.npci.upiapp" to "BHIM","com.cred.club" to "CRED")
     private val cardSuffix = Regex("""(?i)\bcard\s*(?:(?:ending(?:\s+in)?|last\s*(?:four|4)\s*digits)\s*[:–-]?\s*|(?:no\.?|number)?\s*[:–-]?\s*[xX*•●]{1,12}\s*)([0-9]{2,4})(?![0-9A-Za-z])""")
     private val cardIssuer = Regex("""(?i)\b(HDFC|ICICI|SBI|Axis|Kotak|IDFC(?: First)?|IndusInd|YES|RBL|Federal|Bank of Baroda|American Express)\s*(?:Bank\s*)?(RuPay|Visa|Mastercard|Amex)?\s*(?:credit|debit)?\s*card\b""")
-    private val outgoing = Regex("""(?i)\b(?:debited|spent|paid|deducted|charged|money sent|sent successfully|payment successful|transaction successful|purchased)\b""")
+    private val outgoing = Regex("""(?i)\b(?:debited|spent|paid|deducted|charged|money sent|sent successfully|payment successful|transaction successful|txn successful|payment completed|transaction completed|purchased)\b""")
     private val incomingOrUncertain = Regex("""(?i)\b(?:credited|received from|payment received|money received|refund(?:ed)?|revers(?:ed|al)|self transfer|own.account|cash withdrawal|repayment|recharge|top.?up|card bill|loan|deposit|failed|pending|processing|declined|cancelled|canceled|otp|amount due|collect request|request money)\b""")
     fun parse(text:String, origin:TimeOrigin, sourcePackage:String?=null):PaymentMetadata {
         val appCandidates = listOf("Paytm" to Regex("""(?im)^\s*pay\s*tm\s*$|\b(?:via|using|on)\s+Paytm\b"""),

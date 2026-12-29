@@ -88,7 +88,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     }
     if(state.running&&!state.connected)Text("The session can retry the same paired head unit; missing OBD samples are not counted.",style=MaterialTheme.typography.bodySmall)
     if(!state.running){
-        Text("Park first. In LumaOS, open Vehicle → Vehicle hub → LumaFIN, select this phone and start sync. Choose the paired head unit below and enter its code.")
+        Text("Park first. In LumaOS, open Vehicle → LumaFIN car sync, select this phone and start sync. Choose the paired head unit below and enter its code.")
         Text("Read-only OBD is available without sharing spending. Opt in below to sync the latest 200 confirmed INR fuel purchases, net of linked refunds. No SMS, account, merchant or other spending data is transmitted.")
         Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
             Checkbox(checked=shareFuel,onCheckedChange={shareFuel=it})

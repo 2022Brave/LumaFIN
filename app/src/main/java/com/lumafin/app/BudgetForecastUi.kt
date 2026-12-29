@@ -21,7 +21,7 @@ import java.time.format.DateTimeFormatter
 @Composable internal fun MonthlyBudgetPanel(s:Snapshot,currency:String,today:LocalDate,save:(String,Long?)->Boolean){
     val progress=remember(s,currency,today){MonthlyBudgets.progress(s,currency,today)}
     var editing by remember(currency){mutableStateOf(false)}
-    val categories=remember(s,currency){ (listOf("Food","Fuel","Tolls","Parking","Stay","Shopping","Transport","Subscriptions","Fees","Other")+
+    val categories=remember(s,currency){ (listOf("Chai","Coffee","Groceries","Health","Food","Fuel","Tolls","Parking","Stay","Shopping","Transport","Subscriptions","Fees","Other")+
         s.entries.filter{it.canonical.currency==currency&&it.canonical.kind.expense}.map{it.canonical.category}+
         progress.map{it.budget.category}).filter{it.isNotBlank()}.distinct().sorted()}
     var category by remember(currency){mutableStateOf(categories.first())}

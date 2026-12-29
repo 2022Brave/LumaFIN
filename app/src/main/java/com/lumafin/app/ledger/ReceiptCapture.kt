@@ -39,14 +39,14 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
     }
 }
 object ReceiptTimes {
-    private const val label = "(?:paid at|payment time|transaction time|paid on|payment date and time|transaction date and time)"
+    private const val label = "(?:paid at|payment time|transaction time|paid on|payment date (?:and|&) time|transaction date (?:and|&) time|payment date|transaction date)"
     private const val time = "(\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:AM|PM)?)"
-    private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+[A-Za-z]{3,9}\\s+\\d{4}|\\d{1,2}/\\d{1,2}/\\d{4})"
+    private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[ -][A-Za-z]{3,9}[ -]\\d{4}|\\d{1,2}/\\d{1,2}/\\d{4})"
     private val timeFirst = Regex("(?i)\\b$label\\s*:?\\s*$time\\s*[,–-]?\\s*$date(?![0-9])")
     private val dateFirst = Regex("(?i)\\b$label\\s*:?\\s*$date\\s*(?:[,–]|at)?\\s*$time(?![0-9:])")
     fun paymentTime(text: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
         fun parse(rawDate:String,rawTime:String):Long?=runCatching{
-            val cleanDate=rawDate.replace(Regex("\\s+")," ")
+            val cleanDate=rawDate.replace(Regex("\\s+")," ").let{if(it.any(Char::isLetter))it.replace('-',' ') else it}
             val cleanTime=rawTime.trim().replace(Regex("\\s+")," ").uppercase(Locale.ENGLISH).replace(Regex("(?<=\\d)(AM|PM)$")){" "+it.value}
             val dateFormat=when {
                 cleanDate.matches(Regex("\\d{4}-.*"))->"uuuu-MM-dd"
@@ -61,7 +61,7 @@ object ReceiptTimes {
             val timeFormat=(if(cleanTime.endsWith("AM")||cleanTime.endsWith("PM"))"h" else "H")+
                 (if(cleanTime.count{it==':'}==2)":mm:ss" else ":mm")+
                 (if(cleanTime.endsWith("AM")||cleanTime.endsWith("PM"))" a" else "")
-            fun strict(pattern:String)=DateTimeFormatter.ofPattern(pattern,Locale.ENGLISH).withResolverStyle(java.time.format.ResolverStyle.STRICT)
+            fun strict(pattern:String)=java.time.format.DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern(pattern).toFormatter(Locale.ENGLISH).withResolverStyle(java.time.format.ResolverStyle.STRICT)
             val local=LocalDateTime.of(LocalDate.parse(cleanDate,strict(dateFormat)),LocalTime.parse(cleanTime,strict(timeFormat)))
             // Refuse nonexistent or ambiguous local times (DST).
             val offset=zone.rules.getValidOffsets(local).singleOrNull()?:error("Ambiguous local time")

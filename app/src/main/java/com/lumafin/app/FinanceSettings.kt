@@ -61,13 +61,16 @@ import com.lumafin.app.update.UpdateEntry
             if(enabled && !ReceiptLocation.allowed(activity)) TextButton(onClick={activity.enableReceiptLocation(true)}) { Text("Grant location permission") }
         }
     }
+    EveningSortSettings(activity,revision)
+    FrameBenchmarkSettings(activity)
     Card(colors=CardDefaults.cardColors(containerColor=surface)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("App updates",style=MaterialTheme.typography.titleLarge)
-            Text("Installed v0.14.0",color=muted)
+            Text("Installed v0.15.0",color=muted)
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.15.0 — Merchant learning, private evening reminders, improved payment recognition, a live frame-time benchmark and CarLink pairing diagnostics.",color=muted)
             Text("v0.14.0 — Dark receipt recognition, payment metadata, one-tap evening sorting, foreground share-location capture and more expressive transitions.",color=muted)
             Text("v0.13.0 — Recognition, independent category forecasts, CarLink diagnostics and adaptive refresh.",color=muted)
             Text("v0.12.0 — Import up to ten receipts at once, real document-level progress and independent save, match, duplicate, review and failure outcomes.",color=muted)
@@ -91,4 +94,30 @@ import com.lumafin.app.update.UpdateEntry
     ProtectionSettings(activity)
     Text("Privacy & storage",style=MaterialTheme.typography.titleLarge)
     Text("Transaction data and original receipt files are encrypted on this device. SMS bodies are not retained. Location is optional; no financial data is sent during update checks.",color=muted)
+}
+
+
+@Composable private fun EveningSortSettings(activity:MainActivity,revision:Int){
+    val reminder=com.lumafin.app.notifications.SortReminders
+    val enabled=remember(revision){reminder.enabled(activity)}
+    val hour=remember(revision){reminder.hour(activity)}
+    val minute=remember(revision){reminder.minute(activity)}
+    Panel {
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                Text("Evening expense sorting",style=MaterialTheme.typography.titleLarge)
+                Text("Private reminder only when payments need sorting.",color=muted,style=MaterialTheme.typography.bodySmall)
+            }
+            Switch(enabled,{activity.configureSortReminder(it,hour,minute)})
+        }
+        if(enabled){
+            val times=(18..23).flatMap{h->listOf(h*60,h*60+30)}
+            Choice("Reminder time",(times+hour*60+minute).distinct().sorted(),hour*60+minute,
+                {v->java.time.LocalTime.of(v/60,v%60).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))}){
+                activity.configureSortReminder(true,it/60,it%60)
+            }
+            Text("Local time · Android may delay delivery to save battery.",color=muted,style=MaterialTheme.typography.bodySmall)
+            if(!reminder.permitted(activity))TextButton(onClick={activity.configureSortReminder(true,hour,minute)}){Text("Allow notifications")}
+        }
+    }
 }
