@@ -21,6 +21,7 @@ import com.lumafin.app.Glyph
 import com.lumafin.app.lime
 import com.lumafin.app.cyan
 import com.lumafin.app.muted
+import com.lumafin.app.copyDiagnostic
 import com.lumafin.app.ledger.RecordedCarTrip
 import com.lumafin.app.ledger.Snapshot
 import com.lumafin.app.ledger.Ledger
@@ -66,6 +67,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     var tagExpanded by remember{mutableStateOf(false)}
     val tags=remember(snapshot){(snapshot.entries.map{it.canonical.trip}+snapshot.budgets.map{it.trip}).filter{it.isNotBlank()}.distinct().sorted()}
     var message by remember{mutableStateOf("")}
+    var diagnosticCopied by remember{mutableStateOf(false)}
     val peers=remember(revision){CarPeers.list(context)}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->revision++;message=if(granted)"" else "Nearby devices permission denied."}
     val trips by produceState<List<RecordedCarTrip>>(emptyList(),state.savedRevision){
@@ -85,6 +87,26 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
         Text(if(health.scannerConnected)"Scanner: ${health.freshCount}/${health.supportedCount} fresh supported readings" else "No fresh connected scanner reading",style=MaterialTheme.typography.bodySmall)
         Text("Measured speed: "+(if(health.speedFresh)"available" else "unavailable"),style=MaterialTheme.typography.bodySmall)
         Text("Measured fuel rate: "+(if(health.fuelRateFresh)"available" else "unavailable"),style=MaterialTheme.typography.bodySmall)
+    }
+    // Field validation separates protocol presence from physical sensor coverage.
+    if(state.authenticatedConnections>0 || state.connectionFailures>0 || state.running){
+        Text("Parked validation",style=MaterialTheme.typography.titleMedium)
+        Text("Pairing: "+(if(state.authenticatedConnections>0)"observed" else "not yet observed"),color=muted)
+        Text("Live OBD replies: "+(if(state.validReplies>=3&&health.freshReply)"observed" else "await fresh replies"),color=muted)
+        Text("Reconnect: "+(if(state.authenticatedConnections>1)"observed" else "not yet tested"),color=muted)
+        Text("Fuel rate: "+(if(health.fuelRateFresh)"available" else "not available; mileage must remain unknown without it"),color=muted)
+        TextButton(onClick={
+            diagnosticCopied=copyDiagnostic(context,"LumaFIN CarLink report",buildString{
+                appendLine("LumaFIN v0.18.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
+                appendLine("Device ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
+                appendLine("Authenticated connections: ${state.authenticatedConnections}; replies: ${state.validReplies}; failed attempts: ${state.connectionFailures}")
+                appendLine("Connected: ${state.connected}; fresh reply: ${health.freshReply}; scanner: ${health.scannerConnected}")
+                appendLine("Fresh PIDs: ${health.freshCount}/${health.supportedCount}; speed: ${health.speedFresh}; fuel rate: ${health.fuelRateFresh}")
+                appendLine("Last round trip: ${state.roundTripMs} ms; fuel-sync acknowledgement: ${state.fuelSent!=null}")
+                appendLine("Observed reconnect: ${state.authenticatedConnections>1}; trip saved this session: ${state.savedRevision>0}")
+                appendLine("No peer names, pairing codes, account details, fuel amounts, sensor values or coordinates included.")
+            })
+        }){Text(if(diagnosticCopied)"Validation report copied" else "Copy parked validation report")}
     }
     if(state.running&&!state.connected)Text("The session can retry the same paired head unit; missing OBD samples are not counted.",style=MaterialTheme.typography.bodySmall)
     if(!state.running){

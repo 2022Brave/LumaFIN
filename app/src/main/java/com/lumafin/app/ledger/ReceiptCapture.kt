@@ -34,7 +34,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
         val metadata=PaymentDetails.parse(text,if(paymentAt!=null)TimeOrigin.PAYMENT else TimeOrigin.SHARED)
         // Refunds need an original purchase, and generic transfers cannot be inferred.
         return Evidence(source, fingerprint, kind, minor, parsed.currency, hint.merchant.ifBlank { "Shared receipt" },
-            epochMillis = paymentAt ?: capturedAt, status = status, reference = PaymentReference.extract(text), category = if(kind.expense) hint.category else "Other",
+            epochMillis = paymentAt ?: capturedAt, status = status, reference = PaymentReference.extract(text), account=PaymentDetails.accountSuffix(text), category = if(kind.expense) hint.category else "Other",
             fuelPurchasedMillilitres = if(kind.expense && hint.category == "Fuel") runCatching { ReceiptDetails.millilitres(hint.fuelLitres) }.getOrNull() else null, payment=metadata)
     }
 }
@@ -44,6 +44,14 @@ object ReceiptTimes {
     private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[ -][A-Za-z]{3,9}[ -]\\d{4}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4})"
     private val timeFirst = Regex("(?i)\\b$label[ \\t]*:?[ \\t]*$time[ \\t]*[,–-]?[ \\t]*$date(?![0-9])")
     private val dateFirst = Regex("(?i)\\b$label[ \\t]*:?[ \\t]*$date[ \\t]*(?:[,–]|at)?[ \\t]*$time(?![0-9:])")
+    fun bankAlertTime(text:String,capturedAt:Long,zone:ZoneId=ZoneId.systemDefault()):Long? {
+        if(!Regex("""(?i)\b(?:debited|credited|spent|paid|used|charged|withdrawn)\b""").containsMatchIn(text))return null
+        val pair=Regex("(?i)\\bon[ \\t]+$date[ \\t]+(?:at[ \\t]+)?$time(?![0-9:])")
+        val pairs=pair.findAll(text).map{"Transaction date: ${it.groupValues[1]} ${it.groupValues[2]}"}.distinct().toList()
+        if(pairs.size!=1)return null
+        // Preserve explicit currency for ambiguous numeric date interpretation.
+        return paymentTime(pairs.single()+"\n"+if(Regex("""(?i)₹|\bINR\b|\bRs\.?""").containsMatchIn(text))"INR" else "",capturedAt,zone)
+    }
     fun paymentTime(text: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
         fun parse(rawDate:String,rawTime:String):Long?=runCatching{
             val cleanDate=rawDate.replace(Regex("\\s+")," ").let{if(it.any(Char::isLetter))it.replace('-',' ') else if(it.matches(Regex("\\d{1,2}-.*")))it.replace('-','/') else it}

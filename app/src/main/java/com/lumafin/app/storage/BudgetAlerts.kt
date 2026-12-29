@@ -10,11 +10,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import com.lumafin.app.MainActivity
+import com.lumafin.app.FinancialPreferences
 import com.lumafin.app.ledger.MonthlyBudgets
 import com.lumafin.app.ledger.ReceiptParser
 import com.lumafin.app.ledger.Snapshot
 import java.time.LocalDate
-import java.time.YearMonth
 
 object BudgetAlerts {
     private const val CHANNEL="category-budgets"
@@ -28,25 +28,27 @@ object BudgetAlerts {
         val manager=context.getSystemService(NotificationManager::class.java)?:return
         if(!manager.areNotificationsEnabled())return
         val today=LocalDate.now()
-        val month=YearMonth.from(today).toString()
+        val cycle=FinancialPreferences.recurringCycle(context)
+        val month=cycle.key(today)
         val prefs=prefs(context)
         val sent=prefs.getStringSet("sent:$month",emptySet()).orEmpty().toMutableSet()
-        val crossed=MonthlyBudgets.crossings(before,after,today).filter { p ->
+        if(!cycle.isSalary)sent.addAll(prefs.getStringSet("sent:${java.time.YearMonth.from(today)}",emptySet()).orEmpty())
+        val crossed=MonthlyBudgets.crossings(before,after,today,cycle=cycle).filter { p ->
             val key=ReceiptParser.fingerprint(("${p.budget.currency}:${p.budget.category}:${p.level}").toByteArray())
             if(key in sent) false else { sent.add(key); true }
         }
         if(crossed.isEmpty())return
-        manager.createNotificationChannel(NotificationChannel(CHANNEL,"Monthly spending alerts",NotificationManager.IMPORTANCE_DEFAULT).apply {
+        manager.createNotificationChannel(NotificationChannel(CHANNEL,"Recurring spending alerts",NotificationManager.IMPORTANCE_DEFAULT).apply {
             lockscreenVisibility=Notification.VISIBILITY_PRIVATE
         })
         val open=PendingIntent.getActivity(context,705,Intent(context,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         // Never expose the category, spend or financial amount on the system lock screen.
         val notification=Notification.Builder(context,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("LumaFIN budget alert").setContentText("A monthly spending limit needs attention. Open LumaFIN to review.")
+            .setContentTitle("LumaFIN budget alert").setContentText("A recurring spending limit needs attention. Open LumaFIN to review.")
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
         manager.notify(705,notification)
         val editor=prefs.edit().putStringSet("sent:$month",sent)
-        prefs.all.keys.filter { it.startsWith("sent:") && it!="sent:$month" }.forEach { editor.remove(it) }
+        prefs.all.keys.filter { it.startsWith("sent:") && it!="sent:$month" }.sortedDescending().drop(12).forEach { editor.remove(it) }
         editor.apply()
     }
 }

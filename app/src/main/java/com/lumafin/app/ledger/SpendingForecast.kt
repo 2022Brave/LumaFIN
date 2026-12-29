@@ -3,7 +3,6 @@ package com.lumafin.app.ledger
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 
 data class Forecast(val recorded:Long,val expected:Long,val low:Long,val high:Long,val remainingDays:Int,val historicalMonths:Int)
@@ -14,25 +13,29 @@ data class ForecastBreakdown(val overall:Forecast,val categories:List<CategoryFo
  * history, not proportional slices of the overall forecast. No extrapolation
  * for sparse history; ranges are observed pace scenarios, not probabilities. */
 object SpendingForecast {
-    fun estimate(s:Snapshot,currency:String,today:LocalDate,zone:ZoneId=ZoneId.systemDefault()):Forecast?=
-        breakdown(s,currency,today,zone)?.overall
+    fun estimate(s:Snapshot,currency:String,today:LocalDate,zone:ZoneId=ZoneId.systemDefault(),cycle:RecurringCycle=RecurringCycle()):Forecast?=
+        breakdown(s,currency,today,zone,cycle)?.overall
 
-    fun breakdown(s:Snapshot,currency:String,today:LocalDate,zone:ZoneId=ZoneId.systemDefault()):ForecastBreakdown?=runCatching {
-        val month=YearMonth.from(today)
-        val elapsed=today.dayOfMonth
-        val remaining=month.lengthOfMonth()-elapsed
+    fun breakdown(s:Snapshot,currency:String,today:LocalDate,zone:ZoneId=ZoneId.systemDefault(),cycle:RecurringCycle=RecurringCycle()):ForecastBreakdown?=runCatching {
+        val range=cycle.containing(today)
+        val elapsed=cycle.elapsed(today).days.toInt()
+        val length=range.days.toInt()
+        val remaining=length-elapsed
         if(elapsed<7 || remaining==0)return null
-        val current=Insights.report(s,currency,null,Period.THIS_MONTH,today,zone)
+        val current=Insights.report(s,currency,null,Period.CUSTOM,today,zone,custom=cycle.elapsed(today))
         if(current.totals.count<4 || current.spendingDays<3 || current.totals.net<=0)return null
-        val historical=(1L..3L).map { back ->
-            val m=month.minusMonths(back)
-            val r=Insights.report(s,currency,null,Period.THIS_MONTH,m.atEndOfMonth(),zone)
+        var prior=range
+        val historical=(1..3).map {
+            prior=cycle.previous(prior)
+            val r=Insights.report(s,currency,null,Period.CUSTOM,prior.end,zone,custom=prior)
+            // Require actual observed spending near both ends of each previous period,
+            // measured relative to its start (not calendar day-of-month).
             if(r.totals.count<8||r.spendingDays<6||r.totals.net<=0||
-                r.recentDays.none{it.day.dayOfMonth<=10&&it.minor>0}||
-                r.recentDays.none{it.day.dayOfMonth>=21&&it.minor>0})return null
-            m.lengthOfMonth() to r
+                r.recentDays.none{it.day<=prior.start.plusDays(9)&&it.minor>0}||
+                r.recentDays.none{it.day>=prior.start.plusDays(20)&&it.minor>0})return null
+            prior.days.toInt() to r
         }
-        val weight=BigDecimal.valueOf(elapsed.toLong()).divide(BigDecimal.valueOf(month.lengthOfMonth().toLong()),12,RoundingMode.HALF_UP)
+        val weight=BigDecimal.valueOf(elapsed.toLong()).divide(BigDecimal.valueOf(length.toLong()),12,RoundingMode.HALF_UP)
         fun rate(total:Long,days:Int)=BigDecimal.valueOf(total).divide(BigDecimal.valueOf(days.toLong()),12,RoundingMode.HALF_UP)
         fun project(recorded:Long,past:List<Pair<Int,Long>>):Forecast{
             val rates=past.map{(days,net)->rate(net,days)}.sorted()

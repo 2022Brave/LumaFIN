@@ -28,17 +28,17 @@ object MonthlyBudgets {
         val budget=amount?.let{CategoryBudget(category,currency,it)}
         return s.copy(categoryBudgets=s.categoryBudgets.filterNot { it.category==category && it.currency==currency }+listOfNotNull(budget))
     }
-    fun progress(s:Snapshot,currency:String,today:LocalDate,zone:ZoneId=ZoneId.systemDefault()):List<BudgetProgress> {
-        val categories=Insights.report(s,currency,null,Period.THIS_MONTH,today,zone).categories.associate { it.label to it.minor }
+    fun progress(s:Snapshot,currency:String,today:LocalDate,zone:ZoneId=ZoneId.systemDefault(),cycle:RecurringCycle=RecurringCycle()):List<BudgetProgress> {
+        val categories=Insights.report(s,currency,null,Period.CUSTOM,today,zone,custom=cycle.elapsed(today)).categories.associate { it.label to it.minor }
         return s.categoryBudgets.filter { it.currency==currency }.map{BudgetProgress(it,categories[it.category]?:0L)}
             .sortedWith(compareByDescending<BudgetProgress>{it.level}.thenBy { it.budget.category })
     }
     /** Compare only confirmed net spending within the same month and currency.
      * Card settlements, transfers, failed/pending payments and linked adjustments
      * use the same accounting rules as the dashboard. */
-    fun crossings(before:Snapshot,after:Snapshot,today:LocalDate,zone:ZoneId=ZoneId.systemDefault()):List<BudgetProgress> =
+    fun crossings(before:Snapshot,after:Snapshot,today:LocalDate,zone:ZoneId=ZoneId.systemDefault(),cycle:RecurringCycle=RecurringCycle()):List<BudgetProgress> =
         after.categoryBudgets.map { it.currency }.distinct().flatMap { currency ->
-            val previous=progress(before,currency,today,zone).associateBy{it.budget.category}
-            progress(after,currency,today,zone).filter{it.level> (previous[it.budget.category]?.level?:0)}
+            val previous=progress(before,currency,today,zone,cycle).associateBy{it.budget.category}
+            progress(after,currency,today,zone,cycle).filter{it.level> (previous[it.budget.category]?.level?:0)}
         }
 }

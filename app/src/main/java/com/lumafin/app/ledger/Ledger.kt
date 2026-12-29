@@ -246,7 +246,7 @@ object Ledger {
                 if(savedReview.reason.startsWith("Payment alert:") && savedReview.candidates.isEmpty() &&
                     old.kind==e.kind && old.minor==e.minor && old.currency==e.currency && old.status==e.status &&
                     (old.reference.isBlank()||old.reference==e.reference)){
-                    val enriched=old.copy(payment=old.payment.merge(e.payment),
+                    val enriched=old.copy(payment=old.payment.merge(e.payment),account=old.account.ifBlank{e.account},
                         epochMillis=if(e.payment.timeOrigin==TimeOrigin.PAYMENT)e.epochMillis else old.epochMillis,
                         reference=old.reference.ifBlank{e.reference},
                         party=if(MerchantLearning.generic(old.party))e.party else old.party)
