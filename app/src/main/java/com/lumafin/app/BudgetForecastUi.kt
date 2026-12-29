@@ -77,12 +77,27 @@ import java.time.format.DateTimeFormatter
 @Composable internal fun ForecastPanel(s:Snapshot,currency:String,today:LocalDate,cycle:RecurringCycle=RecurringCycle()){
     val breakdown=remember(s,currency,today,cycle){SpendingForecast.breakdown(s,currency,today,cycle=cycle)}
     val forecast=breakdown?.overall
+    val preview=remember(s,currency,today,cycle,forecast){if(forecast==null)SpendingForecast.pacePreview(s,currency,today,cycle=cycle) else null}
     var expanded by remember(currency){mutableStateOf(false)}
     Panel{
         Text(if(cycle.isSalary)"Salary-cycle projection" else "Month-end projection",style=MaterialTheme.typography.titleLarge)
         Text(cycle.containing(today).displayRange(),color=muted,style=MaterialTheme.typography.labelMedium)
         if(forecast==null){
-            Text("Not enough recorded spending history for a useful projection. Requires three prior complete cycles with regular spending and at least seven elapsed days this cycle.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Text("Historical projection needs three observed complete cycles and at least seven elapsed days.",color=muted,style=MaterialTheme.typography.bodySmall)
+            if(preview!=null){
+                HorizontalDivider()
+                Text("Current-pace scenarios · provisional",style=MaterialTheme.typography.titleMedium)
+                Text("Recorded "+money(preview.recorded,currency)+" · ${preview.remainingDays} days left",color=muted)
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text("Whole-cycle daily pace",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                    Text(money(preview.currentPace,currency),color=lime)
+                }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text("Latest seven-day pace",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                    Text(money(preview.recentPace,currency),color=cyan)
+                }
+                Text("Illustrative end totals if recorded pace continued. Not a reliable prediction; missing transactions can change either scenario.",color=muted,style=MaterialTheme.typography.bodySmall)
+            }
         }else{
             Text("Estimated net spending",color=muted,style=MaterialTheme.typography.labelLarge)
             FinAmount(money(forecast.expected,currency),MaterialTheme.typography.headlineMedium,lime)
@@ -98,7 +113,7 @@ import java.time.format.DateTimeFormatter
                 Box(Modifier.offset(x=(maxWidth-14.dp)*marker).size(14.dp).background(lime,RoundedCornerShape(5.dp)))
             }
             Text("So far: "+money(forecast.recorded,currency)+" · ${forecast.remainingDays} days remaining.",color=muted,style=MaterialTheme.typography.bodySmall)
-            Text("Estimate uses three complete recorded cycles and this cycle's pace. The range shows pace scenarios, not a confidence interval. Missing payments can change the result.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Text("Estimate combines spending in the equivalent remaining part of three prior cycles with this cycle’s daily pace. The range shows scenarios, not a confidence interval. Missing payments can change the result.",color=muted,style=MaterialTheme.typography.bodySmall)
             if(breakdown!=null&&(breakdown.categories.isNotEmpty()||breakdown.missingBudgetHistory.isNotEmpty())){
                 HorizontalDivider()
                 Row(verticalAlignment=Alignment.CenterVertically){
@@ -120,6 +135,9 @@ import java.time.format.DateTimeFormatter
                                 FinProgress((projected.toDouble()/limit).toFloat(),tint)
                                 Text(if(projected>limit)"Projected over limit by "+money(projected-limit,currency)
                                     else "Projected within "+money(limit,currency)+" limit",color=tint,style=MaterialTheme.typography.bodySmall)
+                                SpendingForecast.budgetHeadroomPerDay(limit,row.forecast.recorded,row.forecast.remainingDays)?.let{headroom->
+                                    Text("Remaining limit per day: "+money(headroom,currency),color=muted,style=MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                         if(breakdown.missingBudgetHistory.isNotEmpty())Text("Not enough category history: "+breakdown.missingBudgetHistory.joinToString(),color=muted,style=MaterialTheme.typography.bodySmall)

@@ -83,15 +83,16 @@ import java.time.LocalDate
         FeedbackSettings(activity)
         FrameBenchmarkSettings(activity)
     }
-    SettingsGroup("App updates","Installed v0.19.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+    SettingsGroup("App updates","Installed v0.20.0 · signed updates",expanded=="updates",{toggle("updates")}) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
-            Text("v0.19.0 — Clearer SMS scan ranges, capture reconciliation, compact sorting and settings, improved recognition and directional motion.",color=muted)
+            Text("v0.20.0 — Improved local merchant learning, remaining-cycle spending forecasts and provisional pace scenarios, smoother review calculations and expanded CarLink and display validation reports.",color=muted)
             var older by rememberSaveable{mutableStateOf(false)}
             TextButton(onClick={older=!older}){Text(if(older)"Hide older releases" else "Show older releases");FinChevron(older)}
             AnimatedVisibility(older){Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("v0.19.0 — Clearer SMS scan ranges, capture reconciliation, compact sorting and settings, improved recognition and directional motion.",color=muted)
             Text("v0.18.0 — Salary-cycle budgets, alerts, forecasts and scoped exports; predictive back, grouped payment types, stronger recognition and shareable device validation reports.",color=muted)
             Text("v0.17.0 — Salary-cycle and custom date reports, date-bounded SMS import, cautious settlement matching, compact settings, navigation and optional interaction feedback.",color=muted)
             Text("v0.16.0 — Editable merchant preferences, saved receipt recovery, capture health, stronger SMS handling and receipt time recognition.",color=muted)

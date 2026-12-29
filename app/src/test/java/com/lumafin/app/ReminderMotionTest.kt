@@ -23,4 +23,10 @@ class ReminderMotionTest {
         assertEquals(10.0,r.p95,0.001)
         assertNull(FrameAnalysis.report(emptyList(),0,120f,120f,false))
     }
+    @Test fun sustainedReportCarriesActualConditionsWithoutAssumingPanelFps(){
+        val r=FrameAnalysis.report(listOf(FrameSample(7_000_000,6_944_444),FrameSample(7_000_000,8_333_333)),
+            0,144f,120f,true,listOf(144f,120f),144f,false,45000,true,false)!!
+        assertEquals(1,r.missed);assertEquals(45000L,r.elapsedMs);assertTrue(r.powerSaverObserved)
+        assertFalse(r.severeThermalObserved);assertEquals(listOf(144f,120f),r.observedRates)
+    }
 }

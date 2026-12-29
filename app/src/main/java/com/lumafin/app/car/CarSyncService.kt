@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
 data class ClientCarState(val running:Boolean=false,val connected:Boolean=false,val detail:String="Not connected",
     val obd:ObdSnapshot?=null,val receivedAt:Long=0,val roundTripMs:Long=0,val fuelSent:Int?=null,val fuelTotal:Int?=null,
     val recording:Boolean=false,val trip:TripTotals?=null,val priceMinor:Long?=null,val savedRevision:Long=0,
-    val validReplies:Long=0,val authenticatedConnections:Int=0,val connectionFailures:Int=0)
+    val validReplies:Long=0,val authenticatedConnections:Int=0,val connectionFailures:Int=0,val sessionEvidence:CarSessionEvidence=CarSessionEvidence())
 internal sealed interface TripCommand{
     data class Start(val priceMinor:Long?,val label:String):TripCommand
     data object Finish:TripCommand
@@ -153,7 +153,9 @@ class CarSyncService:Service(){
                             }
                             accumulator?.observe(reply.obd,received,received-began)
                             if(accumulator?.snapshot(received)?.durationMs?.let{it>=604799000L}==true)finish(received)
-                            update(current.copy(obd=reply.obd,receivedAt=received,roundTripMs=received-began,validReplies=current.validReplies+1,trip=accumulator?.snapshot(received)?:current.trip))
+                            update(current.copy(obd=reply.obd,receivedAt=received,roundTripMs=received-began,validReplies=current.validReplies+1,
+                                sessionEvidence=current.sessionEvidence.observe(reply.obd,received,received-began,sent!=null&&reply.saved),
+                                trip=accumulator?.snapshot(received)?:current.trip))
                             Thread.sleep(1000)
                         }
                     }catch(_:Exception){

@@ -62,7 +62,7 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                         Text(when(suggestion.origin){CategoryOrigin.LEARNED->"Learned from your corrections";CategoryOrigin.PREFERENCE->"Your saved merchant preference";else->"Merchant name match"},color=muted,style=MaterialTheme.typography.labelMedium)
                     }
                     Text(if(item.review!=null) "Choose a category to confirm this was spending." else "Already counted · choose a category.",color=ivory,style=MaterialTheme.typography.bodySmall)
-                    if(MerchantLearning.canRemember(e.party)){
+                    if(MerchantLearning.learnable(e.party)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Checkbox(checked=rememberMerchant,onCheckedChange={rememberMerchant=it})
                             Column(Modifier.weight(1f)){

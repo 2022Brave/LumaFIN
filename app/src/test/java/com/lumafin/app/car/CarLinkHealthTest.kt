@@ -20,4 +20,21 @@ class CarLinkHealthTest{
         assertFalse(CarLinkHealth.inspect(true,obs,1000,1200,3001).freshReply)
         assertFalse(CarLinkHealth.inspect(false,obs,1000,1200,100).freshReply)
     }
+    @Test fun sessionEvidenceRetainsFreshCoverageAndDoesNotCountLatePids(){
+        val fresh=ObdSnapshot(true,false,setOf(0x0D,0x5E),listOf(CarReading(0x0D,0f,0),CarReading(0x5E,1f,0)))
+        val relay=fresh.copy(relayed=true)
+        val disconnected=ObdSnapshot(false,false,emptySet(),emptyList())
+        val report=CarSessionEvidence().observe(fresh,1000,100,false).observe(relay,2000,100,true)
+            .observe(fresh,3000,4000,false).observe(disconnected,4000,100,false)
+        assertEquals(3L,report.freshReplies)
+        assertEquals(2L,report.scannerReplies)
+        assertEquals(2L,report.speedReplies)
+        assertEquals(2L,report.fuelRateReplies)
+        assertEquals(1L,report.directScannerReplies)
+        assertEquals(1L,report.relayScannerReplies)
+        assertEquals(1L,report.delayedReplies)
+        assertEquals(2,report.maxFreshPids)
+        assertEquals(1L,report.fuelAcknowledgements)
+        assertEquals(4000L,report.maxRoundTripMs)
+    }
 }

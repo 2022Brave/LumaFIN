@@ -12,7 +12,7 @@ import com.lumafin.app.ledger.*
     var search by remember{mutableStateOf("")}
     val known=remember(snapshot){
         (snapshot.entries.map{it.canonical}+snapshot.reviews.map{it.evidence})
-            .filter{MerchantLearning.canRemember(it.party)&&(it.kind.expense||it.kind==Kind.UNKNOWN&&it.payment.outgoing)}
+            .filter{MerchantLearning.learnable(it.party)&&(it.kind.expense||it.kind==Kind.UNKNOWN&&it.payment.outgoing)}
             .map{MerchantLearning.merchantKey(it.party) to it.currency}
             .plus(snapshot.merchantPreferences.map{it.merchant to it.currency})
             .distinct().sortedBy{it.first}
@@ -25,8 +25,8 @@ import com.lumafin.app.ledger.*
     var category by remember(actual,saved){mutableStateOf(saved?.category?:ask)}
     Panel {
         Text("Merchant preferences",style=MaterialTheme.typography.titleLarge)
-        Text("${snapshot.merchantPreferences.size} saved · exact merchant and currency only",color=muted,style=MaterialTheme.typography.bodySmall)
-        Text("Assignments apply to future confirmed purchases needing a category. Ambiguous transfers still require confirmation.",color=muted,style=MaterialTheme.typography.bodySmall)
+        Text("${snapshot.merchantPreferences.size} saved · merchant and currency",color=muted,style=MaterialTheme.typography.bodySmall)
+        Text("Exact saved rules take priority. Matching typography variants and consistent corrections can guide new confirmed purchases. Ambiguous transfers still require confirmation.",color=muted,style=MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){Text(if(expanded)"Hide rules" else "Manage rules")}
         AnimatedVisibilityCompat(expanded){
             OutlinedTextField(search,{search=it.take(120)},label={Text("Find a merchant")},modifier=Modifier.fillMaxWidth(),singleLine=true)

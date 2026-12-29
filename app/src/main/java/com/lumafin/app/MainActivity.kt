@@ -544,7 +544,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
         if (shared != null) { draftText = null; correction = null; editingEntry = null; editingCapture = null; historyQuery = ""; historyFilter=HistoryFilter.ALL; recentReceipt=shared.fingerprint; navigate(Page.HISTORY); consume() }
     }
     LaunchedEffect(revision) {
-        runCatching { store.load() }.onSuccess { snapshot = it }
+        val before=snapshot
+        withContext(Dispatchers.IO){runCatching { store.load() }}.onSuccess { if(snapshot===before)snapshot = it }
             .onFailure { message = "Could not refresh secure ledger. Existing data has not been overwritten." }
     }
     fun persist(change: (Snapshot) -> Result): Boolean {
@@ -663,7 +664,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                             FinGlyph(Glyph.ADD,heroInk,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Expense")
                                         }
                                     }
-                                    val missingReceipts=remember(snapshot){Ledger.unresolvedReceipts(snapshot).size}
+                                    val missingReceipts=unresolvedReceiptCount
                                     if (snapshot.reviews.isNotEmpty() || sortableEntries>0 || missingReceipts>0 || snapshot.entries.any { it.canonical.status == Status.PENDING }) {
                                         Panel {
                                             val pending = snapshot.entries.count { it.canonical.status == Status.PENDING }
@@ -723,12 +724,12 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         })
                 }
                 Page.REVIEW -> {
-                    val unsorted=snapshot.reviews.filter(Ledger::readyToSort).sortedByDescending{it.evidence.epochMillis}
-                    val uncategorized=snapshot.entries.filter{Ledger.needsSorting(it.canonical)}.sortedByDescending{it.canonical.epochMillis}
-                    val conflicts=snapshot.reviews.filterNot(Ledger::readyToSort)
+                    val unsorted=remember(snapshot){snapshot.reviews.filter(Ledger::readyToSort).sortedByDescending{it.evidence.epochMillis}}
+                    val uncategorized=remember(snapshot){snapshot.entries.filter{Ledger.needsSorting(it.canonical)}.sortedByDescending{it.canonical.epochMillis}}
+                    val conflicts=remember(snapshot){snapshot.reviews.filterNot(Ledger::readyToSort)}
                     val missing=remember(snapshot){Ledger.unresolvedReceipts(snapshot).sortedByDescending{it.capturedAt}}
                     FinSection("Sort & review", "${unsorted.size+uncategorized.size} ready to sort · ${conflicts.size+missing.size} to verify", Glyph.REVIEW)
-                    val automatic=Ledger.autoCategoryCount(snapshot)
+                    val automatic=remember(snapshot){Ledger.autoCategoryCount(snapshot)}
                     if(automatic>0) Panel {
                         Text("$automatic confirmed purchases can be categorized automatically")
                         FinAction(onClick={persist{Ledger.categorizeExisting(it)}}){Text("Apply categories")}
