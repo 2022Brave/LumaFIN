@@ -27,8 +27,12 @@ import com.lumafin.app.notifications.PaymentNotifications
 import com.lumafin.app.update.UpdateEntry
 import com.lumafin.app.ledger.Snapshot
 import com.lumafin.app.ledger.Result
+import com.lumafin.app.ledger.Period
+import com.lumafin.app.ledger.DateRange
+import com.lumafin.app.ledger.ReportPeriods
+import java.time.LocalDate
 
-@Composable internal fun SettingsPanel(activity:MainActivity,revision:Int,palette:FinancePalette,select:(FinancePalette)->Unit,snapshot:Snapshot,changeRules:((Snapshot)->Result)->Boolean,openCapture:()->Unit) {
+@Composable internal fun SettingsPanel(activity:MainActivity,revision:Int,palette:FinancePalette,select:(FinancePalette)->Unit,snapshot:Snapshot,changeRules:((Snapshot)->Result)->Boolean,selectedPeriod:Period,selectedRange:DateRange,openCapture:()->Unit) {
     FinSection("Settings","Personalize LumaFIN",Glyph.SETTINGS)
     var expanded by rememberSaveable { mutableStateOf("") }
     fun toggle(id:String){expanded=if(expanded==id)"" else id}
@@ -79,15 +83,16 @@ import com.lumafin.app.ledger.Result
         FeedbackSettings(activity)
         FrameBenchmarkSettings(activity)
     }
-    SettingsGroup("App updates","Installed v0.17.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+    SettingsGroup("App updates","Installed v0.18.0 · signed updates",expanded=="updates",{toggle("updates")}) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
-            Text("v0.17.0 — Salary-cycle and custom date reports, date-bounded SMS import, cautious settlement matching, compact settings, navigation and optional interaction feedback.",color=muted)
+            Text("v0.18.0 — Salary-cycle budgets, alerts, forecasts and scoped exports; predictive back, grouped payment types, stronger recognition and shareable device validation reports.",color=muted)
             var older by rememberSaveable{mutableStateOf(false)}
             TextButton(onClick={older=!older}){Text(if(older)"Hide older releases" else "Show older releases");FinChevron(older)}
             AnimatedVisibility(older){Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("v0.17.0 — Salary-cycle and custom date reports, date-bounded SMS import, cautious settlement matching, compact settings, navigation and optional interaction feedback.",color=muted)
             Text("v0.16.0 — Editable merchant preferences, saved receipt recovery, capture health, stronger SMS handling and receipt time recognition.",color=muted)
             Text("v0.15.0 — Merchant learning, private evening reminders, improved payment recognition, a live frame-time benchmark and CarLink pairing diagnostics.",color=muted)
             Text("v0.14.0 — Dark receipt recognition, payment metadata, one-tap evening sorting, foreground share-location capture and more expressive transitions.",color=muted)
@@ -103,10 +108,14 @@ import com.lumafin.app.ledger.Result
         }
     }
     SettingsGroup("Reports","Export normalized transactions",expanded=="reports",{toggle("reports")}) {
-        Text("Export all normalized transactions to a location you choose. Reports are unencrypted files; no receipt images, account references or locations are included.",color=muted,style=MaterialTheme.typography.bodySmall)
+        var exportPeriod by remember{mutableStateOf(selectedPeriod)}
+        var exportCustom by remember{mutableStateOf(selectedRange)}
+        val range=ReportPeriods.range(exportPeriod,LocalDate.now(),activity.salaryDay,exportCustom)
+        ReportPeriodControls(exportPeriod,exportCustom,activity.salaryDay,{exportPeriod=it},{exportCustom=it})
+        Text("Export normalized transactions across all currencies for the selected dates. Linked refunds follow their original purchase; later refunds are labelled separately. Files are unencrypted and exclude receipt images, account references and locations.",color=muted,style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick={activity.chooseReport(false)},modifier=Modifier.weight(1f)) { Text("Export CSV") }
-            Button(onClick={activity.chooseReport(true)},modifier=Modifier.weight(1f)) { Text("Export PDF") }
+            OutlinedButton(onClick={activity.chooseReport(false,range)},modifier=Modifier.weight(1f)) { Text("Export CSV") }
+            Button(onClick={activity.chooseReport(true,range)},modifier=Modifier.weight(1f)) { Text("Export PDF") }
         }
         if(activity.exportStatus.isNotBlank()) Text(activity.exportStatus,color=cyan)
     }

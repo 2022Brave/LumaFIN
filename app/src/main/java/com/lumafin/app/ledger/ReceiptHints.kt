@@ -10,7 +10,7 @@ data class ReceiptHints(val merchant: String = "", val date: String = "", val ca
                         val fuelLitres: String = "")
 /** High-confidence suggestions only. All fields remain visibly editable and are never posted automatically. */
 object ReceiptDetails {
-    private val merchantLabel = Regex("(?i)^\\s*(?:merchant|seller|vendor|store name|outlet|station name|paid to|payee|merchant name)\\s*[:=]\\s*(.{2,100})$")
+    private val merchantLabel = Regex("(?i)^\\s*(?:merchant|seller|vendor|store name|outlet|station name|paid to|payee|merchant name|beneficiary name|recipient name)\\s*[:=]\\s*(.{2,100})$")
     fun explicitMerchant(text:String):Boolean =
         Regex("""(?im)^\s*(?:merchant(?: name)?|seller|vendor|store name|outlet|station name)\s*[:=]\s*\S""").containsMatchIn(text)
     private val dateLabel = Regex("(?i)^\\s*(?:invoice date|transaction date|payment date|sale date|date)\\s*[:=]?\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})(?:\\s.*)?$")

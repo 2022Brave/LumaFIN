@@ -48,6 +48,17 @@ object ReportPeriods {
     fun bounds(range:DateRange,zone:ZoneId=ZoneId.systemDefault()):Pair<Long,Long> =
         range.start.atStartOfDay(zone).toInstant().toEpochMilli() to range.end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 }
+/** A single recurring financial window for budgets, forecasts and alert deduplication.
+ * Null salaryDay retains the calendar-month behavior for existing installations. */
+data class RecurringCycle(val salaryDay:Int?=null){
+    init{require(salaryDay==null || salaryDay in 1..31)}
+    val isSalary get()=salaryDay!=null
+    fun containing(day:LocalDate):DateRange = salaryDay?.let{ReportPeriods.salary(day,it)}
+        ?: DateRange(day.withDayOfMonth(1),java.time.YearMonth.from(day).atEndOfMonth())
+    fun previous(range:DateRange)=containing(range.start.minusDays(1))
+    fun elapsed(day:LocalDate):DateRange=DateRange(containing(day).start,day)
+    fun key(day:LocalDate):String=containing(day).let{"${it.start}:${it.end}"}
+}
 data class Segment(val label: String, val minor: Long)
 data class TrendBucket(val from: LocalDate, val through: LocalDate, val minor: Long)
 data class DaySpend(val day: LocalDate, val minor: Long)

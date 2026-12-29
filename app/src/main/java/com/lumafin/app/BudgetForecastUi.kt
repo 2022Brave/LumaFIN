@@ -18,8 +18,8 @@ import com.lumafin.app.ledger.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-@Composable internal fun MonthlyBudgetPanel(s:Snapshot,currency:String,today:LocalDate,save:(String,Long?)->Boolean){
-    val progress=remember(s,currency,today){MonthlyBudgets.progress(s,currency,today)}
+@Composable internal fun MonthlyBudgetPanel(s:Snapshot,currency:String,today:LocalDate,cycle:RecurringCycle=RecurringCycle(),save:(String,Long?)->Boolean){
+    val progress=remember(s,currency,today,cycle){MonthlyBudgets.progress(s,currency,today,cycle=cycle)}
     var editing by remember(currency){mutableStateOf(false)}
     val categories=remember(s,currency){ (listOf("Chai","Coffee","Groceries","Health","Food","Fuel","Tolls","Parking","Stay","Shopping","Transport","Subscriptions","Fees","Other")+
         s.entries.filter{it.canonical.currency==currency&&it.canonical.kind.expense}.map{it.canonical.category}+
@@ -30,12 +30,12 @@ import java.time.format.DateTimeFormatter
     Panel {
         Row(verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){
-                Text("Monthly budgets",style=MaterialTheme.typography.titleLarge)
-                Text(today.format(DateTimeFormatter.ofPattern("MMMM yyyy"))+" · "+currency,color=muted,style=MaterialTheme.typography.bodySmall)
+                Text(if(cycle.isSalary)"Salary-cycle budgets" else "Monthly budgets",style=MaterialTheme.typography.titleLarge)
+                Text(cycle.containing(today).displayRange()+" · "+currency,color=muted,style=MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick={editing=!editing;error=""}){Text(if(editing)"Close" else "Manage")}
         }
-        if(progress.isEmpty())Text("Set a recurring monthly limit for any expense category.",color=muted)
+        if(progress.isEmpty())Text("Set a recurring cycle limit for any expense category.",color=muted)
         BudgetFocus(progress,currency){p->
             category=p.budget.category;limit=ReportRows.decimal(p.budget.limitMinor,currency);editing=true;error=""
         }
@@ -58,7 +58,7 @@ import java.time.format.DateTimeFormatter
                     limit=progress.find{it.budget.category==selected}?.let{ReportRows.decimal(it.budget.limitMinor,currency)}.orEmpty()
                     error=""
                 }
-                OutlinedTextField(limit,{limit=it.take(20);error=""},label={Text("Monthly limit ($currency)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(limit,{limit=it.take(20);error=""},label={Text("Cycle limit ($currency)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth())
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Button(onClick={
                         val amount=runCatching{SharedText.minor(limit,currency)}.getOrNull()
@@ -68,20 +68,21 @@ import java.time.format.DateTimeFormatter
                     OutlinedButton(enabled=progress.any{it.budget.category==category},onClick={if(save(category,null)){editing=false;limit="";error=""}},modifier=Modifier.weight(1f)){Text("Remove")}
                 }
                 if(error.isNotBlank())Text(error,color=warm)
-                Text("Limits reset each calendar month. Linked returns reduce the original purchase month; transfers are excluded.",color=muted,style=MaterialTheme.typography.bodySmall)
+                Text("Limits reset at the start of the selected recurring cycle. Linked returns reduce the original purchase cycle; transfers are excluded.",color=muted,style=MaterialTheme.typography.bodySmall)
             }
         }
     }
 }
 
-@Composable internal fun ForecastPanel(s:Snapshot,currency:String,today:LocalDate){
-    val breakdown=remember(s,currency,today){SpendingForecast.breakdown(s,currency,today)}
+@Composable internal fun ForecastPanel(s:Snapshot,currency:String,today:LocalDate,cycle:RecurringCycle=RecurringCycle()){
+    val breakdown=remember(s,currency,today,cycle){SpendingForecast.breakdown(s,currency,today,cycle=cycle)}
     val forecast=breakdown?.overall
     var expanded by remember(currency){mutableStateOf(false)}
     Panel{
-        Text("Month-end projection",style=MaterialTheme.typography.titleLarge)
+        Text(if(cycle.isSalary)"Salary-cycle projection" else "Month-end projection",style=MaterialTheme.typography.titleLarge)
+        Text(cycle.containing(today).displayRange(),color=muted,style=MaterialTheme.typography.labelMedium)
         if(forecast==null){
-            Text("Not enough recorded spending history for a useful projection. Requires three prior months with regular spending and at least seven elapsed days this month.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Text("Not enough recorded spending history for a useful projection. Requires three prior complete cycles with regular spending and at least seven elapsed days this cycle.",color=muted,style=MaterialTheme.typography.bodySmall)
         }else{
             Text("Estimated net spending",color=muted,style=MaterialTheme.typography.labelLarge)
             FinAmount(money(forecast.expected,currency),MaterialTheme.typography.headlineMedium,lime)
@@ -97,7 +98,7 @@ import java.time.format.DateTimeFormatter
                 Box(Modifier.offset(x=(maxWidth-14.dp)*marker).size(14.dp).background(lime,RoundedCornerShape(5.dp)))
             }
             Text("So far: "+money(forecast.recorded,currency)+" · ${forecast.remainingDays} days remaining.",color=muted,style=MaterialTheme.typography.bodySmall)
-            Text("Estimate uses three complete recorded months and this month's pace. The range shows pace scenarios, not a confidence interval. Missing payments can change the result.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Text("Estimate uses three complete recorded cycles and this cycle's pace. The range shows pace scenarios, not a confidence interval. Missing payments can change the result.",color=muted,style=MaterialTheme.typography.bodySmall)
             if(breakdown!=null&&(breakdown.categories.isNotEmpty()||breakdown.missingBudgetHistory.isNotEmpty())){
                 HorizontalDivider()
                 Row(verticalAlignment=Alignment.CenterVertically){
@@ -122,7 +123,7 @@ import java.time.format.DateTimeFormatter
                             }
                         }
                         if(breakdown.missingBudgetHistory.isNotEmpty())Text("Not enough category history: "+breakdown.missingBudgetHistory.joinToString(),color=muted,style=MaterialTheme.typography.bodySmall)
-                        Text("Independent category estimates; they need not sum to the overall projection. Only categories with recorded spending in all four months are shown.",color=muted,style=MaterialTheme.typography.bodySmall)
+                        Text("Independent category estimates; they need not sum to the overall projection. Only categories with recorded spending in all four cycles are shown.",color=muted,style=MaterialTheme.typography.bodySmall)
                     }
                 }
             }

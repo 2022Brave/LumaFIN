@@ -19,7 +19,10 @@ object PaymentDetails {
     val knownPaymentApps = mapOf("net.one97.paytm" to "Paytm","com.phonepe.app" to "PhonePe","com.google.android.apps.nbu.paisa.user" to "Google Pay","in.org.npci.upiapp" to "BHIM","com.cred.club" to "CRED")
     private val cardSuffix = Regex("""(?i)\bcard\s*(?:(?:ending(?:\s+(?:in|with))?|last\s*(?:four|4)\s*digits)\s*[:–-]?\s*[xX*•●]*\s*|(?:no\.?|number)?\s*[:–-]?\s*[xX*•●]{1,12}\s*)([0-9]{2,4})(?![0-9A-Za-z])""")
     private val cardIssuer = Regex("""(?i)\b(HDFC|ICICI|SBI|Axis|Kotak|IDFC(?: First)?|IndusInd|YES|RBL|Federal|Bank of Baroda|American Express|PNB|Punjab National Bank)\s*(?:Bank\s*)?(RuPay|Visa|Mastercard|Amex)?\s*(?:credit|debit)?\s*card\b""")
-    private val outgoing = Regex("""(?i)\b(?:debited|spent|paid|deducted|charged|(?:was|has been) used|money sent|sent successfully|payment successful|transaction successful|txn successful|payment completed|transaction completed|purchased)\b""")
+    // Account references are retained only when visibly masked or clearly labelled last digits.
+    private val maskedAccount=Regex("""(?i)\b(?:a/c|acct|account)\s*(?:(?:ending(?:\s+(?:in|with))?|last\s*(?:four|4)\s*digits)\s*[:–-]?\s*[xX*•●]*\s*|(?:no\.?|number)?\s*[:–-]?\s*[xX*•●]{1,16}\s*)([0-9]{2,4})(?![0-9A-Za-z])""")
+    fun accountSuffix(text:String):String=maskedAccount.findAll(text).map{it.groupValues[1]}.distinct().toList().singleOrNull()?.let{"••••$it"}.orEmpty()
+    private val outgoing = Regex("""(?i)\b(?:debited|spent|paid|deducted|charged|(?:was|has been) used|card[^.\n]{0,24}used|money sent|sent successfully|payment successful|transaction successful|txn successful|payment completed|transaction completed|purchased)\b""")
     private val incomingOrUncertain = Regex("""(?i)\b(?:credited|received from|payment received|money received|refund(?:ed)?|revers(?:ed|al)|self transfer|own.account|cash withdrawal|repayment|recharge|top.?up|card bill|loan|deposit|failed|pending|processing|declined|cancelled|canceled|otp|amount due|collect request|request money)\b""")
     fun parse(text:String, origin:TimeOrigin, sourcePackage:String?=null):PaymentMetadata {
         val appCandidates = listOf("Paytm" to Regex("""(?im)^\s*pay\s*tm\s*$|\b(?:via|using|on)\s+Paytm\b"""),

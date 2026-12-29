@@ -37,7 +37,11 @@ import kotlinx.coroutines.sync.withLock
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.BackEventCompat
+import androidx.compose.animation.core.animate
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.flow.collect
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -184,19 +188,30 @@ class MainActivity : ComponentActivity() {
     fun dismissReceiptStatus() { if (!receiptUi.value.busy) receiptUi.value=ReceiptUi() }
     private val reportMessage = mutableStateOf("")
     val exportStatus: String get() = reportMessage.value
-    private val csvPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> if(uri!=null) exportReport(uri,false) }
-    private val pdfPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri -> if(uri!=null) exportReport(uri,true) }
-    fun chooseReport(pdf:Boolean) {
-        val date=LocalDate.now().toString()
-        if(pdf) pdfPicker.launch("LumaFIN-$date.pdf") else csvPicker.launch("LumaFIN-$date.csv")
+    private data class PendingExport(val range:DateRange?,val zone:ZoneId)
+    private var pendingExport:PendingExport?=null
+    private val csvPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> finishExport(uri,false) }
+    private val pdfPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri -> finishExport(uri,true) }
+    fun chooseReport(pdf:Boolean,range:DateRange?) {
+        if(pendingExport!=null)return
+        pendingExport=PendingExport(range,ZoneId.systemDefault())
+        val label=range?.let{"${it.start}-to-${it.end}"}?:"all-dates"
+        try{if(pdf) pdfPicker.launch("LumaFIN-$label.pdf") else csvPicker.launch("LumaFIN-$label.csv")}
+        catch(_:Exception){pendingExport=null;reportMessage.value="File picker unavailable."}
     }
-    private fun exportReport(uri:Uri,pdf:Boolean) {
+    private fun finishExport(uri:Uri?,pdf:Boolean){
+        val request=pendingExport;pendingExport=null
+        if(uri==null)return
+        if(request==null){reportMessage.value="Export session expired. Select the reporting range again.";return}
+        exportReport(uri,pdf,request)
+    }
+    private fun exportReport(uri:Uri,pdf:Boolean,request:PendingExport) {
         work.launch {
             reportMessage.value="Preparing report…"
             try {
                 withContext(Dispatchers.IO) {
                     val ledger=store.load()
-                    contentResolver.openOutputStream(uri,"w")?.use { if(pdf) Reports.pdf(ledger,it) else Reports.csv(ledger,it) } ?: error("File unavailable")
+                    contentResolver.openOutputStream(uri,"w")?.use { if(pdf) Reports.pdf(ledger,it,request.range,request.zone) else Reports.csv(ledger,it,request.range,request.zone) } ?: error("File unavailable")
                 }
                 reportMessage.value="Report saved to your chosen location."
             } catch(e:CancellationException) { throw e }
@@ -464,18 +479,41 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     var snapshot by remember { mutableStateOf(initial) }
     var page by remember { mutableStateOf(Page.HOME) }
     val backStack=remember{mutableStateListOf<Page>()}
+    var navigationDirection by remember{mutableIntStateOf(1)}
+    val predictiveProgress=remember{mutableFloatStateOf(0f)}
+    val predictiveEdge=remember{mutableIntStateOf(1)}
+    val gestureScope=rememberCoroutineScope()
+    var rebound by remember{mutableStateOf<Job?>(null)}
     fun navigate(target:Page){
         if(target==page)return
+        navigationDirection=if(target==Page.HOME)-1 else 1
         if(target==Page.HOME)backStack.clear()
         else { backStack.removeAll{it==target || it==page};backStack.add(page) }
         page=target
     }
     var discardEditor by remember {mutableStateOf(false)}
     fun popPage(){
+        navigationDirection=-1
         page=if(backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) else Page.HOME
     }
     fun back(){if(page==Page.ADD)discardEditor=true else popPage()}
-    BackHandler(enabled=page!=Page.HOME){back()}
+    PredictiveBackHandler(enabled=page!=Page.HOME && !discardEditor){events->
+        rebound?.cancel()
+        try{
+            events.collect{event->
+                predictiveEdge.intValue=if(event.swipeEdge==BackEventCompat.EDGE_RIGHT)-1 else 1
+                predictiveProgress.floatValue=event.progress.coerceIn(0f,1f)
+            }
+            predictiveProgress.floatValue=0f
+            back()
+        }catch(cancelled:CancellationException){
+            val start=predictiveProgress.floatValue
+            rebound=gestureScope.launch{
+                animate(start,0f,animationSpec=tween(FinMotion.CHANGE,easing=LumaEase)){value,_->predictiveProgress.floatValue=value}
+            }
+            throw cancelled
+        }
+    }
     if(discardEditor)AlertDialog(onDismissRequest={discardEditor=false},title={Text("Leave editor?")},
         text={Text("Unsaved changes will be discarded. Saved financial records are unchanged.")},
         confirmButton={TextButton(onClick={discardEditor=false;popPage()}){Text("Leave")}},
@@ -574,8 +612,14 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             }
             if (message.isNotBlank()) Text(message, color = cyan)
             ReceiptStatus(receiptUi,activity::chooseReceipt,activity::dismissReceiptStatus)
-            AnimatedContent(targetState=page, transitionSpec = {
-                val direction=if(targetState.ordinal>initialState.ordinal)1 else -1
+            AnimatedContent(targetState=page,modifier=Modifier.graphicsLayer {
+                val progress=predictiveProgress.floatValue
+                val edge=predictiveEdge.intValue
+                translationX=edge*size.width*.16f*progress
+                scaleX=1f-.035f*progress;scaleY=scaleX
+                alpha=1f-.12f*progress
+            }, transitionSpec = {
+                val direction=navigationDirection
                 ((fadeIn(tween(220)) + slideInHorizontally(tween(340,easing=LumaEase)){direction*it/7} + scaleIn(tween(340,easing=LumaEase),initialScale=.975f)) togetherWith
                     (fadeOut(tween(145))+slideOutHorizontally(tween(200,easing=LumaEase)){-direction*it/12})).using(SizeTransform(clip=true){_,_->snap()})
             },label="Page transition") { shown ->
@@ -643,11 +687,16 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                 }
                                 AnalyticsTab.BREAKDOWN->SpendingDashboard(report,selectedCurrency,snapshot,selectedTrip,tab)
                                 AnalyticsTab.BUDGETS->{
-                                    Text("Monthly limits and projections use all recorded expenses in $selectedCurrency for the current calendar month, independent of the period and trip filters in other views.",color=muted,style=MaterialTheme.typography.bodySmall)
-                                    MonthlyBudgetPanel(snapshot,selectedCurrency,day){category,amount->
-                                        persist { latest -> Result(MonthlyBudgets.save(latest,category,selectedCurrency,amount),Outcome.ADDED,if(amount==null)"Monthly limit removed" else "Monthly limit saved") }
+                                    val salaryBasis=activity.reportDefault==Period.SALARY
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        FinPill("Calendar month",!salaryBasis,{FinancialPreferences.setSalaryDefault(activity,false);activity.reportDefault=Period.THIS_MONTH},Modifier.weight(1f))
+                                        FinPill("Salary cycle",salaryBasis,{FinancialPreferences.setSalaryDefault(activity,true);activity.reportDefault=Period.SALARY},Modifier.weight(1f))
                                     }
-                                    ForecastPanel(snapshot,selectedCurrency,day)
+                                    Text("Recurring limits, alerts, default reports and projections use the selected cycle. All recorded expenses in $selectedCurrency are included; trip filters do not change this limit.",color=muted,style=MaterialTheme.typography.bodySmall)
+                                    MonthlyBudgetPanel(snapshot,selectedCurrency,day,RecurringCycle(if(activity.reportDefault==Period.SALARY)activity.salaryDay else null)){category,amount->
+                                        persist { latest -> Result(MonthlyBudgets.save(latest,category,selectedCurrency,amount),Outcome.ADDED,if(amount==null)"Recurring limit removed" else "Recurring limit saved") }
+                                    }
+                                    ForecastPanel(snapshot,selectedCurrency,day,RecurringCycle(if(activity.reportDefault==Period.SALARY)activity.salaryDay else null))
                                     OutlinedButton(onClick={navigate(Page.VEHICLE)},modifier=Modifier.fillMaxWidth()){Text("Manage trip budgets")}
                                 }
                             }
@@ -732,7 +781,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         }
                     }
                 }
-                Page.SETTINGS -> SettingsPanel(activity,revision,palette,choosePalette,snapshot,{change->persist(change)}) { navigate(Page.SMS) }
+                Page.SETTINGS -> SettingsPanel(activity,revision,palette,choosePalette,snapshot,{change->persist(change)},period,customRange) { navigate(Page.SMS) }
                 Page.SMS -> SmsPanel(activity, revision, smsMessage, requestSms, stopSms, scanSms)
                 Page.VEHICLE -> {
                     val vehicleCurrencies=(listOf("INR")+snapshot.budgets.map { it.currency }+snapshot.entries.map { it.canonical.currency }).distinct()
@@ -887,7 +936,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
             OutlinedTextField(currency, { currency = it.uppercase(Locale.ROOT).take(3) }, label = { Text("ISO") }, singleLine = true, modifier = Modifier.width(82.dp))
         }
-        Choice("Transaction type", Kind.entries, kind, { it.label }) { kind = it }
+        TransactionKindPicker(kind){kind=it}
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Status.entries.forEach { state -> FilterChip(selected = status == state, onClick = { status = state },
                 label = { Text(state.name.lowercase().replaceFirstChar { it.uppercase() }) }, shape=RoundedCornerShape(50),
@@ -1116,8 +1165,8 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
         report.previousNet?.let { prior ->
             val difference=totals.net-prior
             Text(when {
-                difference>0 -> "+${money(difference,currency)} vs previous equal period"
-                difference<0 -> "−${money(-difference,currency)} vs previous equal period"
+                difference>0 -> "+${money(difference,currency)} vs recorded previous equal period"
+                difference<0 -> "−${money(-difference,currency)} vs recorded previous equal period"
                 else -> "Same as previous equal period"
             },color=if(difference>0) warm else cyan,style=MaterialTheme.typography.bodySmall)
         }

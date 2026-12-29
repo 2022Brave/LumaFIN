@@ -43,6 +43,13 @@ object BankSms {
         val draft = SharedText.parse(primary)
         if (draft.amount.isBlank()) return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         val lower = primary.lowercase(Locale.ROOT)
+        val metadata=PaymentDetails.parse(primary,TimeOrigin.SMS)
+        val explicitCardPurchase=metadata.cardSuffix.isNotBlank() && Regex("""(?i)\bcard[^.\n]{0,35}\b(?:used|charged|spent)\b""").containsMatchIn(primary) &&
+            Regex("""(?i)\bat\s+[a-z]""").containsMatchIn(primary)
+        val labelledMerchant=if(ReceiptDetails.explicitMerchant(primary))ReceiptDetails.suggest(primary).merchant.takeIf{it.isNotBlank()} else null
+        val explicitMerchantPayment=labelledMerchant!=null && metadata.outgoing && draft.status==Status.SETTLED &&
+            metadata.mode in setOf(PaymentMode.UPI,PaymentMode.CREDIT_CARD,PaymentMode.DEBIT_CARD,PaymentMode.CARD) &&
+            !Regex("""(?i)\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\b""").containsMatchIn(primary)
         val type = when {
             draft.kind != Kind.UNKNOWN -> draft.kind
             // Explicit card purchase only. Generic UPI/debit/credit is ambiguous.
@@ -50,11 +57,13 @@ object BankSms {
                 Regex("\\b(?:was|has been) (?:used|charged)\\b").containsMatchIn(lower) && Regex("\\bat\\s+[a-z]").containsMatchIn(lower)) &&
                 Regex("\\b(?:credit card|debit card|rupay credit|bank card|(?:hdfc|icici|sbi|axis|kotak|idfc)\\s+card)\\b").containsMatchIn(lower) &&
                 !Regex("\\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\\b").containsMatchIn(lower) -> Kind.PURCHASE
+            explicitMerchantPayment -> Kind.PURCHASE
+            explicitCardPurchase && !Regex("""(?i)\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\b""").containsMatchIn(primary) -> Kind.PURCHASE
             else -> Kind.UNKNOWN
         }
         val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         // Retain only a clearly delimited merchant, never account numbers, URL or UPI ID.
-        val merchant = if(type==Kind.PURCHASE || type==Kind.UNKNOWN && draft.status==Status.SETTLED && PaymentDetails.parse(primary,TimeOrigin.SMS).outgoing) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
+        val merchant = labelledMerchant ?: if(type==Kind.PURCHASE || type==Kind.UNKNOWN && draft.status==Status.SETTLED && PaymentDetails.parse(primary,TimeOrigin.SMS).outgoing) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
             .find(primary)?.groupValues?.get(1)?.trim()?.takeUnless {
                 Regex("(?i)\\b(?:card|account|otp|pin|balance|bank)\\b|\\d{6,}|@|https?").containsMatchIn(it)
             } else null
@@ -63,10 +72,13 @@ object BankSms {
             Regex("""(?i)\b(?:paid to|sent to|to)\s+([a-z][a-z0-9 &.'_-]{1,60}?)(?=\s+(?:on|ref(?:erence)?|UPI|VPA|via|avl|available)\b|[,.]\s|\.$|$)""").find(primary)?.groupValues?.get(1)?.trim()
                 ?.takeUnless{Regex("""(?i)\b(?:your|own|account|card|bank|otp|pin|balance|from)\b|\d{6,}|@|https?""").containsMatchIn(it)}
             else null
-        val printed=ReceiptTimes.paymentTime(primary,receivedAt)
-        val metadata=PaymentDetails.parse(primary,if(printed!=null)TimeOrigin.PAYMENT else TimeOrigin.SMS)
+        // A reference or labelled transaction timestamp may appear after an available-balance
+        // suffix. Amount parsing stays restricted to primary; metadata/reference uses full text.
+        val printed=ReceiptTimes.paymentTime(body,receivedAt) ?: if(!Regex("""(?i)\b(?:payment|transaction) (?:date|time)|\bpaid (?:on|at)\b""").containsMatchIn(body))ReceiptTimes.bankAlertTime(primary,receivedAt) else null
+        val payment=metadata.copy(timeOrigin=if(printed!=null)TimeOrigin.PAYMENT else TimeOrigin.SMS)
         return AlertAssessment(AlertReason.RECOGNIZED,Evidence(Source.SMS, sourceId, type, minor, draft.currency,
-            party = merchant ?: recipient ?: "Alert from $normalizedSender", epochMillis = printed ?: receivedAt, status = draft.status, reference = PaymentReference.extract(primary),
-            category = when (type) { Kind.TOLL -> "Tolls"; Kind.FEE -> "Fees"; else -> "Other" }, payment=metadata))
+            party = merchant ?: recipient ?: "Alert from $normalizedSender", epochMillis = printed ?: receivedAt, status = draft.status, reference = PaymentReference.extract(body),
+            account=PaymentDetails.accountSuffix(primary),
+            category = when (type) { Kind.TOLL -> "Tolls"; Kind.FEE -> "Fees"; else -> "Other" }, payment=payment))
     }
 }
