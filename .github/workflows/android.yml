@@ -25,6 +25,9 @@ jobs:
           packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
       - name: Test and assemble
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: Public currency endpoint smoke test (non-blocking)
+        continue-on-error: true
+        run: python3 scripts/check-public-rate.py
       - name: Smoke-test signed OTA packaging (temporary test identity)
         shell: bash
         run: |
