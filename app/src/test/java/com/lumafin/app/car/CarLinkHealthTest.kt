@@ -37,4 +37,17 @@ class CarLinkHealthTest{
         assertEquals(1L,report.fuelAcknowledgements)
         assertEquals(4000L,report.maxRoundTripMs)
     }
+    @Test fun uniqueFreshCoverageAndScannerTransitionsAreConservative(){
+        val connected=ObdSnapshot(true,false,setOf(0x0D,0x5E),listOf(CarReading(0x0D,0f,0),CarReading(0x5E,1f,4900)))
+        val disconnected=ObdSnapshot(false,false,emptySet(),emptyList())
+        val report=CarSessionEvidence().observe(connected,1000,200,false)
+            .observe(disconnected,2000,4000,false) // late reply cannot prove a scanner loss
+            .observe(disconnected,4000,100,false)
+            .observe(connected,5000,200,false)
+        assertEquals(setOf(0x0D,0x5E),report.supportedPids)
+        assertEquals(setOf(0x0D),report.freshPids)
+        assertEquals(1,report.scannerLosses)
+        assertEquals(1,report.scannerReturns)
+        assertEquals(3000L,report.maxFreshGapMs)
+    }
 }
