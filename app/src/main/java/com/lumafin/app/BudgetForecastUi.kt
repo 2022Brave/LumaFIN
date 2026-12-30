@@ -114,6 +114,19 @@ import java.time.format.DateTimeFormatter
             }
             Text("So far: "+money(forecast.recorded,currency)+" · ${forecast.remainingDays} days remaining.",color=muted,style=MaterialTheme.typography.bodySmall)
             Text("Estimate combines spending in the equivalent remaining part of three prior cycles with this cycle’s daily pace. The range shows scenarios, not a confidence interval. Missing payments can change the result.",color=muted,style=MaterialTheme.typography.bodySmall)
+            if(forecast.expected>=forecast.recorded&&forecast.recorded>=0&&forecast.remainingDays>0){
+                var change by remember(currency,cycle,today){mutableIntStateOf(0)}
+                HorizontalDivider()
+                Text("What-if spending",style=MaterialTheme.typography.titleMedium)
+                Text("Change remaining projected spending: "+(if(change>0)"+" else "")+"$change%",color=muted,style=MaterialTheme.typography.bodySmall)
+                Slider(value=change.toFloat(),onValueChange={change=kotlin.math.round(it/5).toInt()*5},
+                    valueRange=-25f..25f,steps=9)
+                ForecastScenario.adjusted(forecast.recorded,forecast.expected,change)?.let{total->
+                    FinAmount(money(total,currency),MaterialTheme.typography.headlineSmall,lime)
+                }?:Text("Scenario exceeds supported amount.",color=warm)
+                Text("Illustration only: recorded transactions remain unchanged. Assumes the selected change applies to all remaining estimated spending.",color=muted,style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick={change=0}){Text("Reset scenario")}
+            }
             if(breakdown!=null&&(breakdown.categories.isNotEmpty()||breakdown.missingBudgetHistory.isNotEmpty())){
                 HorizontalDivider()
                 Row(verticalAlignment=Alignment.CenterVertically){

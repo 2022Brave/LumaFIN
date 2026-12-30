@@ -541,6 +541,11 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     var historyQuery by remember { mutableStateOf("") }
     var historyFilter by remember { mutableStateOf(HistoryFilter.ALL) }
     var analyticsTab by remember { mutableStateOf(AnalyticsTab.SUMMARY) }
+    var dashboardLayout by remember { mutableStateOf(DashboardPreferences.load(activity)) }
+    var editingDashboard by remember { mutableStateOf(false) }
+    if(editingDashboard)DashboardEditor(dashboardLayout,{editingDashboard=false}){layout->
+        DashboardPreferences.save(activity,layout);dashboardLayout=layout;editingDashboard=false
+    }
     var recentReceipt by remember { mutableStateOf<String?>(null) }
     var financeBills by remember{mutableStateOf(false)}
     LaunchedEffect(activity.openFinanceRequest){if(activity.openFinanceRequest){financeBills=true;navigate(Page.FINANCE);activity.consumeFinanceRequest()}}
@@ -661,7 +666,6 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                             when(tab){
                                 AnalyticsTab.SUMMARY->{
                                     SpendingHero(report,selectedCurrency,selectedTrip)
-                                    OverviewTiles(report,selectedCurrency)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         FinAction(onClick = { activity.chooseReceipt() }, enabled=!receiptUi.busy, colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ivory),
                                             modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
@@ -687,11 +691,20 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                             }
                                         }
                                     }
-                                    FinancialBookShortcut(snapshot){financeBills=false;navigate(Page.FINANCE)}
-                                    RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range,onAll={
-                                        historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null;navigate(Page.HISTORY)
-                                    },onEdit={item->editingEntry=item;correction=null;editingCapture=null;draftText=null;navigate(Page.ADD)})
-                                    MoneyActivityPanel(report,selectedCurrency)
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                                        TextButton(onClick={editingDashboard=true}){Text("Customize dashboard")}
+                                    }
+                                    dashboardLayout.visible.forEach{widget->key(widget){
+                                        when(widget){
+                                            DashboardWidget.METRICS->OverviewTiles(report,selectedCurrency)
+                                            DashboardWidget.FINANCE->FinancialBookShortcut(snapshot){financeBills=false;navigate(Page.FINANCE)}
+                                            DashboardWidget.RECENT->RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range,onAll={
+                                                historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null;navigate(Page.HISTORY)
+                                            },onEdit={item->editingEntry=item;correction=null;editingCapture=null;draftText=null;navigate(Page.ADD)})
+                                            DashboardWidget.FLOW->MoneyActivityPanel(report,selectedCurrency)
+                                            DashboardWidget.BUDGET->DashboardBudgets(snapshot,selectedCurrency,day,RecurringCycle(if(activity.reportDefault==Period.SALARY)activity.salaryDay else null)){analyticsTab=AnalyticsTab.BUDGETS}
+                                        }
+                                    }}
                                 }
                                 AnalyticsTab.TRENDS->{
                                     PeriodComparison(report,selectedCurrency)
@@ -1161,10 +1174,10 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
     var ready by remember(report) { mutableStateOf(false) }
     LaunchedEffect(report) { ready=true }
     val chartReveal by animateFloatAsState(if(ready) 1f else 0f,tween(520,easing=LumaEase),label="Hero chart sweep")
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-        .finHeroGradient(background,surface,lime,cyan)
-        .border(1.dp,lime.copy(alpha=.33f),RoundedCornerShape(26.dp))
-        .padding(16.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+        .border(1.dp,lime.copy(alpha=.33f),RoundedCornerShape(26.dp))){
+    HeroBackdrop(Modifier.matchParentSize())
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Text("Net spending", color=muted, style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
             FinChip(currency,lime)
@@ -1215,6 +1228,7 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
                 FinAmount(money(totals.adjustments,currency),MaterialTheme.typography.titleLarge,cyan)
             }
         }
+    }
     }
 }
 @Composable

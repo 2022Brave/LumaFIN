@@ -37,6 +37,14 @@ import java.time.LocalDate
     var expanded by rememberSaveable { mutableStateOf("") }
     fun toggle(id:String){expanded=if(expanded==id)"" else id}
     SettingsGroup("Appearance","Choose an ambient colour palette",expanded=="appearance",{toggle("appearance")}) {
+    var glass by remember{mutableStateOf(GlassPreferences.enabled(activity))}
+    Row(verticalAlignment=Alignment.CenterVertically){
+        Column(Modifier.weight(1f)){
+            Text("Glass refraction")
+            Text("Native card effect on supported Android 13+ devices; static fallback otherwise.",color=muted,style=MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked=glass,onCheckedChange={glass=it;GlassPreferences.set(activity,it)})
+    }
     FinancePalettes.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             pair.forEach { option ->
@@ -83,11 +91,12 @@ import java.time.LocalDate
         FeedbackSettings(activity)
         FrameBenchmarkSettings(activity)
     }
-    SettingsGroup("App updates","Installed v0.22.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+    SettingsGroup("App updates","Installed v0.23.0 · signed updates",expanded=="updates",{toggle("updates")}) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.23.0 — Custom dashboard cards, native card refraction, budget overview, and adjustable spending scenarios.",color=muted)
             Text("v0.22.0 — Smoother native motion, rolling summary digits, compact financial tiles, optional local category suggestions, wider local-language recognition and reference currency/trip tools.",color=muted)
             Text("v0.21.0 — Financial intelligence: contextual SMS parsing, masked account and card observations, due-date reminders, and an unrecognized-payment queue. Notices never count as spending.",color=muted)
             var older by rememberSaveable{mutableStateOf(false)}

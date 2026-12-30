@@ -134,12 +134,16 @@ internal class FrameBenchmark(private val activity:Activity){
             Text("${r.missed} over deadline · ${r.dropped} missed metrics callbacks",color=muted)
             Text(String.format(Locale.US,"Observed %.1f seconds · power saver %s · severe thermal status %s",r.elapsedMs/1000.0,
                 if(r.powerSaverObserved)"yes" else "no",if(r.severeThermalObserved)"yes" else "no"),style=MaterialTheme.typography.bodySmall,color=muted)
-            Text("Within 120 Hz frame budget: ${r.within120}/${r.frames}; within 144 Hz budget: ${r.within144}/${r.frames}.",style=MaterialTheme.typography.bodySmall)
+            Text("Within 120 Hz budget: ${r.within120}/${r.frames} (8.33 ms)",style=MaterialTheme.typography.bodySmall)
+            FinProgress(r.within120.toFloat()/r.frames.coerceAtLeast(1),lime)
+            Text("Within 144 Hz budget: ${r.within144}/${r.frames} (6.94 ms)",style=MaterialTheme.typography.bodySmall)
+            FinProgress(r.within144.toFloat()/r.frames.coerceAtLeast(1),cyan)
+            if(r.frames<120||r.dropped>0||r.truncated)Text("Limited sample coverage; repeat the run before comparing devices.",color=warm,style=MaterialTheme.typography.bodySmall)
             if(r.observedRates.isNotEmpty())Text(String.format(Locale.US,"OS refresh samples %.0f–%.0f Hz · supported maximum %.0f Hz at current resolution",r.observedRates.minOrNull()?:0f,r.observedRates.maxOrNull()?:0f,r.maxSupported),color=muted)
             if(r.truncated)Text("Frame sample cap reached; report covers captured samples only.",color=muted)
             TextButton(onClick={
                 copied=copyDiagnostic(activity,"LumaFIN frame report",buildString{
-                    appendLine("LumaFIN v0.22.0 motion report — ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
+                    appendLine("LumaFIN v0.23.0 motion report — ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
                     appendLine("Observed ${r.elapsedMs} ms; power saver ${r.powerSaverObserved}; severe thermal status ${r.severeThermalObserved}")
                     appendLine("Frames ${r.frames}; over deadline ${r.missed}; callback drops ${r.dropped}; cap reached ${r.truncated}")
                     appendLine(String.format(Locale.US,"p50 %.2f ms; p95 %.2f ms; p99 %.2f ms",r.p50,r.p95,r.p99))
