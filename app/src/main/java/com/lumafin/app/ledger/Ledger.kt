@@ -164,7 +164,7 @@ object Ledger {
         val next=ingest(s.copy(reviews=s.reviews.filterNot{it.id==reviewId}),e)
         val reconciled=reconcileOutgoing(next.snapshot)
         val resolved=reconciled.entries.any{entry->entry.evidence.any{it.key==original.key}}
-        val remembered=if(rememberMerchant&&resolved&&MerchantLearning.canRemember(original.party)&&category in quickCategories)
+        val remembered=if(rememberMerchant&&resolved&&MerchantLearning.learnable(original.party)&&category in quickCategories)
             MerchantLearning.setPreference(reconciled,original.party,original.currency,category).snapshot else reconciled
         return next.copy(snapshot=remembered)
     }
@@ -173,15 +173,16 @@ object Ledger {
         val entry=s.entries.find{it.id==entryId} ?: return Result(s,Outcome.DUPLICATE,"Already sorted")
         require(entry.canonical.kind.expense && entry.canonical.status==Status.SETTLED && entry.canonical.category=="Other" && (category in quickCategories || MerchantLearning.suggest(s,entry.canonical)?.category==category) && category!="Other")
         val result=edit(s,entryId,entry.canonical,entry.canonical.copy(category=category,categoryOrigin=CategoryOrigin.USER))
-        return if(rememberMerchant&&MerchantLearning.canRemember(entry.canonical.party)&&category in quickCategories)
+        return if(rememberMerchant&&MerchantLearning.learnable(entry.canonical.party)&&category in quickCategories)
             result.copy(snapshot=MerchantLearning.setPreference(result.snapshot,entry.canonical.party,entry.canonical.currency,category).snapshot) else result
     }
 
     fun needsSorting(e:Evidence)=e.kind.expense&&e.status==Status.SETTLED&&e.category=="Other"&&e.categoryOrigin!=CategoryOrigin.USER
-    fun autoCategoryCount(s:Snapshot)=s.entries.count{it.revisions.isEmpty()&&MerchantLearning.apply(s,it.canonical)!=it.canonical}
+    fun autoCategoryCount(s:Snapshot)=MerchantLearning.bulkUncategorized(s).size
     fun categorizeExisting(s:Snapshot):Result {
-        val entries=s.entries.map{entry->if(entry.revisions.isEmpty())entry.copy(canonical=MerchantLearning.apply(s,entry.canonical)) else entry}
-        val count=entries.zip(s.entries).count{it.first!=it.second}
+        val updates=MerchantLearning.bulkUncategorized(s)
+        val entries=s.entries.map{entry->updates[entry.id]?.let{entry.copy(canonical=it)}?:entry}
+        val count=updates.size
         return Result(s.copy(entries=entries),if(count>0)Outcome.ADDED else Outcome.DUPLICATE,"$count purchases categorized; financial totals unchanged")
     }
 
@@ -221,7 +222,7 @@ object Ledger {
         matchingPurchase(saved,event)?.let { return attach(saved,it,event.copy(kind=it.canonical.kind)) }
         if (event.kind == Kind.UNKNOWN || event.status != Status.SETTLED || event.kind.adjustment)
             return review(saved, event, emptyList(), "Receipt stored; verify payment purpose and status", false).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
-        val posted=ingest(saved, ActiveTrips.tag(saved, MerchantLearning.apply(saved,event), capture.paymentAt != null))
+        val posted=ingest(saved, ActiveTrips.tag(saved, MerchantLearning.applyIncoming(saved,event), capture.paymentAt != null))
         return posted.copy(snapshot=reconcileOutgoing(posted.snapshot))
     }
 
@@ -245,7 +246,7 @@ object Ledger {
                         old.payment.cardSuffix.endsWith(e.payment.cardSuffix)||e.payment.cardSuffix.endsWith(old.payment.cardSuffix)) &&
                     (MerchantLearning.generic(old.party)||MerchantLearning.generic(e.party)||key(old.party)==key(e.party))){
                     val base=next.copy(reviews=next.reviews.filterNot{it.id==savedReview.id})
-                    val refined=ActiveTrips.tag(base,MerchantLearning.apply(base,e.copy(
+                    val refined=ActiveTrips.tag(base,MerchantLearning.applyIncoming(base,e.copy(
                         payment=old.payment.merge(e.payment).copy(timeOrigin=e.payment.timeOrigin),
                         account=e.account.ifBlank{old.account},
                         party=if(MerchantLearning.generic(e.party))old.party else e.party
@@ -269,7 +270,7 @@ object Ledger {
             val match=matchingPurchase(next,e)
             val result = if(match!=null) attach(next,match,e.copy(kind=match.canonical.kind))
                 else if(e.kind != Kind.UNKNOWN && !e.kind.adjustment && e.status == Status.SETTLED)
-                ingest(next,ActiveTrips.tag(next,MerchantLearning.apply(next,e),true)) else queueAlerts(next,listOf(e))
+                ingest(next,ActiveTrips.tag(next,MerchantLearning.applyIncoming(next,e),true)) else queueAlerts(next,listOf(e))
             if(result.snapshot != next) { next = reconcileOutgoing(result.snapshot); changed++ }
         }
         return Result(next, if(changed == 0) Outcome.DUPLICATE else Outcome.ADDED, "$changed payment alert(s) captured")

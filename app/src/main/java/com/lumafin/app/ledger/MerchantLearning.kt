@@ -1,6 +1,7 @@
 package com.lumafin.app.ledger
 
 import java.util.Locale
+import java.text.Normalizer
 
 enum class CategoryOrigin { UNSPECIFIED, RULE, LEARNED, USER, PREFERENCE }
 data class MerchantPreference(val merchant:String,val currency:String,val category:String?) {
@@ -21,6 +22,18 @@ object MerchantLearning {
     }
     fun canRemember(party:String):Boolean = !generic(party)&&party.length in 2..120&&party.any(Char::isLetter)&&
         !Regex("(?i)@|https?://|\\d{6,}|\\b(?:account|card number|otp|pin)\\b").containsMatchIn(party)
+    // Never merge different businesses by fuzzy spelling, UPI handles, order
+    // IDs, or prefixes. Only normalize typography for learned category hints;
+    // exact persisted preference keys and transaction matching stay unchanged.
+    private val processorNames=setOf("paytm","phonepe","google pay","gpay","bhim","cred","amazon pay","upi payment")
+    fun learnable(party:String)=canRemember(party)&&merchantKey(party) !in processorNames
+    private fun alias(party:String):String?{
+        if(!learnable(party))return null
+        val normalized=Normalizer.normalize(party,Normalizer.Form.NFKC)
+            .replace(Regex("[‐‑‒–—−]"),"-").replace('’','\'').replace('‘','\'')
+        val result=merchantKey(normalized)
+        return result.takeIf{learnable(it)}
+    }
     fun preference(s:Snapshot,e:Evidence):MerchantPreference? =
         s.merchantPreferences.firstOrNull{it.currency==e.currency&&it.merchant==merchantKey(e.party)}
     fun setPreference(s:Snapshot,party:String,currency:String,category:String?):Result {
@@ -46,11 +59,16 @@ object MerchantLearning {
         "Food" to "\\b(?:restaurant|dhaba|canteen|bakery)\\b"
     ).map{(c,p)->c to Regex(p)}
     fun suggest(s:Snapshot,e:Evidence):CategorySuggestion? {
-        if(e.status!=Status.SETTLED || (!e.kind.expense && !(e.kind==Kind.UNKNOWN&&e.payment.outgoing)) || generic(e.party))return null
-        val p=merchantKey(e.party)
+        if(e.status!=Status.SETTLED || (!e.kind.expense && !(e.kind==Kind.UNKNOWN&&e.payment.outgoing)))return null
+        val p=alias(e.party)?:return null
         preference(s,e)?.let{pref->return pref.category?.let{CategorySuggestion(it,CategoryOrigin.PREFERENCE)}}
+        val aliases=s.merchantPreferences.filter{it.currency==e.currency&&alias(it.merchant)==p}
+        if(aliases.isNotEmpty()){
+            val categories=aliases.map{it.category}.distinct()
+            return categories.singleOrNull()?.let{CategorySuggestion(it,CategoryOrigin.PREFERENCE)}
+        }
         val choices=s.entries.mapNotNull{entry->
-            entry.canonical.takeIf{it.kind.expense&&it.status==Status.SETTLED&&it.currency==e.currency&&merchantKey(it.party)==p&&
+            entry.canonical.takeIf{it.kind.expense&&it.status==Status.SETTLED&&it.currency==e.currency&&alias(it.party)==p&&
                 (it.categoryOrigin==CategoryOrigin.USER || it.categoryOrigin==CategoryOrigin.UNSPECIFIED&&it.source==Source.MANUAL)
             }?.category
         }.distinct()
@@ -60,6 +78,40 @@ object MerchantLearning {
     fun apply(s:Snapshot,e:Evidence):Evidence {
         if(!e.kind.expense || e.category!="Other" || e.categoryOrigin==CategoryOrigin.USER)return e
         val suggestion=suggest(s,e)?:return e
+        return e.copy(category=suggestion.category,categoryOrigin=suggestion.origin)
+    }
+
+    /** Group once per ledger rather than scanning the complete history for
+     * every uncategorized transaction during a bulk review. */
+    fun bulkUncategorized(s:Snapshot):Map<String,Evidence>{
+        val history=s.entries.groupBy{alias(it.canonical.party) to it.canonical.currency}
+        val preferences=s.merchantPreferences.groupBy{alias(it.merchant) to it.currency}
+        val cached=mutableMapOf<Pair<String,String>,CategorySuggestion?>()
+        val result=mutableMapOf<String,Evidence>()
+        for(entry in s.entries){
+            val e=entry.canonical
+            if(entry.revisions.isNotEmpty()||!Ledger.needsSorting(e))continue
+            val normalized=alias(e.party)?:continue
+            val group=normalized to e.currency
+            val exact=merchantKey(e.party) to e.currency
+            if(exact !in cached){
+                val scope=s.copy(entries=history[group].orEmpty(),merchantPreferences=preferences[group].orEmpty())
+                cached[exact]=suggest(scope,e)
+            }
+            val suggestion=cached[exact]?:continue
+            result[entry.id]=e.copy(category=suggestion.category,categoryOrigin=suggestion.origin)
+        }
+        return result
+    }
+
+    /** Explicit preference or consistent user corrections outrank an automatic
+     * receipt category hint for a new purchase only. Never change an entered
+     * purchase, fee/toll, or fuel receipt with measured volume. */
+    fun applyIncoming(s:Snapshot,e:Evidence):Evidence{
+        if(e.category=="Other")return apply(s,e)
+        if(e.kind!=Kind.PURCHASE||e.status!=Status.SETTLED||e.source !in setOf(Source.SMS,Source.NOTIFICATION,Source.RECEIPT,Source.SHARED_TEXT)||
+            e.categoryOrigin !in setOf(CategoryOrigin.UNSPECIFIED,CategoryOrigin.RULE)||e.fuelPurchasedMillilitres!=null)return e
+        val suggestion=suggest(s,e)?.takeIf{it.origin in setOf(CategoryOrigin.PREFERENCE,CategoryOrigin.LEARNED)}?:return e
         return e.copy(category=suggestion.category,categoryOrigin=suggestion.origin)
     }
 }

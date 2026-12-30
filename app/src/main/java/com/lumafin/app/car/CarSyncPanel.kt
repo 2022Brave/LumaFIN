@@ -74,11 +74,12 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
         value=withContext(Dispatchers.IO){runCatching{store.load().carTrips}.getOrDefault(emptyList())}
     }
     val now by produceState(SystemClock.elapsedRealtime(),state.running){
-        while(state.running){value=SystemClock.elapsedRealtime();delay(500)}
+        while(state.running){value=SystemClock.elapsedRealtime();delay(1000)}
     }
     Text("Live car link · experimental",style=MaterialTheme.typography.headlineSmall)
     Text("Test while parked first. Connection and sensor support depend on the matching LumaOS build, head unit and OBD reader.",color=MaterialTheme.colorScheme.onSurfaceVariant)
     FinStatus(if(state.connected)"Connected" else if(state.running)"Connecting / reconnecting" else "Disconnected",state.detail,if(state.connected)lime else if(state.running)cyan else muted,state.running&&!state.connected,Glyph.VEHICLE)
+    val session=state.sessionEvidence
     val health=CarLinkHealth.inspect(state.connected,state.obd,state.receivedAt,now,state.roundTripMs)
     if(state.running||state.validReplies>0||state.connectionFailures>0||state.authenticatedConnections>0){
         Text("Link diagnostics",style=MaterialTheme.typography.titleMedium)
@@ -92,17 +93,24 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     if(state.authenticatedConnections>0 || state.connectionFailures>0 || state.running){
         Text("Parked validation",style=MaterialTheme.typography.titleMedium)
         Text("Pairing: "+(if(state.authenticatedConnections>0)"observed" else "not yet observed"),color=muted)
-        Text("Live OBD replies: "+(if(state.validReplies>=3&&health.freshReply)"observed" else "await fresh replies"),color=muted)
+        Text("Fresh link replies: ${session.freshReplies} · connected scanner observations: ${session.scannerReplies}",color=muted)
+        Text("Fresh speed / fuel-rate observations: ${session.speedReplies} / ${session.fuelRateReplies}",color=muted)
+        Text("Direct / relayed scanner observations: ${session.directScannerReplies} / ${session.relayScannerReplies}",color=muted)
         Text("Reconnect: "+(if(state.authenticatedConnections>1)"observed" else "not yet tested"),color=muted)
-        Text("Fuel rate: "+(if(health.fuelRateFresh)"available" else "not available; mileage must remain unknown without it"),color=muted)
+        Text("Fuel rate: "+(if(session.fuelRateReplies>0)"observed this session" else "not observed; mileage must remain unknown without it"),color=muted)
+        if(session.maxSupportedPids>0)Text("Peak fresh / supported PIDs: ${session.maxFreshPids} / ${session.maxSupportedPids}",color=muted)
+        Text("Delayed replies: ${session.delayedReplies} · longest round trip: ${session.maxRoundTripMs} ms",color=muted)
         TextButton(onClick={
             diagnosticCopied=copyDiagnostic(context,"LumaFIN CarLink report",buildString{
-                appendLine("LumaFIN v0.19.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
+                appendLine("LumaFIN v0.20.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
                 appendLine("Device ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
                 appendLine("Authenticated connections: ${state.authenticatedConnections}; replies: ${state.validReplies}; failed attempts: ${state.connectionFailures}")
                 appendLine("Connected: ${state.connected}; fresh reply: ${health.freshReply}; scanner: ${health.scannerConnected}")
                 appendLine("Fresh PIDs: ${health.freshCount}/${health.supportedCount}; speed: ${health.speedFresh}; fuel rate: ${health.fuelRateFresh}")
-                appendLine("Last round trip: ${state.roundTripMs} ms; fuel-sync acknowledgement: ${state.fuelSent!=null}")
+                appendLine("Last round trip: ${state.roundTripMs} ms; worst observed: ${session.maxRoundTripMs} ms; delayed replies: ${session.delayedReplies}")
+                appendLine("Session observations: fresh link ${session.freshReplies}; connected scanner ${session.scannerReplies}; measured speed ${session.speedReplies}; measured fuel rate ${session.fuelRateReplies}")
+                appendLine("Direct scanner ${session.directScannerReplies}; relayed scanner ${session.relayScannerReplies}; peak fresh/supported PIDs ${session.maxFreshPids}/${session.maxSupportedPids}")
+                appendLine("Fuel-sync acknowledgements during session: ${session.fuelAcknowledgements}")
                 appendLine("Observed reconnect: ${state.authenticatedConnections>1}; trip saved this session: ${state.savedRevision>0}")
                 appendLine("No peer names, pairing codes, account details, fuel amounts, sensor values or coordinates included.")
             })
