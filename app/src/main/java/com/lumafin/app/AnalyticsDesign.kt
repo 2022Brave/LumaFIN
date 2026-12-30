@@ -73,8 +73,9 @@ internal fun Modifier.finHeroGradient(base:Color,card:Color,accent:Color,seconda
             center=Offset(size.width*.09f,0f),radius=radius*.84f)
         val edge=Brush.radialGradient(listOf(secondary.copy(alpha=.12f),Color.Transparent),
             center=Offset(size.width,size.height),radius=radius*.70f)
-        val ground=Brush.linearGradient(listOf(card,base))
-        onDrawBehind { drawRect(ground);drawRect(glow);drawRect(edge) }
+        val ground=Brush.linearGradient(listOf(card,lerp(card,base,.64f),base))
+        val sheen=Brush.verticalGradient(listOf(Color.White.copy(alpha=.085f),Color.Transparent),endY=(size.height*.42f).coerceAtLeast(1f))
+        onDrawBehind { drawRect(ground);drawRect(glow);drawRect(edge);drawRect(sheen) }
     }
 
 @Composable private fun ExactBar(label:String,amount:Long,maximum:Long,currency:String,tint:Color){
@@ -149,5 +150,21 @@ internal fun Modifier.finHeroGradient(base:Color,card:Color,accent:Color,seconda
             }
         }
         OutlinedButton(onClick={onEdit(selectedBudget)},modifier=Modifier.fillMaxWidth()){Text("Edit selected limit")}
+    }
+}
+
+/** Compact, scoped summary. No claim of a live account balance or available cash. */
+@Composable internal fun OverviewTiles(report:InsightReport,currency:String){
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        listOf(Triple("Income recorded",report.totals.income,Glyph.DOWN),Triple("Other movement",report.totals.movement,Glyph.TRANSFER)).forEachIndexed{index,item->
+            val tint=if(index==0)cyan else warm
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(21.dp)).background(surface)
+                .border(1.dp,outline.copy(alpha=.65f),RoundedCornerShape(21.dp)).padding(12.dp),
+                verticalArrangement=Arrangement.spacedBy(7.dp)){
+                Box(Modifier.size(34.dp).background(tint.copy(alpha=.12f),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){FinGlyph(item.third,tint,Modifier.size(19.dp))}
+                Text(item.first,color=muted,style=MaterialTheme.typography.labelMedium)
+                FinAmount(money(item.second,currency),MaterialTheme.typography.titleLarge,tint)
+            }
+        }
     }
 }

@@ -19,7 +19,7 @@ object ReceiptRecognition {
         if(combined.any{it.contains(CONFLICT)||it.contains("OCR amount conflict")||ReceiptParser.competingLabelledAmounts(it)||PaymentReference.candidates(it).size>1})return CONFLICT
         val amounts=combined.map{ReceiptParser.parse(it).amount}.filter{it.isNotBlank()}.distinct()
         val refs=combined.map{PaymentReference.extract(it)}.filter{it.isNotBlank()}.distinct()
-        val statuses=combined.map{SharedText.parse(it).status}.toSet()
+        val statuses=combined.map{SharedText.parse(SmsIntelligence.normalize(it)).status}.toSet()
         if(amounts.size>1||refs.size>1||Status.SETTLED in statuses&&Status.FAILED in statuses)return CONFLICT
         return combined.maxByOrNull{grade(it)}?:note
     }

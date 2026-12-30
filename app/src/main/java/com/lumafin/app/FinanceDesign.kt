@@ -140,11 +140,11 @@ internal enum class Glyph { OVERVIEW, HISTORY, REVIEW, ADD, VEHICLE, CAPTURE, RE
 }
 
 @Composable internal fun FinNavItem(label: String, glyph: Glyph, active: Boolean, newItem: Boolean = false, badge: Int = 0, onClick: () -> Unit) {
-    val tint by animateColorAsState(if (newItem) heroInk else if (active) lime else muted,label="Navigation tint")
+    val tint by animateColorAsState(if (newItem) heroInk else if (active) lime else muted,FinMotion.change(),label="Navigation tint")
     val interaction=remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if(pressed) .92f else if(active) 1.05f else 1f, FinMotion.press(),label="Navigation spring")
-    val marker by animateColorAsState(if(newItem) lime else if(active) androidx.compose.ui.graphics.lerp(surface,lime,.2f) else Color.Transparent,label="Navigation marker")
+    val scale by animateFloatAsState(if(pressed) .96f else if(active) 1.035f else 1f, FinMotion.press(),label="Navigation spring")
+    val marker by animateColorAsState(if(newItem) lime else if(active) androidx.compose.ui.graphics.lerp(surface,lime,.2f) else Color.Transparent,FinMotion.change(),label="Navigation marker")
     Column(Modifier.fillMaxWidth().heightIn(min=64.dp).clip(RoundedCornerShape(18.dp))
         .clickable(interactionSource=interaction,indication=null,role=Role.Tab,onClick=onClick).semantics { selected = active }.padding(vertical=6.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {

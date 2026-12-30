@@ -9,7 +9,7 @@ object ReceiptParser {
     private val paid = Regex("(?i)^\\s*(?:total paid|amount paid|paid amount|payment amount|transaction amount|grand total)\\s*[:=–-]?\\s*")
     private val total = Regex("(?i)^\\s*(?:net total|invoice total|bill total|total amount|total)\\s*[:=–-]?\\s*")
     private fun amounts(text: String, label: Regex): List<String> {
-        val lines = text.lines()
+        val lines = SmsIntelligence.normalize(text).lines()
         return lines.mapIndexedNotNull { index, line ->
             val match = label.find(line) ?: return@mapIndexedNotNull null
             val tail = line.substring(match.range.last + 1).trim()
@@ -19,7 +19,8 @@ object ReceiptParser {
         }.distinct()
     }
     internal fun competingLabelledAmounts(text:String):Boolean = amounts(text,paid).ifEmpty{amounts(text,total)}.ifEmpty{explicitTransferAmounts(text)}.size>1
-    fun parse(text: String): Draft {
+    fun parse(raw: String): Draft {
+        val text=SmsIntelligence.normalize(raw)
         val general = SharedText.parse(text)
         // Do not assume INR for a receipt with signs of another currency.
         val foreign = SharedText.hasForeignCurrency(text)
@@ -36,15 +37,18 @@ object ReceiptParser {
     // A complete INR amount and explicit success on the same line. Never infer
     // payment from generic "paid", an invoice total, or status-bar numbers.
     private val successWithAmount=Regex("""(?im)^[ \t]*(?:(?:payment successful(?:ly)?|paid successfully|transaction successful(?:ly)?|payment completed|transaction completed|payment done successfully)[ \t]*[:–-]?[ \t]*(?:₹|INR|Rs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?|(?:₹|INR|Rs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?[ \t]+paid successfully)[ \t]*[✅✔✓]?[ \t]*$""")
-    fun explicitSuccess(text: String): Boolean =
-        (successLine.containsMatchIn(text)||successWithAmount.containsMatchIn(text)) &&
+    fun explicitSuccess(raw: String): Boolean {
+        val text=SmsIntelligence.normalize(raw)
+        return (successLine.containsMatchIn(text)||successWithAmount.containsMatchIn(text)) &&
         !Regex("(?i)\\b(?:failed|unsuccessful|declined|reversed|pending|processing|cancelled|canceled|not (?:paid|successful|completed)|amount due|otp)\\b").containsMatchIn(text)
+    }
     fun successfulMerchant(text: String): Boolean = explicitSuccess(text) &&
-        !Regex("(?i)\\b(?:money transfer|own.account|self transfer|credit card bill|repayment|recharge|cash withdrawal|refund|payment received|received from|credited to|collect request)\\b").containsMatchIn(text)
+        !Regex("(?i)\\b(?:money transfer|own.account|self transfer|credit card bill|repayment|recharge|cash withdrawal|refund|payment received|received from|credited to|collect request)\\b").containsMatchIn(SmsIntelligence.normalize(text))
     // Some UPI receipts put a standalone number between a success heading and
     // a line that explicitly spells the amount in rupees. Do not guess from an
     // arbitrary number, transaction ID, account suffix, or an unrelated app.
-    internal fun explicitTransferAmounts(text: String): List<String> {
+    internal fun explicitTransferAmounts(raw: String): List<String> {
+        val text=SmsIntelligence.normalize(raw)
         val lines = text.take(12000).lines().map { it.trim() }.filter { it.isNotBlank() }
         val heading = Regex("(?i)^(?:money sent successfully|payment successful(?:ly)?|paid successfully|sent successfully|transaction successful(?:ly)?|payment done successfully|transaction completed successfully)$")
         val rupees = Regex("(?i)^rupees\\s+[a-z][a-z\\s-]{1,90}\\s+only[.!]?$")

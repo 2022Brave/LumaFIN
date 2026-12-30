@@ -77,17 +77,18 @@ import java.time.LocalDate
         }
     }
     SettingsGroup("Salary cycle & reporting","Salary day ${activity.salaryDay} · reporting periods",expanded=="salary",{toggle("salary")}){SalarySettings(activity)}
-    SettingsGroup("Merchant recognition","Learn from your corrections",expanded=="merchant",{toggle("merchant")}){MerchantPreferencesPanel(snapshot,changeRules)}
+    SettingsGroup("Merchant recognition","Learn from your corrections",expanded=="merchant",{toggle("merchant")}){CategoryModelSettings(activity);MerchantPreferencesPanel(snapshot,changeRules)}
     SettingsGroup("Evening reminders","Private expense sorting and bill due alerts",expanded=="review",{toggle("review")}){EveningSortSettings(activity,revision)}
     SettingsGroup("Motion, sound & haptics","Interaction feedback and display benchmark",expanded=="motion",{toggle("motion")}){
         FeedbackSettings(activity)
         FrameBenchmarkSettings(activity)
     }
-    SettingsGroup("App updates","Installed v0.21.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+    SettingsGroup("App updates","Installed v0.22.0 · signed updates",expanded=="updates",{toggle("updates")}) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.22.0 — Smoother native motion, rolling summary digits, compact financial tiles, optional local category suggestions, wider local-language recognition and reference currency/trip tools.",color=muted)
             Text("v0.21.0 — Financial intelligence: contextual SMS parsing, masked account and card observations, due-date reminders, and an unrecognized-payment queue. Notices never count as spending.",color=muted)
             var older by rememberSaveable{mutableStateOf(false)}
             TextButton(onClick={older=!older}){Text(if(older)"Hide older releases" else "Show older releases");FinChevron(older)}
@@ -110,6 +111,7 @@ import java.time.LocalDate
             }}
         }
     }
+    SettingsGroup("Currency reference","Optional public FX estimates",expanded=="exchange",{toggle("exchange")}){CurrencyReferencePanel()}
     SettingsGroup("Reports","Export normalized transactions",expanded=="reports",{toggle("reports")}) {
         var exportPeriod by remember{mutableStateOf(selectedPeriod)}
         var exportCustom by remember{mutableStateOf(selectedRange)}

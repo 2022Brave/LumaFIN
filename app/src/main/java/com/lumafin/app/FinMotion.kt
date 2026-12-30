@@ -19,26 +19,34 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lumafin.app.ledger.ReceiptBatchCounts
 
 /** One finite, interruptible response per gesture. Compose's frame clock honors
  * the Android animator duration scale (including disabled animations). */
 internal object FinMotion {
-    const val QUICK = 140
-    const val CHANGE = 220
-    const val PANEL = 280
-    const val CHART = 480
+    const val QUICK = 110
+    const val CHANGE = 200
+    const val PANEL = 260
+    const val CHART = 440
     fun <T> change(): TweenSpec<T> = tween(CHANGE,easing=LumaEase)
     fun <T> panel(): TweenSpec<T> = tween(PANEL,easing=LumaEase)
     fun <T> chart(): TweenSpec<T> = tween(CHART,easing=LumaEase)
-    fun press(): SpringSpec<Float> = spring(dampingRatio=.72f,stiffness=620f)
+    val ExitEase = CubicBezierEasing(.4f,0f,1f,1f)
+    val DigitEase = CubicBezierEasing(.18f,.85f,.27f,1f)
+    fun press(): SpringSpec<Float> = spring(dampingRatio=.83f,stiffness=720f)
+    fun <T> exit(): TweenSpec<T> = tween(QUICK,easing=ExitEase)
 }
 
 internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClick:()->Unit):Modifier =
@@ -46,7 +54,7 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
         val activity=LocalContext.current as? MainActivity
         val interaction=remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
-        val scale by animateFloatAsState(if(pressed && enabled) .945f else 1f,FinMotion.press(),label="Touch response")
+        val scale by animateFloatAsState(if(pressed && enabled) .965f else 1f,FinMotion.press(),label="Touch response")
         this.clickable(interactionSource=interaction,indication=LocalIndication.current,enabled=enabled,role=role,onClick={activity?.feedback();onClick()})
             .graphicsLayer { scaleX=scale;scaleY=scale }
     }
@@ -69,7 +77,7 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
     val activity=LocalContext.current as? MainActivity
     val source=remember{MutableInteractionSource()}
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if(pressed&&enabled).935f else 1f,FinMotion.press(),label="Action press")
+    val scale by animateFloatAsState(if(pressed&&enabled).955f else 1f,FinMotion.press(),label="Action press")
     Button(onClick={activity?.feedback();onClick()},modifier=modifier.heightIn(min=48.dp).graphicsLayer{scaleX=scale;scaleY=scale},
         enabled=enabled,interactionSource=source,shape=RoundedCornerShape(18.dp),colors=colors,content=content)
 }
@@ -79,15 +87,51 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
     FinGlyph(Glyph.CHEVRON,muted,Modifier.size(20.dp).graphicsLayer { rotationZ=rotation })
 }
 
-@Composable internal fun FinAmount(value:String,style:TextStyle,color:Color=ivory,modifier:Modifier=Modifier){
-    // Only show real formatted values, never interpolated financial amounts.
-    AnimatedContent(targetState=value,modifier=modifier,transitionSpec={
-        (fadeIn(tween(FinMotion.CHANGE))+slideInVertically(tween(FinMotion.CHANGE,easing=LumaEase)){it/5}) togetherWith
-            (fadeOut(tween(FinMotion.QUICK))+slideOutVertically(tween(FinMotion.QUICK)){ -it/5 })
-    },label="Exact amount") { text ->
-        Text(text,style=style,color=color,maxLines=2)
+/** NumberFlow-inspired native digit movement. Only the current exact value is
+ * exposed to accessibility. Separators stay stationary for compatible amounts;
+ * width/format changes fall back to a whole-value transition. No interpolated money. */
+@Composable internal fun FinAmount(value:String,style:TextStyle,color:Color=ivory,modifier:Modifier=Modifier,rolling:Boolean=false){
+    if(!rolling){
+        AnimatedContent(targetState=value,modifier=modifier.clearAndSetSemantics{contentDescription=value},transitionSpec={
+            (fadeIn(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase))+slideInVertically(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase)){it/5}) togetherWith
+                (fadeOut(FinMotion.exit())+slideOutVertically(FinMotion.exit()){-it/5})
+        },label="Exact amount"){text->Text(text,style=style,color=color,maxLines=2)}
+        return
+    }
+    val pattern=amountPattern(value)
+    BoxWithConstraints(modifier.clearAndSetSemantics { contentDescription=value }){
+        val measurer=rememberTextMeasurer()
+        val widthPx=with(LocalDensity.current){maxWidth.toPx()}
+        val measured=remember(value,style,measurer){measurer.measure(AnnotatedString(value),style=style,softWrap=false).size.width}
+        // A little space for individual glyph rounding; long amounts wrap normally.
+        val digits=rolling && pattern!=null && measured+value.length*2 < widthPx
+        AnimatedContent(targetState=value,contentKey={if(digits) amountPattern(it)?:it else it},transitionSpec={
+            (fadeIn(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase))+slideInVertically(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase)){it/4}) togetherWith
+                (fadeOut(FinMotion.exit())+slideOutVertically(FinMotion.exit()){ -it/4 })
+        },label="Exact amount") { text ->
+            if(digits && amountPattern(text)==pattern){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    text.forEachIndexed { index,c ->
+                        key(index){
+                            if(c in '0'..'9'){
+                                AnimatedContent(targetState=c,transitionSpec={
+                                    val direction=if(targetState>initialState)1 else -1
+                                    ((fadeIn(tween(150))+slideInVertically(tween(260,easing=FinMotion.DigitEase)){direction*it}) togetherWith
+                                        (fadeOut(tween(130))+slideOutVertically(tween(230,easing=FinMotion.ExitEase)){-direction*it}))
+                                        .using(SizeTransform(clip=true){_,_->snap()})
+                                },label="Digit $index"){digit->Text(digit.toString(),style=style,color=color,softWrap=false,maxLines=1)}
+                            }else Text(c.toString(),style=style,color=color,softWrap=false,maxLines=1)
+                        }
+                    }
+                }
+            }else Text(text,style=style,color=color,maxLines=2)
+        }
     }
 }
+internal fun amountPattern(value:String):String? =
+    value.takeIf{it.length in 1..16&&it.any{c->c in '0'..'9'}&&it.none{c->c.isLetter()||c=='\n'}}
+        ?.map{if(it in '0'..'9') '0' else it}?.joinToString("")
+
 @Composable internal fun FinProgress(fraction:Float,tint:Color=lime,modifier:Modifier=Modifier){
     val animated by animateFloatAsState(fraction.coerceIn(0f,1f),FinMotion.chart(),label="Recorded progress")
     LinearProgressIndicator(progress={animated},modifier=modifier.fillMaxWidth().height(8.dp),color=tint,trackColor=raised)

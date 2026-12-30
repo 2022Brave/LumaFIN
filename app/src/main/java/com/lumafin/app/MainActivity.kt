@@ -630,8 +630,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                 alpha=1f-.12f*progress
             }, transitionSpec = {
                 val direction=navigationDirection
-                ((fadeIn(tween(195,delayMillis=145)) + slideInHorizontally(tween(340,easing=LumaEase)){direction*it/7} + scaleIn(tween(340,easing=LumaEase),initialScale=.975f)) togetherWith
-                    (fadeOut(tween(145))+slideOutHorizontally(tween(200,easing=LumaEase)){-direction*it/12})).using(SizeTransform(clip=true){_,_->snap()})
+                ((fadeIn(tween(185,delayMillis=45,easing=LumaEase)) + slideInHorizontally(tween(285,easing=LumaEase)){direction*it/9} + scaleIn(tween(285,easing=LumaEase),initialScale=.985f)) togetherWith
+                    (fadeOut(tween(125,easing=FinMotion.ExitEase))+slideOutHorizontally(tween(175,easing=FinMotion.ExitEase)){-direction*it/12})).using(SizeTransform(clip=true){_,_->snap()})
             },label="Page transition") { shown ->
             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(15.dp)) {
             when (shown) {
@@ -654,13 +654,14 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         if(analyticsTab!=AnalyticsTab.BUDGETS && trips.isNotEmpty())Box(Modifier.weight(1.4f)){Choice("Trip",listOf<String?>(null)+trips,selectedTrip,{it?:"All expenses"}){selectedTrip=it}}
                     }
                     AnimatedContent(targetState=analyticsTab,transitionSpec={
-                        ((fadeIn(tween(FinMotion.CHANGE,delayMillis=FinMotion.QUICK))+slideInHorizontally(tween(FinMotion.PANEL,easing=LumaEase)){it/12}+scaleIn(tween(FinMotion.PANEL),initialScale=.97f)) togetherWith fadeOut(tween(FinMotion.QUICK)))
+                        ((fadeIn(tween(FinMotion.CHANGE,delayMillis=35,easing=LumaEase))+slideInHorizontally(tween(FinMotion.PANEL,easing=LumaEase)){it/12}+scaleIn(tween(FinMotion.PANEL),initialScale=.97f)) togetherWith fadeOut(tween(FinMotion.QUICK)))
                             .using(SizeTransform(clip=true){_,_->snap()})
                     },label="Analytics view"){tab->
                         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(15.dp)){
                             when(tab){
                                 AnalyticsTab.SUMMARY->{
                                     SpendingHero(report,selectedCurrency,selectedTrip)
+                                    OverviewTiles(report,selectedCurrency)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         FinAction(onClick = { activity.chooseReceipt() }, enabled=!receiptUi.busy, colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ivory),
                                             modifier = Modifier.weight(1f).heightIn(min=52.dp)) {
@@ -687,10 +688,10 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                         }
                                     }
                                     FinancialBookShortcut(snapshot){financeBills=false;navigate(Page.FINANCE)}
-                                    MoneyActivityPanel(report,selectedCurrency)
                                     RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range,onAll={
                                         historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null;navigate(Page.HISTORY)
                                     },onEdit={item->editingEntry=item;correction=null;editingCapture=null;draftText=null;navigate(Page.ADD)})
+                                    MoneyActivityPanel(report,selectedCurrency)
                                 }
                                 AnalyticsTab.TRENDS->{
                                     PeriodComparison(report,selectedCurrency)
@@ -1168,13 +1169,13 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
             Text("Net spending", color=muted, style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
             FinChip(currency,lime)
         }
-        FinAmount(money(totals.net,currency),MaterialTheme.typography.displayMedium)
+        FinAmount(money(totals.net,currency),MaterialTheme.typography.displayMedium,rolling=true)
         if(trip!=null)Text(trip,color=muted,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
         if (report.trend.isNotEmpty() && report.trend.any{it.minor!=0L}) {
             val cumulative = report.trend.runningFold(0L) { sum,b -> sum+b.minor }
             val low=cumulative.minOrNull()!!.toDouble()
             val span=(cumulative.maxOrNull()!!.toDouble()-low).coerceAtLeast(1.0)
-            Canvas(Modifier.fillMaxWidth().height(62.dp).semantics { contentDescription = "Cumulative net spending: "+money(totals.net,currency) }) {
+            Canvas(Modifier.fillMaxWidth().height(88.dp).semantics { contentDescription = "Cumulative net spending: "+money(totals.net,currency) }) {
                 val points=cumulative.mapIndexed { i,v ->
                     Offset(size.width*i/(cumulative.size-1),size.height-4.dp.toPx()-(size.height-8.dp.toPx())*((v.toDouble()-low)/span).toFloat())
                 }
@@ -1207,11 +1208,11 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Purchases",color=muted,style=MaterialTheme.typography.labelMedium)
-                Text("${totals.count}",color=ivory,style=MaterialTheme.typography.titleLarge)
+                FinAmount("${totals.count}",MaterialTheme.typography.titleLarge)
             }
             Column(Modifier.weight(1.25f)) {
                 Text("Returned",color=muted,style=MaterialTheme.typography.labelMedium)
-                Text(money(totals.adjustments,currency),color=ivory,style=MaterialTheme.typography.titleLarge)
+                FinAmount(money(totals.adjustments,currency),MaterialTheme.typography.titleLarge,cyan)
             }
         }
     }
@@ -1636,6 +1637,7 @@ private fun VehiclePanel(snapshot: Snapshot, activity: MainActivity, revision: I
         }
         if (!allMeasured) Text("Efficiency requires measured fuel for every included trip. No guessed OBD values.", color = muted)
     }
+    TripEstimatePanel()
     Panel {
         Text("Completed journey sync", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text("Sync completed journeys over secure Bluetooth from a paired LumaOS device with a compatible exporter. Pair in Android settings first. Do not also import a journey recorded live.", color = muted)

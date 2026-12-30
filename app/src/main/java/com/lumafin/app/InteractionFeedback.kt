@@ -34,3 +34,19 @@ internal fun MainActivity.feedback(success:Boolean=false){
     }
     Text("Uses system feedback and sound settings. Background SMS capture stays silent.",color=muted,style=MaterialTheme.typography.bodySmall)
 }
+
+internal object CategoryModelPreference {
+    private fun prefs(c:Context)=c.getSharedPreferences("local_category_model",Context.MODE_PRIVATE)
+    fun enabled(c:Context)=prefs(c).getBoolean("enabled",false)
+    fun set(c:Context,value:Boolean){prefs(c).edit().putBoolean("enabled",value).apply()}
+}
+@Composable internal fun CategoryModelSettings(activity:MainActivity){
+    var enabled by remember{mutableStateOf(CategoryModelPreference.enabled(activity))}
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+        Column(Modifier.weight(1f)){
+            Text("Local learned suggestions")
+            Text("Optional small on-device classifier learns from your categorization. Suggestions require confirmation; no SMS or receipts are sent online.",color=muted,style=MaterialTheme.typography.bodySmall)
+        }
+        Switch(enabled,{enabled=it;CategoryModelPreference.set(activity,it);activity.feedback()})
+    }
+}
