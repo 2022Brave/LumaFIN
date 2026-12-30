@@ -102,7 +102,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
         Text("Delayed replies: ${session.delayedReplies} · longest round trip: ${session.maxRoundTripMs} ms",color=muted)
         TextButton(onClick={
             diagnosticCopied=copyDiagnostic(context,"LumaFIN CarLink report",buildString{
-                appendLine("LumaFIN v0.20.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
+                appendLine("LumaFIN v0.21.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
                 appendLine("Device ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
                 appendLine("Authenticated connections: ${state.authenticatedConnections}; replies: ${state.validReplies}; failed attempts: ${state.connectionFailures}")
                 appendLine("Connected: ${state.connected}; fresh reply: ${health.freshReply}; scanner: ${health.scannerConnected}")

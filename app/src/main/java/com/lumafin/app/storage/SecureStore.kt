@@ -109,6 +109,17 @@ object SnapshotJson {
     )
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)
+        put("accountObservations",JSONArray().apply{s.accountObservations.forEach{a->put(JSONObject().apply{
+            put("issuer",a.account.issuer);put("suffix",a.account.suffix);put("type",a.account.type.name)
+            put("valueType",a.valueType.name);put("minor",a.minor?:JSONObject.NULL);put("at",a.observedAt);put("id",a.sourceId)
+        })}})
+        put("billObservations",JSONArray().apply{s.billObservations.forEach{b->put(JSONObject().apply{
+            put("issuer",b.issuer);put("suffix",b.suffix);put("type",b.type.name);put("minor",b.minor)
+            put("due",b.due.toString());put("at",b.observedAt);put("id",b.sourceId);put("state",b.state.name)
+        })}})
+        put("unreadPayments",JSONArray().apply{s.unreadPayments.forEach{u->put(JSONObject().apply{
+            put("id",u.sourceId);put("issuer",u.issuer);put("at",u.observedAt);put("dismissed",u.dismissed)
+        })}})
         put("merchantPreferences",JSONArray().apply{s.merchantPreferences.forEach{p->put(JSONObject().apply{
             put("merchant",p.merchant);put("currency",p.currency);put("category",p.category?:JSONObject.NULL)
         })}})
@@ -186,6 +197,17 @@ object SnapshotJson {
             merchantPreferences=(j.optJSONArray("merchantPreferences")?:JSONArray()).objects{p->
                 MerchantPreference(p.getString("merchant"),p.getString("currency"),if(p.isNull("category"))null else p.getString("category"))
             }.also{require(it.size<=1000&&it.distinctBy{p->p.currency to p.merchant}.size==it.size)},
+            accountObservations=(j.optJSONArray("accountObservations")?:JSONArray()).objects{a->
+                AccountObservation(AccountIdentity(a.getString("issuer"),a.getString("suffix"),AccountType.valueOf(a.getString("type"))),
+                    ReportedValue.valueOf(a.getString("valueType")),if(a.isNull("minor"))null else a.getLong("minor"),a.getLong("at"),a.getString("id"))
+            }.also{require(it.size<=500&&it.distinctBy{a->a.account to a.valueType}.size==it.size)},
+            billObservations=(j.optJSONArray("billObservations")?:JSONArray()).objects{b->
+                BillObservation(b.getString("issuer"),b.getString("suffix"),BillType.valueOf(b.getString("type")),b.getLong("minor"),
+                    java.time.LocalDate.parse(b.getString("due")),b.getLong("at"),b.getString("id"),BillState.valueOf(b.getString("state")))
+            }.also{require(it.size<=1000&&it.distinctBy{b->b.key}.size==it.size)},
+            unreadPayments=(j.optJSONArray("unreadPayments")?:JSONArray()).objects{u->
+                UnreadPayment(u.getString("id"),u.getString("issuer"),u.getLong("at"),u.optBoolean("dismissed"))
+            }.also{require(it.size<=500&&it.distinctBy{u->u.sourceId}.size==it.size)},
             categoryBudgets = (j.optJSONArray("categoryBudgets") ?: JSONArray()).objects { b ->
                 CategoryBudget(b.getString("category"),b.getString("currency"),b.getLong("limitMinor"))
             }

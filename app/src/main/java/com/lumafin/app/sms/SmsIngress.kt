@@ -8,6 +8,9 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
+import com.lumafin.app.ledger.SmsIntelligence
+import com.lumafin.app.ledger.SmsSignals
+import com.lumafin.app.ledger.SmsFinancialBook
 import com.lumafin.app.ledger.BankSms
 import com.lumafin.app.ledger.AlertReason
 import com.lumafin.app.notifications.CaptureDiagnostics
@@ -65,6 +68,7 @@ object SmsIngress {
                     return@Thread
                 }
                 val rows = ArrayList<Evidence>()
+                val signals = ArrayList<SmsSignals>()
                 val now=System.currentTimeMillis()
                 val bounds=range?.let{ReportPeriods.bounds(it)} ?: (now-days.coerceIn(1,90)*DAY to now+1)
                 val since=bounds.first
@@ -91,6 +95,8 @@ object SmsIngress {
                             prefs.approved + sender.trim().uppercase(java.util.Locale.ROOT))
                         reasons[assessment.reason]=(reasons[assessment.reason]?:0)+1
                         assessment.evidence?.let(rows::add)
+                        val signal=SmsIntelligence.observations(sender,body,"inbox:$providerId:$receivedAt",receivedAt,assessment)
+                        if(signal.accounts.isNotEmpty()||signal.bills.isNotEmpty()||signal.unresolved!=null)signals.add(signal)
                     }
                 }
                 // Respect settings/permission changes made during a scan.
@@ -104,7 +110,11 @@ object SmsIngress {
                 var updated = false
                 val secure = SecureStore(app)
                 secure.transact { latest ->
-                    Ledger.captureAlerts(latest, rows.sortedBy { it.epochMillis }).also {
+                    val dismissedUnread=latest.unreadPayments.filter{it.dismissed}.map{it.sourceId}.toHashSet()
+                    val eligible=rows.filterNot{it.sourceId in dismissedUnread}
+                    val paymentResult=Ledger.captureAlerts(latest, eligible.sortedBy { it.epochMillis })
+                    val observed=SmsFinancialBook.capture(paymentResult.snapshot,signals,eligible.map{it.sourceId}.toSet())
+                    paymentResult.copy(snapshot=observed).also {
                         val oldEntries=latest.entries.associateBy{entry->entry.id}
                         val oldReviews=latest.reviews.map{review->review.id}.toSet()
                         added=it.snapshot.entries.count{entry->entry.id !in oldEntries}
@@ -117,7 +127,7 @@ object SmsIngress {
                     }
                 }
                 CaptureDiagnostics.recordSms(app,SmsScanReport(System.currentTimeMillis(),(range?.days?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()?:days.coerceIn(1,90)),inspected,matched,reasons,added+review+linked,truncated,false,scope,range!=null))
-                val summary = "$scope: $added new logs · $review new review items · $linked linked alerts · $matched approved SMS · ${rows.size} recognized." +
+                val summary = "$scope: $added new logs · $review new review items · $linked linked alerts · $matched approved SMS · ${rows.size} recognized · ${signals.count{it.accounts.isNotEmpty()||it.bills.isNotEmpty()}} account/bill messages." +
                     if (truncated) " Scan capped at $ROW_LIMIT recent inbox rows." else ""
                 main.post {
                     if (updated) registered.forEach { it() }

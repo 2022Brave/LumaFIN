@@ -115,6 +115,9 @@ class MainActivity : ComponentActivity() {
             completed={manualSmsResult=if(it.startsWith("${range.start} – ${range.end}"))it else "${range.start} – ${range.end}: $it";smsRevision.intValue++})
     }
 
+    var openFinanceRequest by mutableStateOf(false)
+        private set
+    fun consumeFinanceRequest(){openFinanceRequest=false}
     var openReviewRequest by mutableStateOf(false)
         private set
     fun consumeReviewRequest(){openReviewRequest=false}
@@ -430,6 +433,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); acceptIntent(intent) }
     private fun acceptIntent(intent: Intent) {
+        if(intent.action==com.lumafin.app.notifications.SortReminders.OPEN_FINANCE){openFinanceRequest=true;return}
         if(intent.action==com.lumafin.app.notifications.SortReminders.OPEN_REVIEW){openReviewRequest=true;return}
         if(intent.action==Intent.ACTION_SEND_MULTIPLE){
             val uris=runCatching{
@@ -472,7 +476,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Page(val label: String) { HOME("Overview"), HISTORY("History"), REVIEW("Review"), ADD("Add"), VEHICLE("Vehicle"), SMS("SMS"), SETTINGS("Settings") }
+private enum class Page(val label: String) { HOME("Overview"), HISTORY("History"), REVIEW("Review"), ADD("Add"), VEHICLE("Vehicle"), SMS("SMS"), FINANCE("Accounts & bills"), SETTINGS("Settings") }
 
 @Composable
 private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () -> Unit, store: SecureStore,
@@ -538,6 +542,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     var historyFilter by remember { mutableStateOf(HistoryFilter.ALL) }
     var analyticsTab by remember { mutableStateOf(AnalyticsTab.SUMMARY) }
     var recentReceipt by remember { mutableStateOf<String?>(null) }
+    var financeBills by remember{mutableStateOf(false)}
+    LaunchedEffect(activity.openFinanceRequest){if(activity.openFinanceRequest){financeBills=true;navigate(Page.FINANCE);activity.consumeFinanceRequest()}}
     LaunchedEffect(activity.openReviewRequest){if(activity.openReviewRequest){navigate(Page.REVIEW);activity.consumeReviewRequest()}}
     LaunchedEffect(page,analyticsTab,period){activity.refresh.boost()}
     LaunchedEffect(shared) {
@@ -575,8 +581,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         listOf(Page.HOME,Page.HISTORY,Page.ADD,Page.REVIEW,Page.VEHICLE).forEach { p ->
                             Box(Modifier.weight(1f)) {
                                 FinNavItem(
-                                    label = when(p) { Page.HOME -> "Home"; Page.HISTORY -> "Activity"; Page.REVIEW -> "Review"; Page.ADD -> "Add"; Page.VEHICLE -> "Vehicle"; Page.SMS -> "Capture"; Page.SETTINGS -> "Settings" },
-                                    glyph = when(p) { Page.HOME -> Glyph.OVERVIEW; Page.HISTORY -> Glyph.HISTORY; Page.REVIEW -> Glyph.REVIEW; Page.ADD -> Glyph.ADD; Page.VEHICLE -> Glyph.VEHICLE; Page.SMS -> Glyph.CAPTURE; Page.SETTINGS -> Glyph.SETTINGS },
+                                    label = when(p) { Page.HOME -> "Home"; Page.HISTORY -> "Activity"; Page.REVIEW -> "Review"; Page.ADD -> "Add"; Page.VEHICLE -> "Vehicle"; Page.SMS -> "Capture"; Page.FINANCE -> "Accounts"; Page.SETTINGS -> "Settings" },
+                                    glyph = when(p) { Page.HOME -> Glyph.OVERVIEW; Page.HISTORY -> Glyph.HISTORY; Page.REVIEW -> Glyph.REVIEW; Page.ADD -> Glyph.ADD; Page.VEHICLE -> Glyph.VEHICLE; Page.SMS -> Glyph.CAPTURE; Page.FINANCE -> Glyph.CAPTURE; Page.SETTINGS -> Glyph.SETTINGS },
                                     active = p == page, newItem = p == Page.ADD, badge = if(p == Page.REVIEW) snapshot.reviews.size+sortableEntries+unresolvedReceiptCount else 0,
                                     onClick = {
                                         if(p == Page.HOME && page == Page.HOME) analyticsTab=AnalyticsTab.SUMMARY
@@ -680,6 +686,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                             }
                                         }
                                     }
+                                    FinancialBookShortcut(snapshot){financeBills=false;navigate(Page.FINANCE)}
                                     MoneyActivityPanel(report,selectedCurrency)
                                     RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range,onAll={
                                         historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null;navigate(Page.HISTORY)
@@ -787,6 +794,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     }
                 }
                 Page.SETTINGS -> SettingsPanel(activity,revision,palette,choosePalette,snapshot,{change->persist(change)},period,customRange) { navigate(Page.SMS) }
+                Page.FINANCE -> FinancialBookPanel(snapshot,financeBills,{change->persist(change)},{navigate(Page.SMS)},
+                    {draftText=null;correction=null;editingEntry=null;editingCapture=null;navigate(Page.ADD)})
                 Page.SMS -> SmsPanel(activity, revision, smsMessage, requestSms, stopSms, scanSms)
                 Page.VEHICLE -> {
                     val vehicleCurrencies=(listOf("INR")+snapshot.budgets.map { it.currency }+snapshot.entries.map { it.canonical.currency }).distinct()

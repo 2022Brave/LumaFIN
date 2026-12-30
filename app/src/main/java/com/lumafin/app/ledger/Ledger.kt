@@ -56,7 +56,7 @@ data class Evidence(
 data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>, val revisions: List<EditRevision> = emptyList())
 data class EditRevision(val before: Evidence, val after: Evidence, val editedAt: Long, val undo: Boolean = false)
 data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
-data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList(), val activeTrip: ActiveTrip? = null, val categoryBudgets: List<CategoryBudget> = emptyList(), val merchantPreferences: List<MerchantPreference> = emptyList())
+data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList(), val activeTrip: ActiveTrip? = null, val categoryBudgets: List<CategoryBudget> = emptyList(), val merchantPreferences: List<MerchantPreference> = emptyList(), val accountObservations: List<AccountObservation> = emptyList(), val billObservations: List<BillObservation> = emptyList(), val unreadPayments: List<UnreadPayment> = emptyList())
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
 data class Totals(val gross: Long, val adjustments: Long, val income: Long, val movement: Long, val count: Int) {
@@ -65,6 +65,12 @@ data class Totals(val gross: Long, val adjustments: Long, val income: Long, val 
 private fun key(s: String) = s.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
 private fun compatible(a: Evidence, b: Evidence): Boolean {
     if (a.kind != b.kind || a.minor != b.minor || a.currency != b.currency || a.originalId != b.originalId) return false
+    // Never collapse two distinct explicit UPI references, even after an
+    // amount/time-based review suggestion. Correct the source details first.
+    if(PaymentReference.isUpi(a.reference)&&PaymentReference.isUpi(b.reference)&&
+        !a.reference.equals(b.reference,true))return false
+    if(PaymentReference.isUpi(a.reference)&&a.reference.equals(b.reference,true)&&
+        abs(a.epochMillis-b.epochMillis)>7*86_400_000L)return false
     if (a.fuelPurchasedMillilitres != null && b.fuelPurchasedMillilitres != null &&
         a.fuelPurchasedMillilitres != b.fuelPurchasedMillilitres) return false
     // Opposite legs of an explicitly classified transfer may display different accounts.
