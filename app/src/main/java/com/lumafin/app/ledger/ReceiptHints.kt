@@ -24,7 +24,8 @@ object ReceiptDetails {
         "Parking" to Regex("(?i)\\b(?:parking fee|parking charge|parking receipt|parking payment|office parking|car parking)\\b")
     )
     private val volume = Regex("(?i)^\\s*(?:fuel\\s+(?:quantity|qty|dispensed)|volume|quantity|qty)\\s*[:=]?\\s*(\\d{1,5}(?:\\.\\d{1,3})?)\\s*(?:L|LTRS?|LITRES?|LITERS?)\\s*$")
-    fun suggest(text: String, today: LocalDate = LocalDate.now()): ReceiptHints {
+    fun suggest(raw: String, today: LocalDate = LocalDate.now()): ReceiptHints {
+        val text=SmsIntelligence.normalize(raw)
         val lines = text.take(12000).lines()
         // "To:" is only a recipient suggestion on the specific receipts identified by the amount-layout rule.
         val confirmedLayout = ReceiptParser.explicitSuccess(text) && ReceiptParser.parse(text).amount.isNotBlank() || ReceiptParser.explicitTransferAmounts(text).size == 1

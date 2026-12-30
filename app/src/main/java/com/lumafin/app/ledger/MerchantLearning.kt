@@ -34,6 +34,14 @@ object MerchantLearning {
         val result=merchantKey(normalized)
         return result.takeIf{learnable(it)}
     }
+    /** Do not use approximate matching when the user has already taught this alias,
+     * including an explicit always-ask preference or conflicting choices. */
+    fun hasTeaching(s:Snapshot,e:Evidence):Boolean {
+        val normalized=alias(e.party)?:return true
+        return s.merchantPreferences.any{it.currency==e.currency&&alias(it.merchant)==normalized}||
+            s.entries.any{val prior=it.canonical;prior.currency==e.currency&&alias(prior.party)==normalized&&
+                (prior.categoryOrigin==CategoryOrigin.USER||prior.source==Source.MANUAL&&prior.categoryOrigin==CategoryOrigin.UNSPECIFIED)}
+    }
     fun preference(s:Snapshot,e:Evidence):MerchantPreference? =
         s.merchantPreferences.firstOrNull{it.currency==e.currency&&it.merchant==merchantKey(e.party)}
     fun setPreference(s:Snapshot,party:String,currency:String,category:String?):Result {

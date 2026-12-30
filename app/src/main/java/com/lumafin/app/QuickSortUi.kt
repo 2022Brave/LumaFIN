@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.lumafin.app.ledger.*
 import java.time.Instant
@@ -23,6 +24,8 @@ import java.time.format.DateTimeFormatter
 private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?=null,val review:Review?=null)
 @Composable internal fun QuickSortPanel(snapshot:Snapshot,reviews:List<Review>,entries:List<Entry>,
     sortReview:(Review,String,Boolean)->Unit,sortEntry:(Entry,String,Boolean)->Unit,editReview:(Review)->Unit,editEntry:(Entry)->Unit){
+    val context=LocalContext.current
+    val modelEnabled=remember(context){CategoryModelPreference.enabled(context)}
     val queue=remember(reviews,entries){
         (reviews.map{SortItem(it.id,it.evidence,review=it)}+entries.map{SortItem(it.id,it.canonical,entry=it)})
             .sortedByDescending{it.evidence.epochMillis}
@@ -39,8 +42,8 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
             LinearProgressIndicator(progress={completion},modifier=Modifier.weight(1f),color=lime,trackColor=raised)
         }
         AnimatedContent(targetState=head,contentKey={it?.id},transitionSpec={
-            (fadeIn(tween(180,delayMillis=145))+slideInHorizontally(tween(320,easing=LumaEase)){it/4}+scaleIn(tween(320),initialScale=.94f)) togetherWith
-                (fadeOut(tween(145))+slideOutHorizontally(tween(220,easing=LumaEase)){-it/3})
+            (fadeIn(tween(175,delayMillis=40,easing=LumaEase))+slideInHorizontally(tween(275,easing=LumaEase)){it/6}+scaleIn(tween(275,easing=LumaEase),initialScale=.975f)) togetherWith
+                (fadeOut(tween(125))+slideOutHorizontally(tween(170,easing=FinMotion.ExitEase)){-it/5})
         },label="Sort next payment"){item->
             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 if(item==null){
@@ -51,6 +54,7 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                     var rememberMerchant by remember(item.id){mutableStateOf(false)}
                     var showMore by remember(item.id){mutableStateOf(false)}
                     val suggestion=remember(snapshot,e){MerchantLearning.suggest(snapshot,e)}
+                    val model=remember(snapshot,e,modelEnabled,suggestion){if(modelEnabled&&suggestion==null)LocalCategoryModel.suggest(snapshot,e) else null}
                     FinAmount(money(e.minor,e.currency),MaterialTheme.typography.headlineLarge,lime)
                     Text(e.party.ifBlank{"Captured payment"},style=MaterialTheme.typography.titleMedium)
                     Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a")),color=muted)
@@ -60,6 +64,12 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                             Text("Suggested: ${suggestion.category}")
                         }
                         Text(when(suggestion.origin){CategoryOrigin.LEARNED->"Learned from your corrections";CategoryOrigin.PREFERENCE->"Your saved merchant preference";else->"Merchant name match"},color=muted,style=MaterialTheme.typography.labelMedium)
+                    }
+                    if(model!=null){
+                        FinAction(onClick={if(head?.id==item.id){item.review?.let{sortReview(it,model.category,rememberMerchant)} ?: item.entry?.let{sortEntry(it,model.category,rememberMerchant)}}},modifier=Modifier.fillMaxWidth()){
+                            Text("Local suggestion: ${model.category}")
+                        }
+                        Text("Based on ${model.examples} similar merchants you categorized. Confirm before applying.",color=muted,style=MaterialTheme.typography.labelMedium)
                     }
                     Text(if(item.review!=null) "Choose a category to confirm this was spending." else "Already counted · choose a category.",color=ivory,style=MaterialTheme.typography.bodySmall)
                     if(MerchantLearning.learnable(e.party)){
@@ -71,7 +81,7 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                             }
                         }
                     }
-                    val categories=Ledger.quickCategories.filter{it!=suggestion?.category}
+                    val categories=Ledger.quickCategories.filter{it!=suggestion?.category&&it!=model?.category}
                     val visible=if(showMore)categories else categories.take(6)
                     visible.chunked(2).forEach{group->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){

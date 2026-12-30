@@ -16,16 +16,37 @@ object SmsIntelligence {
         "क्रेडिट कार्ड" to "credit card", "डेबिट कार्ड" to "debit card",
         "उपलब्ध शेष" to "available balance", "उपलब्ध बैलेंस" to "available balance",
         "भुगतान लंबित" to "payment pending", "भुगतान विफल" to "payment failed",
-        "भुगतान सफल" to "payment successful", "डेबिट नहीं" to "not debited", "क्रेडिट नहीं" to "not credited",
-        "काटे गए" to "debited", "जमा हुए" to "credited", "खर्च किए" to "spent",
+        "भुगतान सफल नहीं" to "payment failed", "भुगतान सफल" to "payment successful", "डेबिट नहीं" to "not debited", "क्रेडिट नहीं" to "not credited",
+        "काटे नहीं गए" to "not debited", "जमा नहीं हुए" to "not credited", "काटे गए" to "debited", "जमा हुए" to "credited", "खर्च किए" to "spent",
         "की देय राशि" to "amount due", "देय तिथि" to "due date",
         "ओटीपी" to "OTP", "पिन" to "PIN", "पासवर्ड" to "password",
+        "कुल भुगतान" to "total paid", "भुगतान राशि" to "payment amount",
+        "कुल राशि" to "total amount", "व्यापारी का नाम" to "merchant name",
+        "भुगतान की तारीख" to "payment date", "भुगतान का समय" to "payment time",
+        "रक्कम वजा झाली नाही" to "not debited", "रक्कम जमा झाली नाही" to "not credited",
+        "तुमच्या खात्यातून" to "from your account", "तुमच्या खात्यात" to "to your account",
+        "रक्कम वजा झाली" to "debited", "रक्कम जमा झाली" to "credited",
+        "पेमेंट अयशस्वी" to "payment failed", "पेमेंट प्रलंबित" to "payment pending", "पेमेंट यशस्वी नाही" to "payment failed", "पेमेंट यशस्वी" to "payment successful",
+        "আপনার অ্যাকাউন্ট থেকে" to "from your account", "আপনার অ্যাকাউন্টে" to "to your account",
+        "টাকা কাটা হয়নি" to "not debited", "টাকা জমা হয়নি" to "not credited",
+        "টাকা কাটা হয়েছে" to "debited", "টাকা জমা হয়েছে" to "credited",
+        "পেমেন্ট ব্যর্থ" to "payment failed", "পেমেন্ট অপেক্ষমাণ" to "payment pending", "পেমেন্ট সফল হয়নি" to "payment failed", "পেমেন্ট সফল" to "payment successful",
+        "ওটিপি" to "OTP", "পিন" to "PIN", "পাসওয়ার্ড" to "password",
+        "તમારા ખાતામાંથી" to "from your account", "તમારા ખાતામાં" to "to your account",
+        "રકમ કપાઈ નથી" to "not debited", "રકમ જમા થઈ નથી" to "not credited",
+        "રકમ કપાઈ" to "debited", "રકમ જમા થઈ" to "credited",
+        "ચુકવણી નિષ્ફળ" to "payment failed", "ચુકવણી બાકી" to "payment pending", "ચુકવણી સફળ નથી" to "payment failed", "ચુકવણી સફળ" to "payment successful",
+        "ઓટીપી" to "OTP", "પિન" to "PIN", "પાસવર્ડ" to "password",
         "डेबिट" to "debited", "क्रेडिट" to "credited"
     ).map{(from,to)->Regex("(?<![\\p{L}\\p{M}])"+Regex.escape(from)+"(?![\\p{L}\\p{M}])",RegexOption.IGNORE_CASE) to to}
     fun normalize(body:String):String {
         val digits=body.map{c->if(Character.isDigit(c))Character.digit(c,10).takeIf{it in 0..9}?.let{'0'+it}?:c else c}.joinToString("")
-        if(digits.none{it in '\u0900'..'\u097f'}&&!digits.contains("aapke khate",true))return digits
-        return translations.fold(digits){text,(pattern,replacement)->pattern.replace(text,replacement)}
+        if(digits.none{it in '\u0900'..'\u09ff'||it in '\u0a80'..'\u0aff'}&&!digits.contains("aapke khate",true))return digits
+        val translated=translations.fold(digits){text,(pattern,replacement)->pattern.replace(text,replacement)}
+        // Unknown residual negation makes the alert ambiguous; never upgrade it
+        // to a successful payment simply because one translated word matched.
+        val negative=Regex("(?<![\\p{L}\\p{M}])(?:नहीं|नाही|হয়নি|নয়|নেই|નથી)(?![\\p{L}\\p{M}])")
+        return if(negative.containsMatchIn(translated)) translated+"\nprocessing" else translated
     }
     private const val amount="(?:₹|INR\\b|Rs\\.?(?![A-Za-z])|रु\\.?|रुपये)\\s*[:=]?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?![0-9A-Za-z]|[,.][0-9])"
     private const val balance="(?:(?:av[al]?l?\\.?|available|closing|remaining|ledger|current|updated)\\s+(?:account\\s+)?(?:bal(?:ance)?))"
@@ -89,7 +110,11 @@ object SmsIntelligence {
         val bank=PaymentDetails.accountSuffix(text).removePrefix("••••").takeIf{it.length==4}
         val accounts=mutableListOf<AccountObservation>()
         // Conflicting card/account identifiers cannot be assigned by guesswork.
-        if((card!=null&&bank==null || bank!=null&&card==null) && (assessment.reason==AlertReason.NO_ACTION || assessment.evidence?.status==Status.SETTLED)){
+        val counterparty=Regex("""(?i)\b(?:to|from)\s+(?:the\s+)?(?:recipient|beneficiary|merchant|other|third[ -]party)(?:'s)?\b|\b(?:beneficiary|recipient|merchant)\s+(?:a/c|account|acct|card)\b""").containsMatchIn(text)
+        val debitToBank=meta.outgoing&&Regex("""(?i)\bto\s+(?!your\b|own\b)(?:a/c|account|acct)\b""").containsMatchIn(text)
+        val creditFromBank=!meta.outgoing&&Regex("""(?i)\b(?:credited|received)\b[^.;\n]{0,80}\bfrom\s+(?!your\b|own\b)(?:a/c|account|acct)\b""").containsMatchIn(text)
+        val settlingForeignCard=assessment.evidence?.kind==Kind.CARD_SETTLEMENT && !Regex("""(?i)\byour\s+(?:credit\s+)?card\b""").containsMatchIn(text)
+        if(!counterparty && !debitToBank && !creditFromBank && !settlingForeignCard && (card!=null&&bank==null || bank!=null&&card==null) && (assessment.reason==AlertReason.NO_ACTION || assessment.evidence?.status==Status.SETTLED)){
             val id=AccountIdentity(issuer,card?:bank!!,if(card!=null)AccountType.CARD else AccountType.BANK)
             val matches=balanceField.findAll(text).mapNotNull{m->
                 val type=if(m.groupValues[1].contains("limit",true))ReportedValue.AVAILABLE_LIMIT else ReportedValue.BALANCE

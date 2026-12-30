@@ -16,6 +16,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
     }
     val hasAttachment get() = source == Source.RECEIPT
     fun evidence(): Evidence? {
+        val text=SmsIntelligence.normalize(this.text)
         val ranked = ReceiptParser.parse(text)
         val parsed = if(source == Source.SHARED_TEXT && ranked.amount.isBlank()) {
             val general=SharedText.parse(text)
@@ -52,7 +53,8 @@ object ReceiptTimes {
         // Preserve explicit currency for ambiguous numeric date interpretation.
         return paymentTime(pairs.single()+"\n"+if(Regex("""(?i)₹|\bINR\b|\bRs\.?""").containsMatchIn(text))"INR" else "",capturedAt,zone)
     }
-    fun paymentTime(text: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
+    fun paymentTime(raw: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
+        val text=SmsIntelligence.normalize(raw)
         fun parse(rawDate:String,rawTime:String):Long?=runCatching{
             val cleanDate=rawDate.replace(Regex("\\s+")," ").let{if(it.any(Char::isLetter))it.replace('-',' ') else if(it.matches(Regex("\\d{1,2}-.*")))it.replace('-','/') else it}
             val cleanTime=rawTime.trim().replace(Regex("\\s+")," ").uppercase(Locale.ENGLISH).replace(Regex("(?<=\\d)(AM|PM)$")){" "+it.value}
