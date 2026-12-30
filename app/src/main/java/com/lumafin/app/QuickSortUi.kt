@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.lumafin.app.ledger.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -21,6 +23,7 @@ import java.time.format.DateTimeFormatter
     if(e.payment.timeOrigin!=TimeOrigin.UNKNOWN) Text(e.payment.timeOrigin.label,color=muted,style=MaterialTheme.typography.labelMedium)
 }
 
+private data class ModelResult(val snapshot:Snapshot,val evidence:Evidence,val hint:LocalCategoryHint?)
 private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?=null,val review:Review?=null)
 @Composable internal fun QuickSortPanel(snapshot:Snapshot,reviews:List<Review>,entries:List<Entry>,
     sortReview:(Review,String,Boolean)->Unit,sortEntry:(Entry,String,Boolean)->Unit,editReview:(Review)->Unit,editEntry:(Entry)->Unit){
@@ -54,7 +57,14 @@ private data class SortItem(val id:String,val evidence:Evidence,val entry:Entry?
                     var rememberMerchant by remember(item.id){mutableStateOf(false)}
                     var showMore by remember(item.id){mutableStateOf(false)}
                     val suggestion=remember(snapshot,e){MerchantLearning.suggest(snapshot,e)}
-                    val model=remember(snapshot,e,modelEnabled,suggestion){if(modelEnabled&&suggestion==null)LocalCategoryModel.suggest(snapshot,e) else null}
+                    val modelResult by produceState<ModelResult?>(null,snapshot,e,modelEnabled,suggestion){
+                        value=null
+                        if(modelEnabled&&suggestion==null){
+                            val hint=withContext(Dispatchers.Default){LocalCategoryModel.suggest(snapshot,e)}
+                            value=ModelResult(snapshot,e,hint)
+                        }
+                    }
+                    val model=modelResult?.takeIf{it.snapshot===snapshot&&it.evidence==e&&modelEnabled&&suggestion==null}?.hint
                     FinAmount(money(e.minor,e.currency),MaterialTheme.typography.headlineLarge,lime)
                     Text(e.party.ifBlank{"Captured payment"},style=MaterialTheme.typography.titleMedium)
                     Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a")),color=muted)

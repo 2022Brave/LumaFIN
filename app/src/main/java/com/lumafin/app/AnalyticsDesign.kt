@@ -144,7 +144,7 @@ internal fun Modifier.finHeroGradient(base:Color,card:Color,accent:Color,seconda
                 Text(selectedBudget.budget.category,style=MaterialTheme.typography.titleMedium)
                 FinAmount(money(if(selectedBudget.overMinor>0L)selectedBudget.overMinor else selectedBudget.remainingMinor,currency),
                     MaterialTheme.typography.headlineSmall,tint)
-                Text(if(selectedBudget.overMinor>0L)"Over limit" else if(selectedBudget.remainingMinor==0L)"Limit reached" else "Remaining this month",
+                Text(if(selectedBudget.overMinor>0L)"Over limit" else if(selectedBudget.remainingMinor==0L)"Limit reached" else "Remaining this cycle",
                     color=muted,style=MaterialTheme.typography.bodySmall)
                 Text(money(selectedBudget.spent,currency)+" / "+money(selectedBudget.budget.limitMinor,currency),color=muted,style=MaterialTheme.typography.bodySmall)
             }
