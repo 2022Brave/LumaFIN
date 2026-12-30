@@ -1,0 +1,170 @@
+package com.lumafin.app.ledger
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.ResolverStyle
+import java.util.Locale
+
+/** Original, deterministic SMS interpretation. Only explicitly labelled INR values
+ * are accepted here; no raw text, links, full account numbers or credentials survive. */
+object SmsIntelligence {
+    private val translations=listOf(
+        "आपके खाते से" to "from your account", "आपके खाते में" to "to your account",
+        "aapke khate se" to "from your account", "aapke khate mein" to "to your account",
+        "क्रेडिट कार्ड" to "credit card", "डेबिट कार्ड" to "debit card",
+        "उपलब्ध शेष" to "available balance", "उपलब्ध बैलेंस" to "available balance",
+        "भुगतान लंबित" to "payment pending", "भुगतान विफल" to "payment failed",
+        "भुगतान सफल" to "payment successful", "डेबिट नहीं" to "not debited", "क्रेडिट नहीं" to "not credited",
+        "काटे गए" to "debited", "जमा हुए" to "credited", "खर्च किए" to "spent",
+        "की देय राशि" to "amount due", "देय तिथि" to "due date",
+        "ओटीपी" to "OTP", "पिन" to "PIN", "पासवर्ड" to "password",
+        "डेबिट" to "debited", "क्रेडिट" to "credited"
+    ).map{(from,to)->Regex("(?<![\\p{L}\\p{M}])"+Regex.escape(from)+"(?![\\p{L}\\p{M}])",RegexOption.IGNORE_CASE) to to}
+    fun normalize(body:String):String {
+        val digits=body.map{c->if(Character.isDigit(c))Character.digit(c,10).takeIf{it in 0..9}?.let{'0'+it}?:c else c}.joinToString("")
+        if(digits.none{it in '\u0900'..'\u097f'}&&!digits.contains("aapke khate",true))return digits
+        return translations.fold(digits){text,(pattern,replacement)->pattern.replace(text,replacement)}
+    }
+    private const val amount="(?:₹|INR\\b|Rs\\.?(?![A-Za-z])|रु\\.?|रुपये)\\s*[:=]?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?![0-9A-Za-z]|[,.][0-9])"
+    private const val balance="(?:(?:av[al]?l?\\.?|available|closing|remaining|ledger|current|updated)\\s+(?:account\\s+)?(?:bal(?:ance)?))"
+    private const val limit="(?:av[al]?l?\\.?|available|remaining)\\s+(?:credit\\s+)?limit"
+    private val balanceField=Regex("(?i)\\b($balance|$limit|balance)\\s*(?:is|of|[:=])?\\s*$amount")
+    private val marker=Regex("(?i)₹|\\b(?:INR|Rs\\.?)\\b|रुपये|रु")
+    private val dueField=Regex("(?i)\\b(?:total (?:amount )?due|amount due|total payable|outstanding amount|bill amount|amount payable|(?:your )?(?:electricity|water|gas|mobile|postpaid|broadband|credit card) bill|(?:insurance )?premium due|EMI due)\\s*(?:is|of|[:=])?\\s*$amount")
+    private val billDate=Regex("(?i)\\b(?:due date|pay (?:on or )?before|pay by|payable by|due on|last date)\\s*[:=]?\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4}|\\d{1,2}[ -][A-Za-z]{3,9}[ -]\\d{4})(?![0-9A-Za-z])")
+    private val billProof=Regex("(?i)\\b(?:credit card|electricity|water bill|gas bill|postpaid|broadband|bill|EMI|premium|insurance|subscription|invoice)\\b")
+    private val notBill=Regex("(?i)\\b(?:offer|cashback|discount|reward|pre[ -]?approved|apply now|loan available|starting from|convert|paid|received|successful|debited|credited|failed|cancelled|canceled|not due|no dues|zero due)\\b")
+    private val dueProof=Regex("(?i)\\b(?:total (?:amount )?due|amount due|total payable|amount payable|bill amount|due date|pay by|pay before|payable by|due on|EMI due|premium due)\\b")
+    private val minPrefix=Regex("(?i)\\b(?:minimum|min\\.?)\\s+$")
+    private val suspiciousLink=Regex("(?i)https?://[^\\s]+\\.apk(?:[?/#\\s]|$)")
+    private val actionWithDate=Regex("(?i)\\b(?:spent|debited|credited|charged|deducted|paid|payment successful)\\b")
+    private val extraNotice=Regex("(?i)^\\s*next (?:bill|payment) due\\s*(?:is|:)?\\s*$amount\\s*\\.?\\s*$")
+    private val excludedSender=Regex("(?i)(?:-[PG])$")
+    fun suspicious(body:String)=suspiciousLink.containsMatchIn(body)
+    fun excludedSender(sender:String)=excludedSender.containsMatchIn(sender)||sender.takeLast(1).uppercase(Locale.ROOT) in setOf("P","G") && BankSms.recognizedBankHeader(sender.dropLast(1))
+    fun paymentText(normalized:String):String {
+        // Only remove exactly labelled balance/limit values, not the rest of the SMS.
+        // If the balance label itself is the target of a transaction ("balance debited"),
+        // the pattern cannot match and the existing ambiguity guard remains in effect.
+        val clean=balanceField.replace(normalized){" "}
+        val clauses=clean.split(Regex("[;\\n]|[.!?]\\s+(?=[A-Za-z])"))
+        val confirms=clauses.filter{actionWithDate.containsMatchIn(it)&&SharedText.parse(it).status==Status.SETTLED&&SharedText.parse(it).amount.isNotBlank()}
+        // Do not drop other notices on inference alone. Only an explicitly
+        // separated next-cycle notice, alongside a single settled payment clause.
+        if(confirms.size==1 && clauses.any{extraNotice.containsMatchIn(it)} &&
+            clauses.filter{extraNotice.containsMatchIn(it)}.none{actionWithDate.containsMatchIn(it)})
+            return clauses.filterNot{extraNotice.containsMatchIn(it)}.joinToString(". ")
+        return clean
+    }
+    private fun minor(raw:String):Long?=SharedText.normalizedAmount(raw)?.let{runCatching{SharedText.minor(it,"INR")}.getOrNull()}
+    private fun reportedMinor(raw:String):Long?=if(raw.matches(Regex("0+(?:\\.0{1,2})?")))0L else minor(raw)
+    private fun dueDate(text:String,at:Long,zone:ZoneId):LocalDate? {
+        val matches=billDate.findAll(text).map{it.groupValues[1]}.distinct().toList()
+        if(matches.size!=1)return null
+        val raw=matches.single()
+        val fmt=when{
+            raw.matches(Regex("\\d{4}-.*"))->"uuuu-MM-dd"
+            raw.matches(Regex("\\d{1,2}[-/]\\d{1,2}[-/]\\d{4}"))->"d/M/uuuu"
+            raw.replace('-',' ').split(' ').getOrNull(1)?.length==3->"d MMM uuuu"
+            else->"d MMMM uuuu"
+        }
+        val cleaned=if(fmt=="d/M/uuuu")raw.replace('-','/')else if(fmt.startsWith("d "))raw.replace('-',' ')else raw
+        val day=runCatching{LocalDate.parse(cleaned,DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern(fmt).toFormatter(Locale.ENGLISH).withResolverStyle(ResolverStyle.STRICT))}.getOrNull()?:return null
+        val observed=Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+        return day.takeIf{!it.isBefore(observed.minusDays(31))&&!it.isAfter(observed.plusDays(400))}
+    }
+    fun observations(sender:String,body:String,sourceId:String,receivedAt:Long,assessment:AlertAssessment,zone:ZoneId=ZoneId.systemDefault()):SmsSignals {
+        if(assessment.reason in setOf(AlertReason.UNAPPROVED,AlertReason.INVALID,AlertReason.SENSITIVE,AlertReason.SUSPICIOUS))return SmsSignals()
+        if(excludedSender(sender))return SmsSignals()
+        val text=normalize(body)
+        val issuer=BankSms.senderIdentity(sender)
+        if(!issuer.any(Char::isLetter)||Regex("\\d{6,}").containsMatchIn(issuer))return SmsSignals()
+        val unresolved=if(assessment.reason==AlertReason.AMOUNT_UNCLEAR) UnreadPayment(sourceId,issuer,receivedAt) else null
+        if(SharedText.hasForeignCurrency(text)||!marker.containsMatchIn(text))return SmsSignals(unresolved=unresolved)
+        if(suspicious(text))return SmsSignals()
+        val meta=PaymentDetails.parse(text,TimeOrigin.SMS)
+        val card=meta.cardSuffix.takeIf{it.length==4}
+        val bank=PaymentDetails.accountSuffix(text).removePrefix("••••").takeIf{it.length==4}
+        val accounts=mutableListOf<AccountObservation>()
+        // Conflicting card/account identifiers cannot be assigned by guesswork.
+        if((card!=null&&bank==null || bank!=null&&card==null) && (assessment.reason==AlertReason.NO_ACTION || assessment.evidence?.status==Status.SETTLED)){
+            val id=AccountIdentity(issuer,card?:bank!!,if(card!=null)AccountType.CARD else AccountType.BANK)
+            val matches=balanceField.findAll(text).mapNotNull{m->
+                val type=if(m.groupValues[1].contains("limit",true))ReportedValue.AVAILABLE_LIMIT else ReportedValue.BALANCE
+                val value=reportedMinor(m.groupValues[2])?:return@mapNotNull null
+                if(type==ReportedValue.AVAILABLE_LIMIT&&id.type!=AccountType.CARD || type==ReportedValue.BALANCE&&id.type==AccountType.CARD)return@mapNotNull null
+                type to value
+            }.groupBy({it.first},{it.second})
+            for((type,values) in matches) values.distinct().singleOrNull()?.let{accounts+=AccountObservation(id,type,it,receivedAt,sourceId)}
+            if(assessment.reason==AlertReason.RECOGNIZED||accounts.isNotEmpty())accounts+=AccountObservation(id,ReportedValue.IDENTIFIED,null,receivedAt,sourceId)
+        }
+        val bills=mutableListOf<BillObservation>()
+        if(assessment.reason==AlertReason.NOTICE||assessment.reason==AlertReason.NO_ACTION){
+            val date=dueDate(text,receivedAt,zone)
+            // A minimum-due value is not the bill total. A full total with a
+            // separately labelled minimum is accepted only when one total is explicit.
+            val values=dueField.findAll(text).filterNot{m->
+                minPrefix.containsMatchIn(text.substring((m.range.first-16).coerceAtLeast(0),m.range.first))
+            }.mapNotNull{minor(it.groupValues[1])}.distinct().toList()
+            if(date!=null&&billProof.containsMatchIn(text)&&dueProof.containsMatchIn(text)&&!notBill.containsMatchIn(text)&&values.size==1){
+                val type=when{
+                    Regex("(?i)\\bcredit card\\b").containsMatchIn(text)->BillType.CARD
+                    Regex("(?i)\\bEMI\\b").containsMatchIn(text)->BillType.EMI
+                    Regex("(?i)\\b(?:insurance|premium)\\b").containsMatchIn(text)->BillType.INSURANCE
+                    Regex("(?i)\\b(?:electricity|water|gas|broadband|postpaid)\\b").containsMatchIn(text)->BillType.UTILITY
+                    else->BillType.OTHER
+                }
+                bills+=BillObservation(issuer,card?:bank.orEmpty(),type,values.single(),date,receivedAt,sourceId)
+                if(type==BillType.CARD&&card!=null&&bank==null)accounts+=AccountObservation(AccountIdentity(issuer,card,AccountType.CARD),ReportedValue.IDENTIFIED,null,receivedAt,sourceId)
+            }
+        }
+        return SmsSignals(accounts,bills,unresolved)
+    }
+}
+
+enum class AccountType { BANK, CARD }
+enum class ReportedValue { IDENTIFIED, BALANCE, AVAILABLE_LIMIT }
+data class AccountIdentity(val issuer:String,val suffix:String,val type:AccountType){
+    init{require(issuer.matches(Regex("[A-Z0-9-]{2,40}"))&&suffix.matches(Regex("[0-9]{4}")))}
+}
+data class AccountObservation(val account:AccountIdentity,val valueType:ReportedValue,val minor:Long?,val observedAt:Long,val sourceId:String){
+    init{require((if(valueType==ReportedValue.IDENTIFIED)minor==null else minor!=null&&minor>=0)&&observedAt>=0&&sourceId.isNotBlank())}
+}
+enum class BillType(val label:String){CARD("Credit card"),EMI("EMI"),INSURANCE("Insurance"),UTILITY("Utility"),OTHER("Bill")}
+enum class BillState { OPEN, PAID, DISMISSED }
+data class BillObservation(val issuer:String,val suffix:String,val type:BillType,val minor:Long,val due:LocalDate,val observedAt:Long,val sourceId:String,val state:BillState=BillState.OPEN){
+    init{require(issuer.matches(Regex("[A-Z0-9-]{2,40}"))&&(suffix.isEmpty()||suffix.matches(Regex("[0-9]{4}")))&&minor>0&&observedAt>=0&&sourceId.isNotBlank())}
+    // Only exact masked identity, type, date and amount can group two notices.
+    // Unidentified bills remain individual, rather than erroneously combining two obligations.
+    val key get()=if(suffix.isEmpty()||type!=BillType.CARD)"row:$sourceId" else "$issuer:$suffix:${type.name}:$due:$minor"
+}
+data class UnreadPayment(val sourceId:String,val issuer:String,val observedAt:Long,val dismissed:Boolean=false){
+    init{require(sourceId.isNotBlank()&&issuer.matches(Regex("[A-Z0-9-]{2,40}"))&&observedAt>=0)}
+}
+data class SmsSignals(val accounts:List<AccountObservation> = emptyList(),val bills:List<BillObservation> = emptyList(),val unresolved:UnreadPayment?=null)
+
+object SmsFinancialBook {
+    fun capture(s:Snapshot,signals:List<SmsSignals>,recognizedIds:Set<String>):Snapshot{
+        val accounts=(s.accountObservations+signals.flatMap{it.accounts}).groupBy{it.account to it.valueType}
+            .values.mapNotNull{rows->
+                val newest=rows.maxOf{it.observedAt}
+                val same=rows.filter{it.observedAt==newest}
+                // Never choose an arbitrary balance when equal timestamps disagree.
+                same.firstOrNull()?.takeIf{same.map{r->r.minor}.distinct().size==1} ?: s.accountObservations.firstOrNull{old->old.account==rows.first().account&&old.valueType==rows.first().valueType&&old.observedAt<newest}
+            }.sortedByDescending{it.observedAt}.take(500)
+        val bills=s.billObservations.associateBy{it.key}.toMutableMap()
+        for(b in signals.flatMap{it.bills}){
+            val old=bills[b.key]
+            if(old==null||old.observedAt<b.observedAt)bills[b.key]=b.copy(state=old?.state?:BillState.OPEN)
+        }
+        val unread=s.unreadPayments.associateBy{it.sourceId}.toMutableMap()
+        for(item in signals.mapNotNull{it.unresolved}) if(item.sourceId !in unread)unread[item.sourceId]=item
+        recognizedIds.forEach{if(unread[it]?.dismissed!=true)unread.remove(it)}
+        return s.copy(accountObservations=accounts,billObservations=bills.values.sortedByDescending{it.observedAt}.take(1000),
+            unreadPayments=unread.values.sortedByDescending{it.observedAt}.take(500))
+    }
+    fun setBillState(s:Snapshot,key:String,state:BillState)=Result(s.copy(billObservations=s.billObservations.map{if(it.key==key)it.copy(state=state)else it}),Outcome.ADDED,"Reminder updated; spending totals unchanged")
+    fun dismissUnread(s:Snapshot,id:String)=Result(s.copy(unreadPayments=s.unreadPayments.map{if(it.sourceId==id)it.copy(dismissed=true)else it}),Outcome.ADDED,"Unrecognized alert dismissed")
+}

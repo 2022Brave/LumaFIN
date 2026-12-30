@@ -2,7 +2,7 @@ package com.lumafin.app.ledger
 
 import java.util.Locale
 
-enum class AlertReason { UNAPPROVED, INVALID, SENSITIVE, NOTICE, NO_ACTION, AMOUNT_UNCLEAR, RECOGNIZED }
+enum class AlertReason { UNAPPROVED, INVALID, SENSITIVE, NOTICE, NO_ACTION, AMOUNT_UNCLEAR, SUSPICIOUS, RECOGNIZED }
 data class AlertAssessment(val reason:AlertReason,val evidence:Evidence?=null)
 
 /** Untrusted bank alert, converted to a review candidate, never an authorization. */
@@ -13,12 +13,18 @@ object BankSms {
 
     // Operator/region prefixes and TRAI suffixes can vary. Only opt-in, recognized financial header codes.
     private val bankCodes = setOf("HDFCBK","HDFCBA","HDFCBN","ICICIB","ICICIT","SBIINB","SBIUPI","SBICRD","AXISBK","AXISCC","KOTAKB","KOTAKM","IDFCFB","IDFCBK","INDUSB","INDBNK","YESBNK","BOIIND","BOBUPI","BOBCRD","PNBSMS","CANBNK","RBLBNK","RBLCRD","AMEXIN","FEDBNK","PAYTMB","PHONEP","GPAYUP","AIRTEL","FASTAG","HDFCCC","ICICCC","SBICAR","KOTAKC","AXISCB","AMEXCC","IDFCUP","BOBMSG","UCOBNK","UNIONB")
-    fun recognizedBankHeader(sender:String): Boolean {
-        val normalized=sender.trim().uppercase(Locale.ROOT)
-        val parts=normalized.split('-')
-        val code=if(parts.size>=2 && parts.first().matches(Regex("[A-Z]{2}"))) parts[1] else if(parts.size==1) parts[0] else return false
-        return code in bankCodes && (parts.size<=2 || parts.size==3 && parts.last() in setOf("T","S"))
+    private fun knownHeader(sender:String):String? {
+        val value=sender.trim().uppercase(Locale.ROOT)
+        if(value in bankCodes)return value
+        // Recognize dashed and dashless renderings only if the inner code is
+        // already allowlisted. No arbitrary phone number or promotional suffix.
+        val parsed=Regex("^([A-Z]{2})-?([A-Z0-9]{6})(?:-?([TS]))?$").matchEntire(value)
+        if(parsed!=null&&parsed.groupValues[2] in bankCodes)return parsed.groupValues[2]
+        val unprefixed=Regex("^([A-Z0-9]{6})-([TS])$").matchEntire(value)
+        return unprefixed?.groupValues?.get(1)?.takeIf{it in bankCodes}
     }
+    fun recognizedBankHeader(sender:String)=knownHeader(sender)!=null
+    fun senderIdentity(sender:String)=knownHeader(sender)?:sender.trim().uppercase(Locale.ROOT)
     fun senderAllowed(sender:String, approved:Set<String>, detect:Boolean):Boolean =
         sender.trim().uppercase(Locale.ROOT) in approved || detect && recognizedBankHeader(sender)
     private val secrets = Regex("\\b(?:otp|one[ -]time (?:password|passcode|pin)|verification code|security code|authentication code|login code|cvv|mpin|upi pin|password)\\b", RegexOption.IGNORE_CASE)
@@ -26,22 +32,21 @@ object BankSms {
     private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|transaction successful|txn successful|payment completed|transaction completed|money sent|sent successfully|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
     // Some banks/apps place the amount between the event and its outcome.
     private val explicitEvent = Regex("""(?i)\b(?:payment|transaction|txn)\b[^\n]{0,100}\b(?:successful(?:ly)?|completed|received|failed|declined)\b|\b(?:successful|completed)\s+(?:payment|transaction|txn)\b""")
-    private val balanceTail = Regex("\\b(?:av[al]?l?\\.?|available|closing|remaining|ledger|current|updated)\\s+(?:credit\\s+)?(?:bal(?:ance)?|limit)\\b|\\b(?:balance|limit)\\s*(?:is|:)\\s*(?:inr|rs\\.?|₹)", RegexOption.IGNORE_CASE)
 
     fun candidate(sender:String,body:String,sourceId:String,receivedAt:Long,approved:Set<String>):Evidence? =
         assess(sender,body,sourceId,receivedAt,approved).evidence
 
-    fun assess(sender: String, body: String, sourceId: String, receivedAt: Long, approved: Set<String>): AlertAssessment {
+    fun assess(sender: String, rawBody: String, sourceId: String, receivedAt: Long, approved: Set<String>): AlertAssessment {
         val normalizedSender = sender.trim().uppercase(Locale.ROOT)
         if (normalizedSender !in approved || !normalizedSender.matches(Regex("[A-Z0-9-]{2,40}"))) return AlertAssessment(AlertReason.UNAPPROVED)
-        if (body.length !in 1..8192 || receivedAt < 0 || sourceId.isBlank()) return AlertAssessment(AlertReason.INVALID)
-        if(secrets.containsMatchIn(body))return AlertAssessment(AlertReason.SENSITIVE)
-        if(notice.containsMatchIn(body))return AlertAssessment(AlertReason.NOTICE)
-        if(!action.containsMatchIn(body) && !explicitEvent.containsMatchIn(body))return AlertAssessment(AlertReason.NO_ACTION)
-        // Remove only an explicitly labeled balance/limit suffix; if more than one
-        // payable amount remains, do not invent a transaction value.
-        val tail = balanceTail.find(body)
-        val primary = if (tail == null) body else body.substring(0, tail.range.first)
+        if (rawBody.length !in 1..8192 || receivedAt < 0 || sourceId.isBlank()) return AlertAssessment(AlertReason.INVALID)
+        val body=SmsIntelligence.normalize(rawBody)
+        if(secrets.containsMatchIn(body)||Regex("(?i)\\b(?:share|enter|send)\\s+(?:your\\s+)?PIN\\b").containsMatchIn(body))return AlertAssessment(AlertReason.SENSITIVE)
+        if(SmsIntelligence.suspicious(body))return AlertAssessment(AlertReason.SUSPICIOUS)
+        if(SmsIntelligence.excludedSender(normalizedSender))return AlertAssessment(AlertReason.NOTICE)
+        val primary=SmsIntelligence.paymentText(body)
+        if(notice.containsMatchIn(primary))return AlertAssessment(AlertReason.NOTICE)
+        if(!action.containsMatchIn(primary) && !explicitEvent.containsMatchIn(primary))return AlertAssessment(AlertReason.NO_ACTION)
         val draft = SharedText.parse(primary)
         if (draft.amount.isBlank()) return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         val lower = primary.lowercase(Locale.ROOT)

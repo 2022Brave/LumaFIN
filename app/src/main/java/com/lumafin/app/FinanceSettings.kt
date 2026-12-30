@@ -78,20 +78,21 @@ import java.time.LocalDate
     }
     SettingsGroup("Salary cycle & reporting","Salary day ${activity.salaryDay} · reporting periods",expanded=="salary",{toggle("salary")}){SalarySettings(activity)}
     SettingsGroup("Merchant recognition","Learn from your corrections",expanded=="merchant",{toggle("merchant")}){MerchantPreferencesPanel(snapshot,changeRules)}
-    SettingsGroup("Evening review","Private expense-sorting reminders",expanded=="review",{toggle("review")}){EveningSortSettings(activity,revision)}
+    SettingsGroup("Evening reminders","Private expense sorting and bill due alerts",expanded=="review",{toggle("review")}){EveningSortSettings(activity,revision)}
     SettingsGroup("Motion, sound & haptics","Interaction feedback and display benchmark",expanded=="motion",{toggle("motion")}){
         FeedbackSettings(activity)
         FrameBenchmarkSettings(activity)
     }
-    SettingsGroup("App updates","Installed v0.20.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+    SettingsGroup("App updates","Installed v0.21.0 · signed updates",expanded=="updates",{toggle("updates")}) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
-            Text("v0.20.0 — Improved local merchant learning, remaining-cycle spending forecasts and provisional pace scenarios, smoother review calculations and expanded CarLink and display validation reports.",color=muted)
+            Text("v0.21.0 — Financial intelligence: contextual SMS parsing, masked account and card observations, due-date reminders, and an unrecognized-payment queue. Notices never count as spending.",color=muted)
             var older by rememberSaveable{mutableStateOf(false)}
             TextButton(onClick={older=!older}){Text(if(older)"Hide older releases" else "Show older releases");FinChevron(older)}
             AnimatedVisibility(older){Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("v0.20.0 — Improved local merchant learning, remaining-cycle spending forecasts and provisional pace scenarios, smoother review calculations and expanded CarLink and display validation reports.",color=muted)
             Text("v0.19.0 — Clearer SMS scan ranges, capture reconciliation, compact sorting and settings, improved recognition and directional motion.",color=muted)
             Text("v0.18.0 — Salary-cycle budgets, alerts, forecasts and scoped exports; predictive back, grouped payment types, stronger recognition and shareable device validation reports.",color=muted)
             Text("v0.17.0 — Salary-cycle and custom date reports, date-bounded SMS import, cautious settlement matching, compact settings, navigation and optional interaction feedback.",color=muted)
@@ -153,8 +154,8 @@ import java.time.LocalDate
     Panel {
         Row(verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){
-                Text("Evening expense sorting",style=MaterialTheme.typography.titleLarge)
-                Text("Private reminder only when payments or receipts need sorting or review.",color=muted,style=MaterialTheme.typography.bodySmall)
+                Text("Evening reminders",style=MaterialTheme.typography.titleLarge)
+                Text("Private alerts for expenses needing review and bills due within three days or recently overdue.",color=muted,style=MaterialTheme.typography.bodySmall)
             }
             Switch(enabled,{activity.configureSortReminder(it,hour,minute)})
         }

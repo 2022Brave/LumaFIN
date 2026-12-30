@@ -50,10 +50,10 @@ object MerchantLearning {
         "Chai" to "\\b(?:chai|tea stall|tea shop)\\b",
         "Coffee" to "\\b(?:coffee|espresso|cafe|café)\\b",
         "Parking" to "\\b(?:parking|car park)\\b",
-        "Fuel" to "\\b(?:petrol pump|fuel station|filling station|diesel pump)\\b",
+        "Fuel" to "\\b(?:petrol pump|fuel station|filling station|diesel pump|fuel outlet)\\b",
         "Tolls" to "\\b(?:toll plaza)\\b",
-        "Groceries" to "\\b(?:supermarket|grocery|groceries)\\b",
-        "Health" to "\\b(?:pharmacy|chemist shop)\\b",
+        "Groceries" to "\\b(?:supermarket|grocery|groceries|dmart|d-mart|bigbasket)\\b",
+        "Health" to "\\b(?:pharmacy|chemist shop|medical store|diagnostic centre|diagnostic center)\\b",
         "Transport" to "\\b(?:taxi|cab service)\\b",
         "Stay" to "\\b(?:hotel|guest house)\\b",
         "Food" to "\\b(?:restaurant|dhaba|canteen|bakery)\\b"
