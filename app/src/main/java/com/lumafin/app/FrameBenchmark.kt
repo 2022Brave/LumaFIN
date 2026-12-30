@@ -1,6 +1,5 @@
 package com.lumafin.app
 
-import android.app.Activity
 import android.os.*
 import android.view.FrameMetrics
 import android.view.Window
@@ -24,7 +23,7 @@ internal object FrameAnalysis {
 }
 
 /** Opt-in, bounded, window-only measurements. Never emits one Compose update per frame. */
-internal class FrameBenchmark(private val activity:Activity){
+internal class FrameBenchmark(private val activity:MainActivity){
     var running by mutableStateOf(false)
         private set
     var result by mutableStateOf<FrameReport?>(null)
