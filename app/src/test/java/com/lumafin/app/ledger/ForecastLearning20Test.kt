@@ -68,14 +68,37 @@ class ForecastLearning20Test {
         assertEquals(expense,MerchantLearning.applyIncoming(Snapshot(),expense))
     }
     @Test fun bulkLearningMatchesIndividualSuggestionsWithoutChangingTotals(){
-        val manual=evidence("a",today.minusDays(2),party="Example–Cafe",category="Coffee",origin=CategoryOrigin.USER)
-        val pending=evidence("b",today,party="Example-Cafe",category="Other")
+        // A neutral merchant name isolates learned, currency-specific choices
+        // from global keyword rules (e.g. "cafe" always suggests Coffee).
+        val manual=evidence("a",today.minusDays(2),party="Example–Corner",category="Coffee",origin=CategoryOrigin.USER)
+        val pending=evidence("b",today,party="Example-Corner",category="Other")
         val otherCurrency=pending.copy(sourceId="c",currency="USD")
         val s=Snapshot(entries=listOf(entry(manual),entry(pending),entry(otherCurrency)))
-        assertEquals(mapOf("b" to MerchantLearning.apply(s,pending)),MerchantLearning.bulkUncategorized(s))
+        val learned=pending.copy(category="Coffee",categoryOrigin=CategoryOrigin.LEARNED)
+        assertEquals(learned,MerchantLearning.apply(s,pending))
+        assertEquals(otherCurrency,MerchantLearning.apply(s,otherCurrency))
+        assertEquals(mapOf("b" to learned),MerchantLearning.bulkUncategorized(s))
         val result=Ledger.categorizeExisting(s).snapshot
         assertEquals(1,Ledger.autoCategoryCount(s))
         assertEquals(Ledger.totals(s,"INR"),Ledger.totals(result,"INR"))
-        assertEquals("Other",result.entries.last().canonical.category)
+        assertEquals(Ledger.totals(s,"USD"),Ledger.totals(result,"USD"))
+        assertEquals(otherCurrency,result.entries.last().canonical)
+    }
+    @Test fun currencySpecificLearningDoesNotDisableGlobalMerchantRules(){
+        val corrected=evidence("a",today.minusDays(2),party="Example–Cafe",category="Chai",origin=CategoryOrigin.USER)
+        val inr=evidence("b",today,party="Example-Cafe",category="Other")
+        val usd=inr.copy(sourceId="c",currency="USD")
+        val s=Snapshot(entries=listOf(entry(corrected),entry(inr),entry(usd)))
+        val learned=inr.copy(category="Chai",categoryOrigin=CategoryOrigin.LEARNED)
+        val byRule=usd.copy(category="Coffee",categoryOrigin=CategoryOrigin.RULE)
+        assertEquals(learned,MerchantLearning.apply(s,inr))
+        assertEquals(byRule,MerchantLearning.apply(s,usd))
+        assertEquals(mapOf("b" to learned,"c" to byRule),MerchantLearning.bulkUncategorized(s))
+        assertEquals(2,Ledger.autoCategoryCount(s))
+        val result=Ledger.categorizeExisting(s).snapshot
+        assertEquals(corrected,result.entries.first().canonical)
+        assertEquals(learned,result.entries[1].canonical)
+        assertEquals(byRule,result.entries[2].canonical)
+        for(currency in listOf("INR","USD"))assertEquals(Ledger.totals(s,currency),Ledger.totals(result,currency))
     }
 }
