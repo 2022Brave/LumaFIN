@@ -68,3 +68,40 @@ geometry, touch targets, back, motion continuity and no generic AI patterns;
 correct critical issues, re-capture. Run paired flat/glass and actual-use
 benchmarks from docs/v0.24-hardware-validation.md and verify exact totals and
 signed upgrade. Record evidence and signoff here. Pending physical validation.
+
+## v0.26 field-recording correction batch
+
+Evidence: supplied 10:26 v0.25 recording, sampled across its duration plus high-resolution
+receipt and transition frames. The actual amount 20 was recognized as 720 and entered the
+ledger; the next receipt had the same currency-glyph noise. Retry lost a previously printed
+date, several dark-surface labels used near-black foreground, repeated outlined panels and
+page crossfades weakened hierarchy. No private receipt, identifiers, or original media are
+committed. Synthetic fixtures cover the failure class.
+
+- Receipt words are parsed independently and only corroborate numeric evidence; disagreement
+  is unresolved, not an automatically corrected transaction. Preserve verified timestamp
+  on same-original retry; contradictory printed timestamps stay in review. Legacy rows
+  whose retained written amount disagrees are flagged for human correction, not changed.
+- Review separates Verify, Categorize (already confirmed purchases), and Reconcile;
+  categorization is no longer the UI path for unclassified payments. Source/amount remain
+  visible and uncertain receipts retained. Explicit labelled SMS merchants and bounded
+  multiline receipt recipients improve suggestions without inventing payment purpose.
+- Scaffold now explicitly supplies on-background foreground. Simplified panel geometry,
+  flat ledger entries, restrained underlay, shared moving selection tracks, exact chart
+  scale and clear search. Page/analytics entrance delayed behind exit to avoid visual noise.
+- AndroidLiquidGlass (Apache-2.0; actual LayerBackdropModifier, Lens, LiquidBottomTabs and
+  Gradle sources reviewed): records a graphics layer, aligns coordinates and applies lens
+  shader. Upstream kmp branch uses SDK 37.2, Kotlin 2.5.0 and Compose 1.13.0 versus our
+  SDK 36/Kotlin 2.2.21/Compose 1.9.4. No direct dependency or toolchain change. Native
+  GraphicsLayer prototype records and reuses a single nonfinancial app backdrop for
+  hero and navigation; no full-window screenshot, no receipt or private financial text
+  in shader input. This is real shared safe-layer sampling, not arbitrary app-wide
+  foreground refraction; visual validation, GPU cost and fallback still pending.
+- bilalgursen/liquid-glass, 0kzh/glisse, AndrewPrifer/liquid-dom and
+  sdegenaar/liquid_glass_widgets (MIT metadata/README examined) supply motion and
+  optical references, not Android binaries; no web/Flutter engine installed.
+- Source review and synthetic regression tests are not rendered signoff. Capture both
+  phones after the build: verify dark labels on all palettes, safe layer alignment,
+  glass fallback, review queues, large text, TalkBack, IME, animation scale and frame
+  timing. No new rendered screenshots available. Keep release gate open until critical
+  visual/financial defects are verified.

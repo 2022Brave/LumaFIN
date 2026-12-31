@@ -17,7 +17,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
     val hasAttachment get() = source == Source.RECEIPT
     fun evidence(): Evidence? {
         val text=SmsIntelligence.normalize(this.text)
-        if(text.contains(ReceiptRecognition.CONFLICT)||text.contains("OCR amount conflict",true)||ReceiptParser.hasAmbiguousSignedAmount(text)||ReceiptParser.competingLabelledAmounts(text)||PaymentReference.candidates(text).size>1)return null
+        if(text.contains(ReceiptRecognition.CONFLICT)||text.contains("OCR amount conflict",true)||ReceiptParser.hasAmbiguousSignedAmount(text)||ReceiptParser.competingLabelledAmounts(text)||ReceiptParser.writtenAmountConflict(text)||PaymentReference.candidates(text).size>1)return null
         val ranked = ReceiptParser.parse(text)
         val parsed = if(source == Source.SHARED_TEXT && ranked.amount.isBlank()) {
             val general=SharedText.parse(text)

@@ -41,6 +41,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.BackEventCompat
 import androidx.compose.animation.core.animate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import kotlinx.coroutines.flow.collect
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
@@ -258,9 +259,7 @@ class MainActivity : ComponentActivity() {
                 ReceiptUi(ReceiptPhase.LINKED,"Receipt linked to existing transaction; counted once.")
                 else ReceiptUi(ReceiptPhase.REVIEW,"Original saved with an existing review or dismissed item.")
             Outcome.DUPLICATE->ReceiptUi(ReceiptPhase.DUPLICATE,"Receipt already saved.")
-            else->if(result.snapshot.reviews.any{it.evidence.sourceId==capture.fingerprint&&Ledger.readyToSort(it)})
-                ReceiptUi(ReceiptPhase.SORT,"Amount captured. Sort the payment later from Review.")
-            else ReceiptUi(ReceiptPhase.REVIEW,"Check Activity or Review for missing or uncertain details.")
+            else->ReceiptUi(ReceiptPhase.REVIEW,"Check Activity or Review for payment amount, date and purpose.")
         }
     }
     fun retryReceipt(capture:ReceiptCapture){
@@ -408,7 +407,8 @@ class MainActivity : ComponentActivity() {
         activeFinancePalette=FinancePalettes.firstOrNull { it.name == prefs.getString("palette","Luma Lime") } ?: FinancePalettes.first()
         setContent {
             val palette=activeFinancePalette
-            val scene=remember{AmbientScene()}
+            val backdropLayer=rememberGraphicsLayer()
+            val scene=remember(backdropLayer){AmbientScene(backdropLayer)}
             val support=glassSupport(this@MainActivity,LocalView.current.isHardwareAccelerated,glassEnabled,refresh.renderPower)
             CompositionLocalProvider(LocalAmbientScene provides scene,LocalGlassSupport provides support){
             MaterialTheme(colorScheme = darkColorScheme(
@@ -489,6 +489,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class ReviewQueue(val label:String){ VERIFY("Verify"), CATEGORIZE("Categorize"), RECONCILE("Reconcile") }
 private enum class Page(val label: String) { HOME("Overview"), HISTORY("History"), REVIEW("Review"), ADD("Add"), VEHICLE("Vehicle"), SMS("SMS"), FINANCE("Accounts & bills"), SETTINGS("Settings") }
 
 @Composable
@@ -598,35 +599,46 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             delay(5500);activity.dismissReceiptStatus()
         }
     }
-    val sortableEntries=remember(snapshot){snapshot.entries.count{Ledger.needsSorting(it.canonical)}}
     val unresolvedReceiptCount=remember(snapshot){Ledger.unresolvedReceipts(snapshot).size}
+    val suspiciousReceipts=remember(snapshot){Ledger.suspectReceiptEntries(snapshot)}
+    val suspiciousIds=remember(suspiciousReceipts){suspiciousReceipts.map{it.id}.toSet()}
+    val sortableEntries=remember(snapshot,suspiciousIds){snapshot.entries.count{Ledger.needsSorting(it.canonical)&&it.id !in suspiciousIds}}
+    var reviewQueue by remember{mutableStateOf(ReviewQueue.VERIFY)}
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val scene=checkNotNull(LocalAmbientScene.current)
+    Box(Modifier.fillMaxSize()){
+    SceneBackdrop(scene,Modifier.matchParentSize())
     Scaffold(
-        modifier=Modifier.fillMaxSize().onGloballyPositioned{coords->
-            scene.size.value=coords.size;scene.origin.value=coords.positionInRoot()
-        }.ambientWorld(background,lime,cyan),
+        modifier=Modifier.fillMaxSize(),
         containerColor = Color.Transparent,
+        contentColor = ivory,
         bottomBar = {
             if (!keyboardOpen) {
                 Box(Modifier.fillMaxWidth().background(background.copy(alpha=if(LocalGlassSupport.current==GlassSupport.READY).45f else 1f)).navigationBarsPadding().padding(horizontal=12.dp,vertical=6.dp),
                     contentAlignment = Alignment.Center) {
-                    Row(Modifier.widthIn(max=560.dp).fillMaxWidth().glassPanel(RoundedCornerShape(26.dp)).padding(horizontal=4.dp,vertical=2.dp),
+                    val tabs=listOf(Page.HOME,Page.HISTORY,Page.ADD,Page.REVIEW,Page.VEHICLE)
+                    Box(Modifier.widthIn(max=560.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                        .border(1.dp,outline,RoundedCornerShape(24.dp))){
+                    HeroBackdrop(Modifier.matchParentSize(),24)
+                    Row(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=2.dp)
+                        .financeSelectionTrack(tabs.indexOf(page),tabs.size),
                         verticalAlignment = Alignment.CenterVertically) {
-                        listOf(Page.HOME,Page.HISTORY,Page.ADD,Page.REVIEW,Page.VEHICLE).forEach { p ->
+                        tabs.forEach { p ->
                             Box(Modifier.weight(1f)) {
                                 FinNavItem(
                                     label = when(p) { Page.HOME -> "Home"; Page.HISTORY -> "Activity"; Page.REVIEW -> "Review"; Page.ADD -> "Add"; Page.VEHICLE -> "Vehicle"; Page.SMS -> "Capture"; Page.FINANCE -> "Accounts"; Page.SETTINGS -> "Settings" },
                                     glyph = when(p) { Page.HOME -> Glyph.OVERVIEW; Page.HISTORY -> Glyph.HISTORY; Page.REVIEW -> Glyph.REVIEW; Page.ADD -> Glyph.ADD; Page.VEHICLE -> Glyph.VEHICLE; Page.SMS -> Glyph.CAPTURE; Page.FINANCE -> Glyph.CAPTURE; Page.SETTINGS -> Glyph.SETTINGS },
-                                    active = p == page, newItem = p == Page.ADD, badge = if(p == Page.REVIEW) snapshot.reviews.size+sortableEntries+unresolvedReceiptCount else 0,
+                                    active = p == page, newItem = p == Page.ADD, badge = if(p == Page.REVIEW) snapshot.reviews.size+sortableEntries+unresolvedReceiptCount+suspiciousReceipts.size else 0,
                                     onClick = {
                                         if(p == Page.HOME && page == Page.HOME) analyticsTab=AnalyticsTab.SUMMARY
+                                        if(p == Page.REVIEW && page != Page.REVIEW)reviewQueue=ReviewQueue.VERIFY
                                         if(p == Page.HISTORY && page != Page.HISTORY) {recentReceipt=null;historyFilter=HistoryFilter.ALL;historyQuery=""}
                                         if (p == Page.ADD && page != Page.ADD) { draftText = null; correction = null; editingEntry = null; editingCapture = null }
                                         navigate(p); message = ""; activity.dismissReceiptStatus()
                                     })
                             }
                         }
+                    }
                     }
                 }
             }
@@ -659,7 +671,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             ReceiptStatus(receiptUi,activity::chooseReceipt,activity::dismissReceiptStatus)
             AnimatedContent(targetState=page,transitionSpec = {
                 val direction=if(predictiveOwner==initialState)-predictiveEdge.intValue else navigationDirection
-                ((fadeIn(tween(FinMotion.CHANGE,easing=LumaEase)) + slideInHorizontally(FinMotion.enterPage()){direction*it/9} + scaleIn(FinMotion.enterPage(),initialScale=.985f)) togetherWith
+                ((fadeIn(tween(175,delayMillis=100,easing=LumaEase)) + slideInHorizontally(FinMotion.enterPage()){direction*it/18}) togetherWith
                     (fadeOut(FinMotion.exit())+slideOutHorizontally(FinMotion.exitPage()){-direction*it/12})).using(SizeTransform(clip=true){_,_->snap()})
             },label="Page transition") { shown ->
             DisposableEffect(shown){
@@ -690,7 +702,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     }
                     AnimatedContent(targetState=analyticsTab,transitionSpec={
                         val direction=PrecisionMotion.direction(initialState.ordinal,targetState.ordinal)
-                        ((fadeIn(FinMotion.change())+slideInHorizontally(FinMotion.panel()){direction*it/12}+scaleIn(FinMotion.panel(),initialScale=.985f)) togetherWith
+                        ((fadeIn(tween(160,delayMillis=100,easing=LumaEase))+slideInHorizontally(FinMotion.panel()){direction*it/20}) togetherWith
                             (fadeOut(FinMotion.exit())+slideOutHorizontally(FinMotion.exitPage()){-direction*it/16}))
                             .using(SizeTransform(clip=true){_,_->snap()})
                     },label="Analytics view"){tab->
@@ -708,17 +720,17 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                         }
                                     }
                                     val missingReceipts=unresolvedReceiptCount
-                                    if (snapshot.reviews.isNotEmpty() || sortableEntries>0 || missingReceipts>0 || snapshot.entries.any { it.canonical.status == Status.PENDING }) {
+                                    if (snapshot.reviews.isNotEmpty() || sortableEntries>0 || missingReceipts>0 || suspiciousReceipts.isNotEmpty() || snapshot.entries.any { it.canonical.status == Status.PENDING }) {
                                         Panel {
                                             val pending = snapshot.entries.count { it.canonical.status == Status.PENDING }
                                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                                                 FinGlyph(Glyph.REVIEW,warm); Text("Sort & review", fontWeight = FontWeight.Bold, color = warm, modifier=Modifier.weight(1f))
-                                                FinChip("${snapshot.reviews.size + pending + sortableEntries + missingReceipts}",warm)
+                                                FinChip("${snapshot.reviews.size + pending + sortableEntries + missingReceipts+suspiciousReceipts.size}",warm)
                                             }
-                                            val sortCount=snapshot.reviews.count(Ledger::readyToSort)+sortableEntries
-                                            Text("$sortCount ready to sort · ${snapshot.reviews.count{!Ledger.readyToSort(it)}+missingReceipts} need verification · $pending pending.", color = muted)
+                                            val sortCount=sortableEntries
+                                            Text("$sortCount ready to sort · ${snapshot.reviews.size+missingReceipts+suspiciousReceipts.size} need verification · $pending pending.", color = muted)
                                             Row {
-                                                TextButton(onClick = { navigate(Page.REVIEW) }) { Text("Sort payments") }
+                                                TextButton(onClick = { reviewQueue=ReviewQueue.VERIFY;navigate(Page.REVIEW) }) { Text("Review payments") }
                                                 TextButton(onClick = { recentReceipt=null; period=Period.ALL; navigate(Page.HISTORY); historyQuery = "";historyFilter=HistoryFilter.PENDING }) { Text("Pending") }
                                             }
                                         }
@@ -765,7 +777,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                 Page.HISTORY -> {
                     ReportPeriodControls(period,customRange,activity.salaryDay,{period=it},{customRange=it})
                     HistoryPanel(snapshot, activeRange, historyQuery, { historyQuery = it }, historyFilter,{historyFilter=it},activity, recentReceipt,
-                        openReview={ navigate(Page.REVIEW) }, setReceiptIgnored={capture,ignored->persist{Ledger.setReceiptIgnored(it,capture.fingerprint,ignored)}}, confirm = { id -> persist { Ledger.confirmPending(it,id) } },
+                        openReview={ reviewQueue=ReviewQueue.VERIFY;navigate(Page.REVIEW) }, setReceiptIgnored={capture,ignored->persist{Ledger.setReceiptIgnored(it,capture.fingerprint,ignored)}}, confirm = { id -> persist { Ledger.confirmPending(it,id) } },
                         undo = { id -> persist { Ledger.undoEdit(it,id) } },
                         edit = { item -> editingEntry=item; correction=null; editingCapture=null; draftText=null; navigate(Page.ADD) },
                         editReceipt = { capture ->
@@ -777,21 +789,38 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         })
                 }
                 Page.REVIEW -> {
-                    val unsorted=remember(snapshot){snapshot.reviews.filter(Ledger::readyToSort).sortedByDescending{it.evidence.epochMillis}}
-                    val uncategorized=remember(snapshot){snapshot.entries.filter{Ledger.needsSorting(it.canonical)}.sortedByDescending{it.canonical.epochMillis}}
-                    val conflicts=remember(snapshot){snapshot.reviews.filterNot(Ledger::readyToSort)}
+                    val uncategorized=remember(snapshot,suspiciousIds){snapshot.entries.filter{Ledger.needsSorting(it.canonical)&&it.id !in suspiciousIds}.sortedByDescending{it.canonical.epochMillis}}
+                    val reconciliation=remember(snapshot){snapshot.reviews.filter{it.candidates.isNotEmpty()||it.reason.contains("reference",true)}}
+                    val verify=remember(snapshot,reconciliation){snapshot.reviews.filterNot{it in reconciliation}}
+                    val conflicts=if(reviewQueue==ReviewQueue.RECONCILE)reconciliation else verify
                     val missing=remember(snapshot){Ledger.unresolvedReceipts(snapshot).sortedByDescending{it.capturedAt}}
-                    FinSection("Sort & review", "${unsorted.size+uncategorized.size} ready to sort · ${conflicts.size+missing.size} to verify", Glyph.REVIEW)
+                    FinSection("Review", "Verify sources before recording spending", Glyph.REVIEW)
+                    val counts=listOf(verify.size+missing.size+suspiciousReceipts.size,uncategorized.size,reconciliation.size)
+                    FinanceSegments(ReviewQueue.entries.mapIndexed{i,q->"${q.label} · ${counts[i]}"},reviewQueue.ordinal){reviewQueue=ReviewQueue.entries[it]}
+                    if(reviewQueue==ReviewQueue.CATEGORIZE){
+                    Text("Confirmed purchases only. Categorization does not change spending totals.",color=muted,style=MaterialTheme.typography.bodySmall)
                     val automatic=remember(snapshot){Ledger.autoCategoryCount(snapshot)}
                     if(automatic>0) Panel {
                         Text("$automatic confirmed purchases can be categorized automatically")
                         FinAction(onClick={persist{Ledger.categorizeExisting(it)}}){Text("Apply categories")}
                     }
-                    QuickSortPanel(snapshot,unsorted,uncategorized,
+                    QuickSortPanel(snapshot,emptyList(),uncategorized,
                         sortReview={r,category,rememberMerchant->persist{Ledger.sortReview(it,r.id,category,rememberMerchant)};activity.dismissReceiptStatus()},
                         sortEntry={entry,category,rememberMerchant->persist{Ledger.sortEntry(it,entry.id,category,rememberMerchant)};activity.dismissReceiptStatus()},
                         editReview={r->correction=r;draftText=null;editingEntry=null;editingCapture=null;navigate(Page.ADD)},
                         editEntry={entry->editingEntry=entry;correction=null;draftText=null;editingCapture=null;navigate(Page.ADD)})
+                    } else {
+                    if(reviewQueue==ReviewQueue.VERIFY){
+                    suspiciousReceipts.forEach{entry->key(entry.id){
+                        Panel{
+                            Text("Recorded receipt needs amount verification",color=warm,style=MaterialTheme.typography.titleMedium)
+                            Text(entry.canonical.party+" · "+money(entry.canonical.minor,entry.canonical.currency))
+                            Text("The printed amount in words disagrees with the recorded amount. Totals remain unchanged until you verify and edit.",color=muted)
+                            val originals=snapshot.receipts.filter{c->entry.evidence.any{it.sourceId==c.fingerprint&&it.source==c.source}}
+                            if(originals.isNotEmpty())ReceiptGalleryButton(activity,originals,0,"View original")
+                            FinAction(onClick={editingEntry=entry;correction=null;editingCapture=null;draftText=null;navigate(Page.ADD)}){Text("Verify & edit recorded log")}
+                        }
+                    }}
                     if(missing.isNotEmpty()){
                         Panel {
                             Text("Saved receipts needing details · ${missing.size}",style=MaterialTheme.typography.titleLarge)
@@ -809,9 +838,10 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         }
                         if(missing.size>10) TextButton(onClick={recentReceipt=missing.first().fingerprint;historyFilter=HistoryFilter.ALL;historyQuery="";navigate(Page.HISTORY)}){Text("View all saved receipts")}
                     }
-                    Text("Only items requiring verification are listed below. Unconfirmed payments stay outside spending totals.", color = muted)
-                    if (conflicts.isEmpty()&&missing.isEmpty()) {
-                        Text("No payment alerts need verification.",style=MaterialTheme.typography.titleMedium)
+                    }
+                    Text(if(reviewQueue==ReviewQueue.RECONCILE)"Compare related payment evidence before linking or correcting." else "Unconfirmed payments stay outside spending totals. Verify their amount, date and purpose.", color = muted)
+                    if (conflicts.isEmpty()&&(reviewQueue==ReviewQueue.RECONCILE||missing.isEmpty()&&suspiciousReceipts.isEmpty())) {
+                        Text(if(reviewQueue==ReviewQueue.RECONCILE)"No matching conflicts." else "No payments need verification.",style=MaterialTheme.typography.titleMedium)
                     }
                     conflicts.forEach { r ->
                         Panel {
@@ -842,6 +872,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                             TextButton(onClick = { correction = r; draftText = null; editingEntry = null; editingCapture = null; navigate(Page.ADD) }) { Text("Correct details") }
                             TextButton(onClick = { persist { Ledger.resolve(it, r.id, dismiss = true) } }) { Text("Dismiss item") }
                         }
+                    }
                     }
                 }
                 Page.SETTINGS -> SettingsPanel(activity,revision,palette,choosePalette,snapshot,{change->persist(change)},period,customRange) { navigate(Page.SMS) }
@@ -915,11 +946,12 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
         }
         }
     }
+    }
 }
 
 @Composable
 internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().glassPanel(RoundedCornerShape(24.dp)).animateContentSize(FinMotion.panel()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(surface).animateContentSize(FinMotion.panel()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 @Composable
 internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -> String, onChange: (T) -> Unit) {
@@ -949,7 +981,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     val parsed = remember(receipt) {
         raw?.let {
             if(it.contains(ReceiptRecognition.CONFLICT)||it.contains("OCR amount conflict",true)||
-                ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.competingLabelledAmounts(it)||
+                ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.competingLabelledAmounts(it)||ReceiptParser.writtenAmountConflict(it)||
                 PaymentReference.candidates(it).size>1) Draft()
             else if (receipt?.fromDocument == true) ReceiptParser.parse(it) else {
             val ranked = ReceiptParser.parse(it)
@@ -961,7 +993,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     val hints = remember(receipt) { raw?.let { ReceiptDetails.suggest(it) } ?: ReceiptHints() }
     var amount by remember { mutableStateOf(prior?.let { decimal(it.minor, it.currency) } ?: parsed?.amount.orEmpty()) }
     var currency by remember { mutableStateOf(prior?.currency ?: "INR") }
-    var kind by remember { mutableStateOf(prior?.kind ?: parsed?.kind ?: Kind.PURCHASE) }
+    var kind by remember { mutableStateOf(prior?.kind ?: parsed?.kind ?: if(raw!=null)Kind.UNKNOWN else Kind.PURCHASE) }
     var status by remember { mutableStateOf(prior?.status ?: parsed?.status ?: Status.SETTLED) }
     var party by remember { mutableStateOf(prior?.party ?: hints.merchant) }
     var account by remember { mutableStateOf(prior?.account.orEmpty()) }
@@ -995,6 +1027,8 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
             AnimatedVisibility(expanded,enter=fadeIn()+expandVertically(FinMotion.panel()),exit=fadeOut()+shrinkVertically(FinMotion.panel())) {
                 Text(raw.take(2000),color=muted,style=MaterialTheme.typography.bodySmall)
             }
+            if(ReceiptParser.writtenAmountConflict(raw)||raw.contains(ReceiptRecognition.CONFLICT))
+                Text("Receipt evidence disagrees. Check the original; enter the actual amount and payment time manually.",color=warm,style=MaterialTheme.typography.bodyMedium)
             Text("An invoice or amount due is not proof of payment. Nothing is saved until confirmed.", color=muted,style=MaterialTheme.typography.bodySmall)
         }
     }
@@ -1288,6 +1322,10 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
             val current = report.trend[selected]
             FinAmount(money(current.minor,currency),MaterialTheme.typography.headlineSmall,lime)
             Text(rangeLabel(current), color = muted)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Text("Scale",color=muted,style=MaterialTheme.typography.labelMedium)
+                Text(money(max,currency),color=ivory,style=MaterialTheme.typography.labelMedium)
+            }
             Box(Modifier.fillMaxWidth().height(146.dp)) {
             Canvas(Modifier.matchParentSize()) { for (i in 0..4) { val y=size.height*i/4f; drawLine(outline,Offset(0f,y),Offset(size.width,y),1.dp.toPx()) } }
             Row(Modifier.fillMaxWidth().fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1509,22 +1547,21 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
     val visiblePage = historyPage.coerceIn(0, lastPage)
     FinSection("Activity",if(receiptOnly)"${snapshot.receipts.size} saved receipts" else "${entries.size} transactions",Glyph.HISTORY)
     val sortPosted=remember(snapshot){snapshot.entries.count{Ledger.needsSorting(it.canonical)}}
-    val sortUnposted=remember(snapshot){snapshot.reviews.count(Ledger::readyToSort)}
-    val verify=remember(snapshot){snapshot.reviews.count{!Ledger.readyToSort(it)}+Ledger.unresolvedReceipts(snapshot).size}
+    val sortUnposted=0
+    val verify=remember(snapshot){snapshot.reviews.size+Ledger.unresolvedReceipts(snapshot).size+Ledger.suspectReceiptEntries(snapshot).size}
     if(sortPosted+sortUnposted+verify>0) Panel {
         Text("${sortPosted+sortUnposted} to categorize · $verify to verify",fontWeight=FontWeight.SemiBold,color=warm)
         if(sortPosted>0)Text("$sortPosted confirmed purchase(s) already included in spending.",color=muted,style=MaterialTheme.typography.bodySmall)
         if(sortUnposted+verify>0)Text("Unconfirmed payments stay outside spending until verified.",color=muted,style=MaterialTheme.typography.bodySmall)
         TextButton(onClick=openReview) { Text("Open sort & review") }
     }
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        FinPill("Transactions",!receiptOnly,{receiptOnly=false},Modifier.weight(1f))
-        FinPill("Receipts (${snapshot.receipts.size})",receiptOnly,{receiptOnly=true},Modifier.weight(1f))
-    }
+    FinanceSegments(listOf("Transactions","Receipts · ${snapshot.receipts.size}"),if(receiptOnly)1 else 0){receiptOnly=it==1}
     OutlinedTextField(if(receiptOnly)receiptQuery else query,{text->
         if(receiptOnly){receiptQuery=text.take(120);receiptLimit=20}else change(text.take(120))
     },placeholder={Text(if(receiptOnly)"Search receipts" else "Search transactions")},
-        leadingIcon={FinGlyph(Glyph.SEARCH,muted)},shape=RoundedCornerShape(18.dp),singleLine=true,modifier=Modifier.fillMaxWidth())
+        leadingIcon={FinGlyph(Glyph.SEARCH,muted)},trailingIcon={
+            if((if(receiptOnly)receiptQuery else query).isNotBlank())IconButton(onClick={if(receiptOnly){receiptQuery="";receiptLimit=20}else change("")},modifier=Modifier.semantics{contentDescription="Clear search"}){Text("×",color=ivory)}
+        },shape=RoundedCornerShape(12.dp),singleLine=true,modifier=Modifier.fillMaxWidth())
     if(!receiptOnly) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
         HistoryFilter.entries.forEach{item->FinPill(item.label,filter==item,{changeFilter(item)})}
     }
@@ -1560,7 +1597,7 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
             if(index==0 || Instant.ofEpochMilli(pageEntries[index-1].canonical.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()!=date)
                 Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMM yyyy")),style=MaterialTheme.typography.labelLarge,color=muted)
             var expanded by remember { mutableStateOf(false) }
-            Panel {
+            Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 val tint = if(a.status != Status.SETTLED) warm else if(a.kind.expense) lime else cyan
                 val glyph = when {
                     a.kind.adjustment || a.kind == Kind.INCOME -> Glyph.DOWN
@@ -1573,7 +1610,7 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
                     else -> Glyph.RECEIPT
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress { expanded=!expanded }.semantics { contentDescription = if(expanded) "Collapse transaction details" else "Expand transaction details" }, verticalAlignment = Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(42.dp).background(tint.copy(alpha=.13f),RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center) { FinGlyph(glyph,tint) }
+                    Box(Modifier.size(40.dp),contentAlignment=Alignment.Center) { FinGlyph(glyph,tint) }
                     Column(Modifier.weight(1f)) {
                         Text(a.party.ifBlank { a.kind.label }, fontWeight = FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                         Text(if(a.kind.expense) a.category else a.kind.label, color = muted,style=MaterialTheme.typography.bodySmall,maxLines=2)

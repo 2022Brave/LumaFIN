@@ -237,6 +237,20 @@ object Ledger {
         return Result(s.copy(entries=entries),if(count>0)Outcome.ADDED else Outcome.DUPLICATE,"$count purchases categorized; financial totals unchanged")
     }
 
+    /** Legacy OCR hazards are displayed for manual review, never rewritten.
+     * A subsequent explicit amount correction agreeing with the written amount clears the flag. */
+    fun suspectReceiptEntries(s:Snapshot):List<Entry> {
+        val captures=s.receipts.associateBy{"${it.source.name}:${it.fingerprint}"}
+        return s.entries.filter{entry->
+            entry.canonical.currency=="INR"&&entry.evidence.any{event->
+                val capture=captures[event.key]?:return@any false
+                val words=ReceiptWords.declarations(SmsIntelligence.normalize(capture.text)).distinct()
+                val stated=words.singleOrNull()
+                stated!=null&&stated!=entry.canonical.minor
+            }
+        }
+    }
+
     fun unresolvedReceipts(s:Snapshot):List<ReceiptCapture> {
         val handled=(s.entries.flatMap{it.evidence}+s.reviews.map{it.evidence}+s.dismissed).map{it.key}.toHashSet()
         return s.receipts.filter{!it.ignoredForReview&&"${it.source.name}:${it.fingerprint}" !in handled}
@@ -261,7 +275,10 @@ object Ledger {
             if(alreadyResolved || capture.evidence()==null)
                 return Result(s, Outcome.DUPLICATE, "Receipt already saved")
             // Re-import of the exact encrypted image with newly readable text.
-            val refreshed=old.copy(text=capture.text,paymentAt=ReceiptTimes.paymentTime(capture.text,old.capturedAt))
+            val freshTime=capture.paymentAt ?: ReceiptTimes.paymentTime(capture.text,old.capturedAt)
+            if(old.paymentAt!=null&&freshTime!=null&&old.paymentAt!=freshTime)
+                return Result(s,Outcome.REVIEW,"Receipt timestamp conflict; verify the original manually")
+            val refreshed=old.copy(text=capture.text,paymentAt=old.paymentAt ?: freshTime)
             return captureReceipt(s.copy(receipts=s.receipts.filterNot{it.fingerprint==old.fingerprint}),refreshed)
         }
         val saved = s.copy(receipts = s.receipts + capture)

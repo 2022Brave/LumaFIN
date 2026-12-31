@@ -111,3 +111,13 @@ No cloud telemetry, uploaded financial data or paid SDK without an explicit deci
 - Independent category pace forecasts and projected monthly budget exposure with sparse-history exclusions.
 - Read-only CarLink session counters and freshness diagnostics; wire contract unchanged. Throttled interaction refresh preference, battery saver and severe thermal fallback.
 - LumaOS PR #89 includes the identical CarLinkProtocol blob, but LumaOS main lacks the server. Do not claim physical sync or merge the unrelated stacked LumaOS candidate chain here.
+
+### Recording-driven v0.26 follow-up (candidate)
+P0: corroborate numeric receipt amounts with strict written rupees/paise, preserve printed
+timestamps over re-OCR, surface retained legacy contradictions without rewriting data,
+explicit Verify/Categorize/Reconcile queues, colored Scaffold foreground. P1: bounded
+merchant extraction, compact activity, shared selection transitions and exact chart scale.
+P5/P6: prototype native recorded nonfinancial graphics layer for focal glass surfaces;
+no SDK bump or web dependencies. Actual dark palette/contrast, glass optics, 120/144 Hz
+cadence, OTA upgrade, Bluetooth/OBD remain pending physical validation. Further premium
+screens, comprehensive SMS fixtures, forecasts and sync work remain on roadmap.

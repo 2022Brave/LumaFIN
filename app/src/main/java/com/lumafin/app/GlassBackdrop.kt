@@ -6,6 +6,12 @@ import android.os.PowerManager
 import android.graphics.RuntimeShader
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,9 +56,9 @@ internal fun glassSupport(context:Context,accelerated:Boolean,enabled:Boolean=tr
 }
 internal enum class GlassRegion{CARD,TEST_PANE}
 
-/** A shared viewport-aligned scene; panels reveal it through a lightweight tint.
- * Only the focal dashboard hero allocates a refraction render layer. */
-internal class AmbientScene{
+/** A shared viewport-aligned app-owned underlay, recorded once and sampled
+ * by focal hero and navigation dock. No financial or other-window pixels. */
+internal class AmbientScene(val layer:GraphicsLayer){
     val size=mutableStateOf(IntSize.Zero)
     val origin=mutableStateOf(Offset.Zero)
 }
@@ -71,14 +77,28 @@ internal val LocalGlassSupport=compositionLocalOf{GlassSupport.DISABLED}
     return if(edge!=null)modifier.border(1.dp,edge,shape)else modifier.border(1.dp,baseEdge,shape)
 }
 
-@Composable internal fun HeroBackdrop(modifier:Modifier){
+/** Record only the app-owned visual underlay (not transactions or any other
+ * user data) into a native graphics layer. Both visible source and consumers
+ * draw the same recorded layer, rather than regenerating a card background.
+ * Disabled/power-restricted modes do not allocate an offscreen draw. */
+@Composable internal fun SceneBackdrop(scene:AmbientScene,modifier:Modifier){
+    val enabled=LocalGlassSupport.current==GlassSupport.READY
+    Box(modifier.onGloballyPositioned{coords->
+        scene.size.value=coords.size;scene.origin.value=coords.positionInRoot()
+    }.then(if(enabled)Modifier.drawWithContent{
+        scene.layer.record{this@drawWithContent.drawContent()}
+        drawLayer(scene.layer)
+    }else Modifier).ambientWorld(background,lime,cyan))
+}
+
+@Composable internal fun HeroBackdrop(modifier:Modifier,cornerDp:Int=26){
     val scene=LocalAmbientScene.current
     val support=LocalGlassSupport.current
     val eligible=support==GlassSupport.READY&&scene!=null
     var size by remember{mutableStateOf(IntSize.Zero)}
     var visible by remember{mutableStateOf(false)}
     val origin=remember{mutableStateOf(Offset.Zero)}
-    val corner=with(LocalDensity.current){26.dp.toPx()}
+    val corner=with(LocalDensity.current){cornerDp.dp.toPx()}
     val effect=remember(size,eligible,visible,corner){
         if(eligible&&visible&&Build.VERSION.SDK_INT>=33&&size.width>0&&size.height>0)
             runCatching{refraction(size,GlassRegion.CARD,corner)}.getOrNull() else null
@@ -88,10 +108,18 @@ internal val LocalGlassSupport=compositionLocalOf{GlassSupport.DISABLED}
             origin.value=coords.positionInRoot()
             val bounds=coords.boundsInWindow()
             visible=coords.isAttached&&bounds.width>0f&&bounds.height>0f
-        }.then(if(effect!=null)Modifier.graphicsLayer{renderEffect=effect}else Modifier)
-            .ambientWorld(background,lime,cyan,scene.size,origin,surface.copy(alpha=.52f),scene.origin))
+        }.background(surface)){
+            if(effect!=null){
+                Canvas(Modifier.matchParentSize().graphicsLayer{renderEffect=effect}){
+                    val offset=origin.value-scene.origin.value
+                    if(scene.size.value.width>0&&scene.size.value.height>0&&offset.x.isFinite()&&offset.y.isFinite()){
+                        clipRect { translate(-offset.x,-offset.y){drawLayer(scene.layer)} }
+                    }
+                }
+                Box(Modifier.matchParentSize().background(surface.copy(alpha=.44f)))
+            }
+        }
     }else{
-        // Solid fallback on unsupported devices / restriction / opt-out.
         Box(modifier.background(surface))
     }
 }

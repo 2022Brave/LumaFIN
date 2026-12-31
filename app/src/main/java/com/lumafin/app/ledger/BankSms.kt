@@ -55,6 +55,12 @@ object BankSms {
         val explicitCardPurchase=metadata.cardSuffix.isNotBlank() && Regex("""(?i)\bcard[^.\n]{0,35}\b(?:used|charged|spent)\b""").containsMatchIn(primary) &&
             Regex("""(?i)\bat\s+[a-z]""").containsMatchIn(primary)
         val labelledMerchant=if(ReceiptDetails.explicitMerchant(primary))ReceiptDetails.suggest(primary).merchant.takeIf{it.isNotBlank()} else null
+        // Some alerts delimit a merchant with "Merchant: NAME" on the same
+        // line as an amount. Require explicit label and a bounded end marker;
+        // never treat a generic bank/UPI recipient as a purchase indication.
+        val inlineMerchant=Regex("""(?i)\b(?:merchant(?: name)?|seller|vendor)\s*[:=]\s*([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\s+(?:on|dated|ref(?:erence)?|UPI|VPA|avl|available)\b|[;.\n]|$)""")
+            .findAll(primary).map{it.groupValues[1].trim()}
+            .filterNot{Regex("""(?i)\b(?:account|card|bank|otp|pin|balance)\b|\d{6,}|@|https?""").containsMatchIn(it)}.distinct().toList().singleOrNull()
         val explicitMerchantPayment=labelledMerchant!=null && metadata.outgoing && draft.status==Status.SETTLED &&
             metadata.mode in setOf(PaymentMode.UPI,PaymentMode.CREDIT_CARD,PaymentMode.DEBIT_CARD,PaymentMode.CARD) &&
             !Regex("""(?i)\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\b""").containsMatchIn(primary)
@@ -71,7 +77,7 @@ object BankSms {
         }
         val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         // Retain only a clearly delimited merchant, never account numbers, URL or UPI ID.
-        val merchant = labelledMerchant ?: if(type==Kind.PURCHASE || type==Kind.UNKNOWN && draft.status==Status.SETTLED && metadata.outgoing) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
+        val merchant = labelledMerchant ?: inlineMerchant ?: if(type==Kind.PURCHASE || type==Kind.UNKNOWN && draft.status==Status.SETTLED && metadata.outgoing) Regex("(?i)\\bat\\s+([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\\s+(?:on|dated|ref(?:erence)?|avl|available)\\b|[,.]\\s|\\.$|$)")
             .find(primary)?.groupValues?.get(1)?.trim()?.takeUnless {
                 Regex("(?i)\\b(?:card|account|otp|pin|balance|bank)\\b|\\d{6,}|@|https?").containsMatchIn(it)
             } else null

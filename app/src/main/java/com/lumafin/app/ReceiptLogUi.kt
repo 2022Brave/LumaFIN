@@ -132,6 +132,8 @@ private sealed interface PreviewState {
     Text(amount ?: "Amount not detected",style=MaterialTheme.typography.headlineSmall,color=if(linked!=null) lime else warm)
     FinChip(when { linked!=null->"Logged"; dismissed->"Dismissed"; queued->"Needs review"; capture.ignoredForReview->"Saved · excluded from review"; else->"Saved · missing details" },if(linked!=null) lime else warm)
     event?.let{PaymentSummary(it)}
+    if(ReceiptParser.writtenAmountConflict(capture.text)||capture.text.contains(ReceiptRecognition.CONFLICT))
+        Text("Amount evidence disagrees. Verify the original before recording or correcting this payment.",color=warm,style=MaterialTheme.typography.bodyMedium)
     ReceiptCaptureMetadata(capture)
     ReceiptAttachment(context,capture)
     if(queued&&!dismissed) FinAction(onClick=openReview,modifier=Modifier.fillMaxWidth()){Text("Open sort & review")}

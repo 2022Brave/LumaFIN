@@ -42,26 +42,7 @@ internal enum class AnalyticsTab(val label:String){
 /** A single moving indicator, rather than four independently bouncing tabs.
  * The selected state is semantic and remains usable at zero animation scale. */
 @Composable internal fun AnalyticsTabs(selectedTab:AnalyticsTab,onSelect:(AnalyticsTab)->Unit){
-    val tabs=AnalyticsTab.entries
-    val position by animateFloatAsState(selectedTab.ordinal.toFloat(),FinMotion.settle(),label="Analytics selection")
-    val indicator=lerp(surface,lime,.19f)
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(surface)
-        .border(1.dp,outline,RoundedCornerShape(18.dp)).padding(4.dp)
-        .drawBehind {
-            val w=size.width/tabs.size
-            val index=if(layoutDirection==LayoutDirection.Ltr)position else tabs.lastIndex-position
-            drawRoundRect(indicator,Offset(index*w+2.dp.toPx(),0f),Size((w-4.dp.toPx()).coerceAtLeast(0f),size.height),CornerRadius(13.dp.toPx()))
-        }.selectableGroup(),horizontalArrangement=Arrangement.spacedBy(0.dp)){
-        tabs.forEach { tab ->
-            val active=tab==selectedTab
-            val color by animateColorAsState(if(active)lime else ivory,FinMotion.change(),label="Analytics label")
-            Box(Modifier.weight(1f).heightIn(min=52.dp).clip(RoundedCornerShape(13.dp))
-                .finPress(role=Role.Tab){onSelect(tab)}.semantics{this.selected=active}.padding(horizontal=2.dp,vertical=8.dp),
-                contentAlignment=Alignment.Center){
-                Text(tab.label,style=MaterialTheme.typography.labelMedium,color=color,textAlign=TextAlign.Center,maxLines=2)
-            }
-        }
-    }
+    FinanceSegments(AnalyticsTab.entries.map{it.label},selectedTab.ordinal){onSelect(AnalyticsTab.entries[it])}
 }
 
 /** Original static palette-aware gradients; cached on size/palette changes.
@@ -158,10 +139,9 @@ internal fun Modifier.finHeroGradient(base:Color,card:Color,accent:Color,seconda
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
         listOf(Triple("Income recorded",report.totals.income,Glyph.DOWN),Triple("Other movement",report.totals.movement,Glyph.TRANSFER)).forEachIndexed{index,item->
             val tint=if(index==0)cyan else warm
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(21.dp)).background(surface)
-                .border(1.dp,outline.copy(alpha=.65f),RoundedCornerShape(21.dp)).padding(12.dp),
+            Column(Modifier.weight(1f).padding(horizontal=4.dp,vertical=8.dp),
                 verticalArrangement=Arrangement.spacedBy(7.dp)){
-                Box(Modifier.size(34.dp).background(tint.copy(alpha=.12f),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){FinGlyph(item.third,tint,Modifier.size(19.dp))}
+                FinGlyph(item.third,tint,Modifier.size(20.dp))
                 Text(item.first,color=muted,style=MaterialTheme.typography.labelMedium)
                 FinAmount(money(item.second,currency),MaterialTheme.typography.titleLarge,tint)
             }

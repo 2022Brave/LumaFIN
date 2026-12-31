@@ -22,9 +22,9 @@ internal fun Modifier.ambientWorld(base:Color,accent:Color,secondary:Color,
     val h=window?.height?.toFloat()?:size.height
     val extent=Size(w.coerceAtLeast(1f),h.coerceAtLeast(1f))
     val radius=maxOf(extent.width,extent.height)
-    val bloom=Brush.radialGradient(listOf(accent.copy(alpha=.115f),Color.Transparent),
+    val bloom=Brush.radialGradient(listOf(accent.copy(alpha=.065f),Color.Transparent),
         center=Offset(extent.width*.82f,extent.height*.12f),radius=radius*.48f)
-    val second=Brush.radialGradient(listOf(secondary.copy(alpha=.085f),Color.Transparent),
+    val second=Brush.radialGradient(listOf(secondary.copy(alpha=.045f),Color.Transparent),
         center=Offset(extent.width*.12f,extent.height*.62f),radius=radius*.55f)
     val lineWidth=1.dp.toPx()
     onDrawBehind{
@@ -32,12 +32,7 @@ internal fun Modifier.ambientWorld(base:Color,accent:Color,secondary:Color,
         clipRect{
             translate(-offset.x,-offset.y){
                 drawRect(base,size=extent);drawRect(bloom,size=extent);drawRect(second,size=extent)
-                // Sparse, static contour lines make displacement observable without distracting from finance data.
-                for(i in 0..4){
-                    val y=extent.height*(.11f+i*.045f)
-                    drawLine(accent.copy(alpha=.058f),Offset(0f,y+extent.width*.30f),
-                        Offset(extent.width,y),lineWidth,StrokeCap.Round)
-                }
+
             }
             veil?.let{drawRect(it)}
         }
