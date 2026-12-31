@@ -22,11 +22,12 @@ object SharedText {
     private val suffix = Regex("(?i)(?<![0-9A-Za-z,.−–—-])($numeric)\\s*$marker")
     // A signed amount or range cannot be safely converted into a positive
     // expense, including when OCR inserted spaces around the minus sign.
-    private val ambiguousSign=Regex("(?i)(?:[-−–—][ \\t]*$marker[ \\t]*[:=]?[ \\t]*[0-9]|[-−–—][ \\t]*$numeric[ \\t]*$marker|$marker[ \\t]*[:=]?[ \\t]*$numeric[ \\t]*[-−–—][ \\t]*[0-9])")
+    private val ambiguousSign=Regex("""(?i)(?:[-−–—+][ \t]*$marker[ \t]*[:=]?[ \t]*[0-9]|$marker[ \t]*[:=]?[ \t]*[-−–—+][ \t]*[0-9]|[-−–—+][ \t]*$numeric[ \t]*$marker|$marker[ \t]*[:=]?[ \t]*$numeric[ \t]*[-−–—][ \t]*[0-9]|$numeric[ \t]*[-−–—][ \t]*$numeric[ \t]*$marker|\([ \t]*(?:$marker[ \t]*$numeric|$numeric[ \t]*$marker)[ \t]*\))""")
     private val foreign = Regex("(?i)\\b(?:USD|EUR|GBP|AED|SGD|CAD|AUD|JPY|HKD|CHF|CNY|THB|SAR|NZD|MYR|IDR|NPR|BDT|PKR|LKR|BHD|KWD|OMR|QAR|KRW|RUB|ZAR)\\b|[$€£¥]")
     private val numericPattern=Regex("^$numeric$")
-    internal fun asciiDigits(text:String):String=text.map{if(it in '०'..'९') '0'+(it-'०') else it}.joinToString("")
+    internal fun asciiDigits(text:String):String=text.map{Character.digit(it,10).takeIf{digit->digit in 0..9}?.let{digit->'0'+digit}?:it}.joinToString("")
     fun hasForeignCurrency(text:String)=foreign.containsMatchIn(text)
+    internal fun hasAmbiguousSign(text:String)=ambiguousSign.containsMatchIn(asciiDigits(text))
     internal fun normalizedAmount(raw:String):String? = runCatching {
         val digits=asciiDigits(raw)
         require(numericPattern.matches(digits))
@@ -36,7 +37,7 @@ object SharedText {
     fun parse(text: String): Draft {
         val t = text.lowercase(Locale.ROOT)
         val digits=asciiDigits(text)
-        val amounts = if(hasForeignCurrency(text)||ambiguousSign.containsMatchIn(digits)) emptyList() else
+        val amounts = if(hasForeignCurrency(text)||hasAmbiguousSign(digits)) emptyList() else
             (prefix.findAll(digits)+suffix.findAll(digits)).mapNotNull{normalizedAmount(it.groupValues[1])}.distinct().toList()
         val status = when {
             Regex("\\b(failed|declined|unsuccessful|cancelled|canceled|reversed|not (?:paid|successful|completed|debited|credited|received|deducted|refunded|transferred|spent|charged|used))\\b").containsMatchIn(t) -> Status.FAILED

@@ -94,15 +94,14 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
     FinGlyph(Glyph.CHEVRON,muted,Modifier.size(20.dp).graphicsLayer { rotationZ=rotation })
 }
 
-/** NumberFlow-inspired native digit movement. Only the current exact value is
+/** NumberFlow-inspired native digit movement for the synthetic preview only. Real amounts render atomically. Only the current exact value is
  * exposed to accessibility. Separators stay stationary for compatible amounts;
  * width/format changes fall back to a whole-value transition. No interpolated money. */
-@Composable internal fun FinAmount(value:String,style:TextStyle,color:Color=ivory,modifier:Modifier=Modifier,rolling:Boolean=false){
-    if(!rolling){
-        AnimatedContent(targetState=value,modifier=modifier.clearAndSetSemantics{contentDescription=value},transitionSpec={
-            (fadeIn(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase))+slideInVertically(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase)){it/5}) togetherWith
-                (fadeOut(FinMotion.exit())+slideOutVertically(FinMotion.exit()){-it/5})
-        },label="Exact amount"){text->Text(text,style=style,color=color,maxLines=2)}
+@Composable internal fun FinAmount(value:String,style:TextStyle,color:Color=ivory,modifier:Modifier=Modifier,sampleRolling:Boolean=false){
+    if(!sampleRolling){
+        // Money is a fact, not an animation target. Never leave a previous
+        // balance visible or show mixed digits while the ledger has advanced.
+        Text(value,style=style,color=color,maxLines=2,modifier=modifier.clearAndSetSemantics{contentDescription=value})
         return
     }
     val pattern=amountPattern(value)
@@ -118,7 +117,7 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
         }
         val slotWidth=with(LocalDensity.current){digitWidth.toDp()}
         // Fixed-width digit columns preserve alignment across carries; separators never roll.
-        val digits=rolling && pattern!=null && measured+value.length*2 < widthPx
+        val digits=sampleRolling && pattern!=null && measured+value.length*2 < widthPx
         AnimatedContent(targetState=value,contentKey={if(digits) amountPattern(it)?:it else it},transitionSpec={
             (fadeIn(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase))+slideInVertically(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase)){it/4}) togetherWith
                 (fadeOut(FinMotion.exit())+slideOutVertically(FinMotion.exit()){ -it/4 })

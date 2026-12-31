@@ -6,8 +6,8 @@ import java.security.MessageDigest
  * labelled totals, never subtotal, change, balance, tax or amount due. */
 object ReceiptParser {
     private val amountPattern = Regex("(?:₹|INR|Rs\\.?|रु\\.?|रुपये)?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*(?:₹|INR|Rs\\.?|रु\\.?|रुपये)?\\s*$", RegexOption.IGNORE_CASE)
-    private val paid = Regex("(?i)^\\s*(?:total paid|amount paid|paid amount|payment amount|transaction amount|grand total)\\s*[:=–-]?\\s*")
-    private val total = Regex("(?i)^\\s*(?:net total|invoice total|bill total|total amount|total)\\s*[:=–-]?\\s*")
+    private val paid = Regex("(?i)^\\s*(?:total paid|amount paid|paid amount|payment amount|transaction amount|grand total)\\s*[:=]?\\s*")
+    private val total = Regex("(?i)^\\s*(?:net total|invoice total|bill total|total amount|total)\\s*[:=]?\\s*")
     private fun amounts(text: String, label: Regex): List<String> {
         val lines = text.lines()
         return lines.mapIndexedNotNull { index, line ->
@@ -18,7 +18,24 @@ object ReceiptParser {
             SharedText.normalizedAmount(found.groupValues[1])
         }.distinct()
     }
-    private val successAmountLabel=Regex("""(?i)^\s*(?:amount(?: sent| debited| transferred)?|sent amount)\s*[:=–-]?\s*""")
+    private val successAmountLabel=Regex("""(?i)^\s*(?:amount(?: sent| debited| transferred)?|sent amount)\s*[:=]?\s*""")
+    private val successHeadingLabel=Regex("""(?i)^\s*(?:payment successful(?:ly)?|paid successfully|transaction successful(?:ly)?|payment completed|transaction completed|payment done successfully)\s*[:=]?\s*""")
+    private val signedValue=Regex("""^\s*(?:[-−–—+]|\()\s*(?:(?:₹|INR|Rs\.?|रु\.?|रुपये)\s*)?[0-9]""",RegexOption.IGNORE_CASE)
+    internal fun hasAmbiguousSignedAmount(raw:String):Boolean{
+        val text=SmsIntelligence.normalize(raw)
+        if(SharedText.hasAmbiguousSign(text))return true
+        val lines=text.lines()
+        return lines.any{line->
+            listOf(paid,total,successAmountLabel,successHeadingLabel).any{label->
+                val match=label.find(line)
+                match!=null&&signedValue.containsMatchIn(line.substring(match.range.last+1))
+            }
+        }||lines.indices.any{i->
+            i+1<lines.size&&listOf(paid,total,successAmountLabel,successHeadingLabel).any{label->
+                label.matchEntire(lines[i])!=null&&signedValue.containsMatchIn(lines[i+1])
+            }
+        }
+    }
     private val incidentalAmount=Regex("""(?i)\b(?:balance|limit|due|statement|subtotal|cashback|offer|refund|tax|discount)\b""")
     private data class AmountEvidence(val candidates:List<String>,val corroborated:Boolean)
     private fun labelledAmounts(text:String,success:Boolean):AmountEvidence{
@@ -49,7 +66,7 @@ object ReceiptParser {
         // Without labelled corroboration keep the previous conservative
         // single-amount/no-promotion rule for success-screen amounts.
         val ambiguousInline=!fields.corroborated&&(incidental||general.amount.isBlank())
-        val amount=if(SharedText.hasForeignCurrency(text)||ambiguousInline)""else candidates.singleOrNull().orEmpty()
+        val amount=if(SharedText.hasForeignCurrency(text)||hasAmbiguousSignedAmount(text)||ambiguousInline)""else candidates.singleOrNull().orEmpty()
         return Draft(amount,"INR",general.kind,Status.PENDING)
     }
     private val successLine=Regex("""(?im)^\s*(?:paid successfully|payment successful(?:ly)?|money sent successfully|sent successfully|payment completed|transaction successful(?:ly)?|transaction completed|payment done successfully|transaction completed successfully|money sent\s*[✅✔✓])(?:[ \t]+[✅✔✓])?(?:[ \t]+share(?:[ \t]+help)?)?[ \t]*$""")

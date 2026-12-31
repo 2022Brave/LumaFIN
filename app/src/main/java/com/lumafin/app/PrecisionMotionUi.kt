@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
     Panel{
         Text("Precision motion",style=MaterialTheme.typography.titleLarge)
         Text("Try rapid taps in either direction. Sample values only.",color=muted,style=MaterialTheme.typography.bodySmall)
-        FinAmount(amount,MaterialTheme.typography.headlineLarge,rolling=true)
+        FinAmount(amount,MaterialTheme.typography.headlineLarge,sampleRolling=true)
         PrecisionBar(fraction,tint,Modifier.fillMaxWidth().height(40.dp))
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             OutlinedButton(onClick={target=(target+samples.size-1)%samples.size},modifier=Modifier.weight(1f)){Text("Previous")}

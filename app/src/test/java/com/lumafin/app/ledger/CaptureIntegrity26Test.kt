@@ -29,7 +29,18 @@ class CaptureIntegrity26Test {
         assertEquals("",SharedText.parse("500 – 600 INR paid").amount)
         assertEquals("",SharedText.parse("₹500-600 paid").amount)
         assertEquals("",SharedText.parse("₹500 – 600 paid").amount)
+        assertEquals("",SharedText.parse("₹ -500 paid; INR 300").amount)
+        assertEquals("",SharedText.parse("(₹500) paid; INR 300").amount)
+        assertEquals("",SharedText.parse("₹ +500 paid; INR 300").amount)
+        assertEquals("",SharedText.parse("500 - 600 INR paid; INR 300").amount)
+        assertEquals("500",SharedText.parse("₹৫০০ paid").amount)
+        assertNull(capture("Payment successful -₹500\nAmount paid: ₹500\nMerchant: Example Cafe").evidence())
+        assertNull(capture("Payment successful\nAmount paid: (500)\nAmount: ₹500\nMerchant: Example Cafe").evidence())
         assertEquals("500",SharedText.parse("₹500. paid").amount)
+        val signedReceipt="Payment successful\nAmount paid -500\nMerchant: Example Cafe"
+        assertNull(capture(signedReceipt).evidence())
+        assertNull(capture("Payment successful\nAmount paid: -₹500\nMerchant: Example Cafe").evidence())
+        assertEquals(ReceiptRecognition.CONFLICT,ReceiptRecognition.choose(listOf(signedReceipt,signedReceipt.replace("-500","500"))))
         val e=PaymentNotification.candidate("com.phonepe.app","","₹५०० आपके खाते से काटे गए UPI","id",now,setOf("com.phonepe.app"))!!
         assertEquals(50000L,e.minor)
         assertTrue(e.payment.outgoing)
@@ -88,16 +99,27 @@ class CaptureIntegrity26Test {
     private fun debit(id:String,minor:Long)=purchase(id,minor).copy(kind=Kind.UNKNOWN,party="Alert from HDFCBK",payment=PaymentMetadata(outgoing=true))
 
     @Test fun referenceCollisionNeverBecomesASortableDuplicate(){
+        // When both contradictory alerts are available before posting, do
+        // not arbitrarily choose one amount (regardless of import order).
         for(order in listOf(listOf(purchase("purchase"),debit("uncertain",60000)),listOf(debit("uncertain",60000),purchase("purchase")))){
             val s=Ledger.captureAlerts(Snapshot(),order).snapshot
-            assertEquals(1,s.entries.size)
-            assertEquals(50000L,Ledger.totals(s,"INR").net)
-            val r=s.reviews.single()
-            assertFalse(Ledger.readyToSort(r))
-            assertFalse(r.canKeepSeparate)
-            assertEquals(listOf(s.entries.single().id),r.candidates)
-            assertEquals(s,Ledger.resolve(s,r.id,keepSeparate=true).snapshot)
+            assertTrue(s.entries.isEmpty())
+            assertEquals(0L,Ledger.totals(s,"INR").net)
+            assertEquals(2,s.reviews.size)
+            assertTrue(s.reviews.none{Ledger.readyToSort(it)||it.canKeepSeparate})
+            assertEquals(Outcome.DUPLICATE,Ledger.captureAlerts(s,order).outcome)
         }
+        // If the purchase had already been posted, never erase history on
+        // arrival of contradictory supporting evidence.
+        val recorded=Ledger.captureAlerts(Snapshot(),listOf(purchase("purchase"))).snapshot
+        val conflicted=Ledger.captureAlerts(recorded,listOf(debit("uncertain",60000))).snapshot
+        assertEquals(recorded.entries,conflicted.entries)
+        assertEquals(50000L,Ledger.totals(conflicted,"INR").net)
+        val r=conflicted.reviews.single()
+        assertFalse(Ledger.readyToSort(r))
+        assertFalse(r.canKeepSeparate)
+        assertEquals(listOf(recorded.entries.single().id),r.candidates)
+        assertEquals(conflicted,Ledger.resolve(conflicted,r.id,keepSeparate=true).snapshot)
         // A legacy snapshot with duplicate reference owners must never attach
         // to one owner simply because its amount happens to match.
         val a=purchase("a");val b=purchase("b",60000)
@@ -105,6 +127,43 @@ class CaptureIntegrity26Test {
         val s=Ledger.captureAlerts(prior,listOf(debit("new",50000))).snapshot
         assertEquals(prior.entries,s.entries)
         assertEquals(setOf("a","b"),s.reviews.single().candidates.toSet())
+    }
+
+    @Test fun failedAndSettledReferenceRemainOutsideTotalsInEitherOrder(){
+        val a=purchase("paid")
+        val b=purchase("failed").copy(status=Status.FAILED)
+        for(order in listOf(listOf(a,b),listOf(b,a))){
+            val s=Ledger.captureAlerts(Snapshot(),order).snapshot
+            assertEquals(0L,Ledger.totals(s,"INR").net)
+            assertEquals(2,s.reviews.size)
+            assertTrue(s.reviews.none{Ledger.readyToSort(it)||it.canKeepSeparate})
+        }
+        val failedFirst=Ledger.captureAlerts(Snapshot(),listOf(b)).snapshot
+        val next=Ledger.captureAlerts(failedFirst,listOf(a)).snapshot
+        assertEquals(0L,Ledger.totals(next,"INR").net)
+        assertEquals(2,next.reviews.size)
+        val receipt=capture("Payment successful\nAmount paid: INR 500\nMerchant: Example Cafe\nUPI Ref 123456789012")
+        assertTrue(Ledger.captureReceipt(failedFirst,receipt).snapshot.entries.isEmpty())
+        // Pending is not a contradictory terminal status.
+        val pending=b.copy(status=Status.PENDING)
+        assertEquals(50000L,Ledger.totals(Ledger.captureAlerts(Snapshot(),listOf(pending,a)).snapshot,"INR").net)
+    }
+
+    @Test fun ambiguousNotificationQueuesEncryptedMinimalMarker(){
+        val pkg="com.phonepe.app"
+        val text="UPI payment successful INR 500. UPI Ref 123456789012. UPI Ref 123456789013"
+        val a=PaymentNotification.assess(pkg,"Payment",text,"native-key",now,setOf(pkg))
+        assertNull(a.event)
+        assertNotNull(a.unresolved)
+        assertEquals("PHONEPE",a.unresolved!!.issuer)
+        assertEquals(64,a.unresolved!!.sourceId.length)
+        var snapshot=SmsFinancialBook.capture(Snapshot(),listOf(SmsSignals(unresolved=a.unresolved)),emptySet())
+        assertEquals(1,snapshot.unreadPayments.size)
+        assertEquals(snapshot,SmsFinancialBook.capture(snapshot,listOf(SmsSignals(unresolved=a.unresolved)),emptySet()))
+        snapshot=SmsFinancialBook.dismissUnread(snapshot,a.unresolved!!.sourceId).snapshot
+        assertTrue(SmsFinancialBook.capture(snapshot,listOf(SmsSignals(unresolved=a.unresolved)),emptySet()).unreadPayments.single().dismissed)
+        assertNull(PaymentNotification.assess(pkg,"OTP","Do not share OTP 1234", "otp",now,setOf(pkg)).unresolved)
+        assertNull(PaymentNotification.assess(pkg,"Payment",text,"native-key",now,emptySet()).unresolved)
     }
 
     @Test fun rescanCannotOverwriteConflictingPrintedDetails(){

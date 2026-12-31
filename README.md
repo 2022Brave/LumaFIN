@@ -1,38 +1,67 @@
-# LumaFIN 0.3.1 — signed in-app update foundation
+# LumaFIN — local-first personal finance and vehicle spending
 
-Native Kotlin / Jetpack Compose Android project for local-first personal and trip expense analytics. Source namespace: `com.lumafin.app`. Stable Android application ID: `com.lumastats.app` (retained from the previous brand to preserve same-signature upgrades). Minimum API 26, compile/target API 36. Development checkpoint; Android CI and device testing required before installation with real data.
+Native Kotlin / Jetpack Compose Android project for personal-use expense tracking.
+Source namespace: `com.lumafin.app`. Stable Android application ID:
+`com.lumastats.app` (retained from the previous brand for same-signer upgrades).
+Minimum API 26, compile/target API 36. The source release version is declared in
+`app/build.gradle.kts`; install only a verified signed APK from GitHub Releases.
 
-## Current implementation
+## Features
 
-- Pure Kotlin ledger distinguishes purchases from credit-card bill payments, transfers, cash withdrawals, wallet recharges, loan principal and income. Linked refunds and reimbursements reduce the original expense. Pending, failed and unknown events do not inflate spending.
-- Integer minor units and per-currency totals; category/trip attribution; exact source/reference deduplication and uncertain-match review.
-- Native Compose Overview, History, Review, Add and SMS screens. Text share target.
-- AES-GCM encrypted local snapshot using Android Keystore and AtomicFile. Process-wide transactional lock prevents a background scan overwriting a newer UI edit. Internet access is restricted by application logic to public update metadata and APK retrieval; no financial data is logged or sent.
-- Personal-use SMS capture: request READ_SMS/RECEIVE_SMS only from the SMS screen, allow the user to approve exact sender headers, look back 7/30/90 days, and collect recent provider rows when a protected system SMS signal arrives or the app resumes. SMS captures enter Review, not expense totals, until confirmed. Sensitive authentication messages and unrelated notices are skipped; raw SMS bodies are not persisted. Repeated provider rows are ignored even after review/dismissal. No notification access, contacts, call logs, all-files access, OTP collection, or send-SMS permission.
-- Overview date ranges (7 days, 30 days, month-to-date, all time); exact totals and prior equal-length comparison; interactive spending timeline, category ring/bar breakdown and top five merchants. All charts use the same currency/trip/date scope; refunds follow the original purchase.
-- Named trip budgets persisted in the encrypted snapshot; balance / over-budget status uses all-time net trip spending, independent of the dashboard period. Choose existing trips in the transaction form. Budget records are optional when reading older v1 snapshots. Do not downgrade to an older app that would discard budget metadata on save.
-- History has a 220 ms search debounce and bounded 40-item pages; SMS batch scans index source IDs once, instead of repeatedly walking the entire ledger. Native selective chart animations and responsive filter layout; no additional online SDKs.
-- 65 synthetic JVM regression tests passed locally (32 ledger, 17 SMS, 8 insights, 8 updater). Device-level permission delivery and UI performance still need physical verification. Sender formats and amount extraction remain intentionally conservative, so unsupported bank formats may be omitted rather than misclassified.
+- Exact minor-unit, per-currency ledger. Purchases, money movement, income, card
+  settlements, pending/failed payments and linked refunds stay distinct. Source
+  and payment-reference reconciliation prevents duplicate expenses; ambiguous
+  evidence stays in Review instead of being guessed.
+- Approved SMS senders and opt-in notification-package capture, with conservative
+  automatic posting only for explicitly supported settled transaction types.
+  Local account observations and dated bill notices are not spending.
+- Android share target and batch image/PDF import with bounded on-device OCR,
+  encrypted originals, confidence checks, editable payment metadata and optional
+  receipt location. Unreadable or conflicting receipts remain available for
+  manual review. No OTPs or raw SMS bodies are stored.
+- Salary-cycle, calendar and custom-date reports, budgets, forecasts, category
+  learning from explicit corrections, private reminders and CSV/PDF exports.
+- Encrypted local snapshot, protected receipt vault, biometric lock and encrypted
+  backup/restore. Optional merchant suggestions remain on-device.
+- Customizable dashboard, native Compose motion, adaptive refresh preference,
+  and ambient Liquid Glass surfaces. True AGSL refraction is bounded to the
+  dashboard's synthetic shared ambient scene, not a capture of live app content.
+- Authenticated Bluetooth CarLink with a compatible LumaOS head unit, explicit
+  optional fuel sharing, measured PID freshness and gap-safe trip recording.
+  Physical OBD and display validation remain necessary; internet CarLink is not
+  implemented.
+- Signed in-app OTA: background download, durable download ID, checksum, size,
+  package/version and signer verification, followed by Android-confirmed install.
 
-- In-app update check, system-owned background download, durable download ID, APK checksum/size, package/version and signer checks, and Android-confirmed install. The updater uses only public GitHub Releases and never reads the ledger or SMS. Signed GitHub publication requires a permanent, user-controlled PKCS12 key configured as repository secrets. See [OTA setup](docs/OTA.md) and [roadmap](docs/ROADMAP.md).
+See [reconciliation](docs/RECONCILIATION.md),
+[CarLink](docs/CAR_LINK.md), [OTA setup](docs/OTA.md), and
+[v0.26 field validation](docs/v0.26-capture-glass.md).
 
 ## Personal installation and privacy
 
-This project is for personal sideloading, not Play Store distribution. Android can itself restrict SMS permissions depending on installer/device policy; sideloading is not a guarantee. If unavailable, use the Android share target to enter payment text. No attempt is made to bypass Android security. In SMS, approve only the actual bank sender headers in the messaging app, then enable capture. Recent matching messages are parsed locally; unconfirmed results require review. Bank sender headers and message text are not proof of authenticity. Cross-device sync, receipt OCR and full automatic merchant detection remain future work.
+This app is for personal sideloading, not Play Store distribution. Android can
+restrict SMS or notification access depending on the installer/device policy.
+Use Android share or manual entry if permission is unavailable; no security
+restriction is bypassed. Approve only actual bank sender headers/payment apps.
+Sender identity and message text are not proof of authenticity. Public update
+metadata and public currency reference lookups do not transmit ledger records.
+Location is optional for an individual receipt; no background location tracking.
+Do not downgrade an existing encrypted ledger to an earlier app that may not
+understand newer fields.
 
-## Build
+## Build and test
 
-Use Android Studio or Gradle 8.13, JDK 17/21, Android SDK platform 36 and access to Google Maven, Maven Central and Gradle plugin repositories. Set ANDROID_HOME or local.properties sdk.dir.
+Android Studio or Gradle 8.13, JDK 17/21, Android SDK platform 36 and access
+to the standard Gradle/Android repositories are required. Set ANDROID_HOME or
+local.properties sdk.dir.
 
-    gradle :app:testDebugUnitTest :app:assembleDebug
+    gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
 
-CI tests and assembles debug and release APKs, and smoke-tests release packaging with a temporary key. With permanent signing secrets on main, CI publishes verified, signed GitHub Release APKs and update metadata; otherwise it publishes only the development APK artifact. Debug keys may vary across runners and cannot be relied on for durable OTA updates. Never commit credentials.
+CI runs synthetic JVM tests, assembles debug and release APKs and smoke-tests
+packaging with a temporary signing key. Only trusted main commits with permanent
+configured signing secrets publish the signed APK and update manifest. Debug
+keys may vary and cannot be relied on for durable OTA. Never commit credentials.
 
-## Standalone tests
-
-With Kotlin 2.2.x, JDK, JUnit 4.13.2 and Hamcrest Core 1.3:
-
-    kotlinc app/src/main/java/com/lumafin/app/ledger/*.kt app/src/main/java/com/lumafin/app/update/UpdatePolicy.kt app/src/test/java/com/lumafin/app/ledger/*.kt app/src/test/java/com/lumafin/app/update/*.kt -cp junit.jar:hamcrest.jar -include-runtime -d tests.jar
-    java -cp tests.jar:junit.jar:hamcrest.jar org.junit.runner.JUnitCore com.lumafin.app.ledger.LedgerTest com.lumafin.app.ledger.BankSmsTest com.lumafin.app.ledger.InsightsTest com.lumafin.app.update.UpdatePolicyTest
-
-See docs/RECONCILIATION.md for accounting behavior, remaining risks and development gates.
+Build success does not establish real-world automatic capture, thermal
+performance, hardware refresh or OBD accuracy. Use the versioned field checklists
+in docs/ on the actual device and retain a verified encrypted backup.

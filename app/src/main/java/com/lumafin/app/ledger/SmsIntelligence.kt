@@ -186,9 +186,9 @@ object SmsFinancialBook {
         }
         val unread=s.unreadPayments.associateBy{it.sourceId}.toMutableMap()
         val alreadyHandled=buildSet{
-            s.entries.forEach{entry->entry.evidence.filter{it.source==Source.SMS}.forEach{add(it.sourceId)}}
-            s.reviews.filter{it.evidence.source==Source.SMS}.forEach{add(it.evidence.sourceId)}
-            s.dismissed.filter{it.source==Source.SMS}.forEach{add(it.sourceId)}
+            s.entries.forEach{entry->entry.evidence.filter{it.source in setOf(Source.SMS,Source.NOTIFICATION)}.forEach{add(it.sourceId)}}
+            s.reviews.filter{it.evidence.source in setOf(Source.SMS,Source.NOTIFICATION)}.forEach{add(it.evidence.sourceId)}
+            s.dismissed.filter{it.source in setOf(Source.SMS,Source.NOTIFICATION)}.forEach{add(it.sourceId)}
         }
         for(item in signals.mapNotNull{it.unresolved}) if(item.sourceId !in unread&&item.sourceId !in alreadyHandled)unread[item.sourceId]=item
         (recognizedIds+alreadyHandled).forEach{if(unread[it]?.dismissed!=true)unread.remove(it)}

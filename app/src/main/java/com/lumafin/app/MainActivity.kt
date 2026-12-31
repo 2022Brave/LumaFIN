@@ -810,18 +810,23 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         if(missing.size>10) TextButton(onClick={recentReceipt=missing.first().fingerprint;historyFilter=HistoryFilter.ALL;historyQuery="";navigate(Page.HISTORY)}){Text("View all saved receipts")}
                     }
                     Text("Only items requiring verification are listed below. Unconfirmed payments stay outside spending totals.", color = muted)
-                    if (conflicts.isEmpty()&&missing.isEmpty()) Panel {
-                        Box(Modifier.fillMaxWidth().height(84.dp),contentAlignment=Alignment.Center) {
-                            Box(Modifier.size(64.dp).background(Color(0xFF304325),CircleShape),contentAlignment=Alignment.Center) { FinGlyph(Glyph.CHECK,lime,Modifier.size(32.dp)) }
-                        }
-                        Text("No verification needed.", style=MaterialTheme.typography.titleLarge)
-                        Text("New payment alerts and matching conflicts will appear here.",color=muted)
+                    if (conflicts.isEmpty()&&missing.isEmpty()) {
+                        Text("No payment alerts need verification.",style=MaterialTheme.typography.titleMedium)
                     }
                     conflicts.forEach { r ->
                         Panel {
                             Text(r.evidence.party.ifBlank { r.evidence.kind.label } + " · " + money(r.evidence.minor, r.evidence.currency), fontWeight = FontWeight.Bold)
+                            Text("${r.evidence.kind.label} · ${r.evidence.status.name.lowercase(Locale.ROOT).replaceFirstChar{it.titlecase(Locale.ROOT)}}",
+                                color=muted,style=MaterialTheme.typography.bodyMedium)
                             Text(r.reason, color = muted)
                             PaymentSummary(r.evidence)
+                            if(!r.canKeepSeparate && r.reason.contains("reference",true)){
+                                r.candidates.mapNotNull{id->snapshot.entries.find{it.id==id}}.forEach{existing->
+                                    val recorded=existing.canonical
+                                    Text("Already recorded: ${recorded.kind.label} · ${money(recorded.minor,recorded.currency)}",
+                                        style=MaterialTheme.typography.bodyMedium,color=ivory)
+                                }
+                            }
                             snapshot.receipts.firstOrNull { it.fingerprint==r.evidence.sourceId && it.source==r.evidence.source }?.let { capture ->
                                 ReceiptAttachment(activity,capture); ReceiptCaptureMetadata(capture)
                             }
@@ -942,7 +947,11 @@ internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -
 private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: Review?, editing:Entry?, capture:ReceiptCapture?, submit: (Evidence) -> Unit) {
     val raw = receipt?.text
     val parsed = remember(receipt) {
-        raw?.let { if (receipt?.fromDocument == true) ReceiptParser.parse(it) else {
+        raw?.let {
+            if(it.contains(ReceiptRecognition.CONFLICT)||it.contains("OCR amount conflict",true)||
+                ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.competingLabelledAmounts(it)||
+                PaymentReference.candidates(it).size>1) Draft()
+            else if (receipt?.fromDocument == true) ReceiptParser.parse(it) else {
             val ranked = ReceiptParser.parse(it)
             val general = SharedText.parse(it)
             if (ranked.amount.isNotBlank()) ranked.copy(kind = general.kind, status = general.status) else general
@@ -1214,7 +1223,7 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
             Text("Net spending", color=muted, style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
             FinChip(currency,lime)
         }
-        FinAmount(money(totals.net,currency),MaterialTheme.typography.displayMedium,rolling=true)
+        FinAmount(money(totals.net,currency),MaterialTheme.typography.displayMedium)
         if(trip!=null)Text(trip,color=muted,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
         if (report.trend.isNotEmpty() && report.trend.any{it.minor!=0L}) {
             val cumulative=remember(report.trend){report.trend.runningFold(0.0){sum,b->sum+b.minor.toDouble()}}
