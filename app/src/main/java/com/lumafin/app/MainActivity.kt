@@ -52,6 +52,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
@@ -133,6 +136,11 @@ class MainActivity : ComponentActivity() {
         private set
     internal lateinit var refresh:RefreshControl
         private set
+    internal var glassEnabled by mutableStateOf(true)
+        private set
+    internal fun configureGlass(value:Boolean){
+        glassEnabled=value;GlassPreferences.set(this,value)
+    }
     private var backupPassword:CharArray?=null
     var backupBusy by mutableStateOf(false)
         private set
@@ -230,7 +238,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 31) bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
     }
     fun canBluetooth() = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-    override fun onDestroy() { protection.destroy(); refresh.stop(); backupPassword?.fill('\u0000'); work.cancel(); super.onDestroy() }
+    override fun onDestroy() { protection.destroy(); refresh.pause(); backupPassword?.fill('\u0000'); work.cancel(); super.onDestroy() }
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         smsRevision.intValue++
     }
@@ -371,16 +379,16 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         com.lumafin.app.notifications.SortReminders.ensure(this)
-        refresh.boost()
+        refresh.start();refresh.boost()
         smsRevision.intValue++
         bluetoothRevision.intValue++
         if (SmsIngress.settings(this).enabled && SmsIngress.canRead(this)) scanSms(2)
     }
     override fun onPause() {
-        frameBenchmark.stop(false);protection.lock();refresh.stop();super.onPause()
+        frameBenchmark.stop(false);protection.lock();refresh.pause();super.onPause()
     }
     override fun onStop() {
-        protection.lock(); refresh.stop()
+        protection.lock(); refresh.pause()
         SmsIngress.removeListener(smsListener)
         PaymentNotifications.removeListener(smsListener)
         super.onStop()
@@ -388,6 +396,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         protection=AppProtection(this); refresh=RefreshControl(this); frameBenchmark=FrameBenchmark(this)
+        glassEnabled=GlassPreferences.enabled(this)
         salaryDay=FinancialPreferences.salaryDay(this);reportDefault=FinancialPreferences.defaultPeriod(this)
         enableEdgeToEdge()
         protection.configureWindow()
@@ -399,6 +408,9 @@ class MainActivity : ComponentActivity() {
         activeFinancePalette=FinancePalettes.firstOrNull { it.name == prefs.getString("palette","Luma Lime") } ?: FinancePalettes.first()
         setContent {
             val palette=activeFinancePalette
+            val scene=remember{AmbientScene()}
+            val support=glassSupport(this@MainActivity,LocalView.current.isHardwareAccelerated,glassEnabled,refresh.renderPower)
+            CompositionLocalProvider(LocalAmbientScene provides scene,LocalGlassSupport provides support){
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = lime, onPrimary = heroInk, secondary = cyan,
                 background = background, surface = surface, onSurface = ivory,
@@ -428,6 +440,7 @@ class MainActivity : ComponentActivity() {
                         smsMessage.value = "Automatic capture paused."
                         smsRevision.intValue++
                     }, scanSms = ::scanSms)
+            }
             }
         }
     }
@@ -588,15 +601,17 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     val sortableEntries=remember(snapshot){snapshot.entries.count{Ledger.needsSorting(it.canonical)}}
     val unresolvedReceiptCount=remember(snapshot){Ledger.unresolvedReceipts(snapshot).size}
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val scene=checkNotNull(LocalAmbientScene.current)
     Scaffold(
-        modifier=Modifier.fillMaxSize().ambientWorld(background,lime,cyan),
+        modifier=Modifier.fillMaxSize().onGloballyPositioned{coords->
+            scene.size.value=coords.size;scene.origin.value=coords.positionInRoot()
+        }.ambientWorld(background,lime,cyan),
         containerColor = Color.Transparent,
         bottomBar = {
             if (!keyboardOpen) {
-                Box(Modifier.fillMaxWidth().background(background).navigationBarsPadding().padding(horizontal=12.dp,vertical=6.dp),
+                Box(Modifier.fillMaxWidth().background(background.copy(alpha=if(LocalGlassSupport.current==GlassSupport.READY).45f else 1f)).navigationBarsPadding().padding(horizontal=12.dp,vertical=6.dp),
                     contentAlignment = Alignment.Center) {
-                    Row(Modifier.widthIn(max=560.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(surface)
-                        .border(1.dp,outline,RoundedCornerShape(26.dp)).padding(horizontal=4.dp,vertical=2.dp),
+                    Row(Modifier.widthIn(max=560.dp).fillMaxWidth().glassPanel(RoundedCornerShape(26.dp)).padding(horizontal=4.dp,vertical=2.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         listOf(Page.HOME,Page.HISTORY,Page.ADD,Page.REVIEW,Page.VEHICLE).forEach { p ->
                             Box(Modifier.weight(1f)) {
@@ -899,7 +914,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
 
 @Composable
 internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(surface).border(1.dp,outline,RoundedCornerShape(24.dp)).animateContentSize(FinMotion.panel()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    Column(Modifier.fillMaxWidth().glassPanel(RoundedCornerShape(24.dp)).animateContentSize(FinMotion.panel()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 @Composable
 internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -> String, onChange: (T) -> Unit) {

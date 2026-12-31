@@ -112,7 +112,7 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
         Text("Scanner loss / return observed: ${session.scannerLosses} / ${session.scannerReturns} · longest fresh-reply gap ${session.maxFreshGapMs} ms",color=muted,style=MaterialTheme.typography.bodySmall)
         TextButton(onClick={
             diagnosticCopied=copyDiagnostic(context,"LumaFIN CarLink report",buildString{
-                appendLine("LumaFIN v0.25.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
+                appendLine("LumaFIN v0.26.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
                 appendLine("Device ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
                 appendLine("Read-only requested: ${!state.fuelSharingRequested}")
                 appendLine("Fresh-reply observation span: ${((session.lastFreshAt?:0)-(session.firstFreshAt?:0)).coerceAtLeast(0)} ms")

@@ -9,7 +9,7 @@ object ReceiptParser {
     private val paid = Regex("(?i)^\\s*(?:total paid|amount paid|paid amount|payment amount|transaction amount|grand total)\\s*[:=–-]?\\s*")
     private val total = Regex("(?i)^\\s*(?:net total|invoice total|bill total|total amount|total)\\s*[:=–-]?\\s*")
     private fun amounts(text: String, label: Regex): List<String> {
-        val lines = SmsIntelligence.normalize(text).lines()
+        val lines = text.lines()
         return lines.mapIndexedNotNull { index, line ->
             val match = label.find(line) ?: return@mapIndexedNotNull null
             val tail = line.substring(match.range.last + 1).trim()
@@ -18,20 +18,39 @@ object ReceiptParser {
             SharedText.normalizedAmount(found.groupValues[1])
         }.distinct()
     }
-    internal fun competingLabelledAmounts(text:String):Boolean = amounts(text,paid).ifEmpty{amounts(text,total)}.ifEmpty{explicitTransferAmounts(text)}.size>1
+    private val successAmountLabel=Regex("""(?i)^\s*(?:amount(?: sent| debited| transferred)?|sent amount)\s*[:=–-]?\s*""")
+    private val incidentalAmount=Regex("""(?i)\b(?:balance|limit|due|statement|subtotal|cashback|offer|refund|tax|discount)\b""")
+    private data class AmountEvidence(val candidates:List<String>,val corroborated:Boolean)
+    private fun labelledAmounts(text:String,success:Boolean):AmountEvidence{
+        val actual=amounts(text,paid)+explicitTransferAmounts(text)
+        val totals=amounts(text,total)
+        val labelled=if(success)amounts(text,successAmountLabel)else emptyList()
+        // An inline success amount is evidence, not grounds for ignoring a
+        // different explicitly labelled payment amount on the same receipt.
+        val inline=if(success)successWithAmount.findAll(text).mapNotNull{match->
+            SharedText.parse(match.value).amount.takeIf{it.isNotBlank()}
+        }.toList()else emptyList()
+        return AmountEvidence((actual+labelled+inline).distinct().ifEmpty{totals},
+            actual.isNotEmpty()||totals.isNotEmpty()||labelled.isNotEmpty())
+    }
+    internal fun competingLabelledAmounts(raw:String):Boolean{
+        val text=SmsIntelligence.normalize(raw)
+        return labelledAmounts(text,explicitSuccess(text)).candidates.size>1
+    }
     fun parse(raw: String): Draft {
         val text=SmsIntelligence.normalize(raw)
         val general = SharedText.parse(text)
-        // Do not assume INR for a receipt with signs of another currency.
-        val foreign = SharedText.hasForeignCurrency(text)
-        val candidates = amounts(text, paid).ifEmpty { amounts(text, total) }.ifEmpty { explicitTransferAmounts(text) }.ifEmpty { if (explicitSuccess(text)) amounts(text, Regex("(?i)^\\s*amount\\s*[:=–-]?\\s*")) else emptyList() }.ifEmpty {
-            // A standalone INR amount on a successful payment screen is valid only
-            // when there are no competing amounts or balance/due/promo markers.
-            if(explicitSuccess(text) && !Regex("""(?i)\b(?:balance|limit|due|statement|subtotal|cashback|offer|refund|tax|discount)\b""").containsMatchIn(text))
-                listOfNotNull(general.amount.takeIf{it.isNotBlank()}) else emptyList()
+        val success=explicitSuccess(text)
+        val fields=labelledAmounts(text,success)
+        val incidental=incidentalAmount.containsMatchIn(text)
+        val candidates=fields.candidates.ifEmpty{
+            if(success&&!incidental)listOfNotNull(general.amount.takeIf{it.isNotBlank()})else emptyList()
         }
-        val amount = if (foreign) "" else candidates.singleOrNull().orEmpty()
-        return Draft(amount, "INR", if (general.kind == Kind.UNKNOWN) Kind.UNKNOWN else general.kind, Status.PENDING)
+        // Without labelled corroboration keep the previous conservative
+        // single-amount/no-promotion rule for success-screen amounts.
+        val ambiguousInline=!fields.corroborated&&(incidental||general.amount.isBlank())
+        val amount=if(SharedText.hasForeignCurrency(text)||ambiguousInline)""else candidates.singleOrNull().orEmpty()
+        return Draft(amount,"INR",general.kind,Status.PENDING)
     }
     private val successLine=Regex("""(?im)^\s*(?:paid successfully|payment successful(?:ly)?|money sent successfully|sent successfully|payment completed|transaction successful(?:ly)?|transaction completed|payment done successfully|transaction completed successfully|money sent\s*[✅✔✓])(?:[ \t]+[✅✔✓])?(?:[ \t]+share(?:[ \t]+help)?)?[ \t]*$""")
     // A complete INR amount and explicit success on the same line. Never infer

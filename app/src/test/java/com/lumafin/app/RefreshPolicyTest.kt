@@ -19,4 +19,14 @@ class RefreshPolicyTest{
         assertEquals(800L,RefreshPolicy.remaining(2000,1000))
         assertEquals(0L,RefreshPolicy.remaining(2800,1000))
     }
+    @Test fun foregroundBoostAndModeCacheExpire(){
+        assertTrue(RefreshPolicy.shouldHold(true,true,true,1000,500))
+        assertFalse(RefreshPolicy.shouldHold(false,true,true,1000,500))
+        assertFalse(RefreshPolicy.shouldHold(true,false,true,1000,500))
+        assertFalse(RefreshPolicy.shouldHold(true,true,false,1000,500))
+        assertFalse(RefreshPolicy.shouldHold(true,true,true,2300,500))
+        assertTrue(RefreshPolicy.cacheFresh(1999,0))
+        assertFalse(RefreshPolicy.cacheFresh(2000,0))
+        assertFalse(RefreshPolicy.cacheFresh(0,1))
+    }
 }

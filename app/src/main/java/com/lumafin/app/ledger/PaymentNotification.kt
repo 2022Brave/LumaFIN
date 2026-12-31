@@ -11,7 +11,9 @@ object PaymentNotification {
         if (text.length !in 1..8192) return null
         val candidate = BankSms.candidate("PAYMENT", text, "notice", posted, setOf("PAYMENT")) ?: return null
         val fingerprint = ReceiptParser.fingerprint("$pkg\u0000$nativeId\u0000$posted\u0000$text".toByteArray(Charsets.UTF_8))
+        // Keep the filtered, normalized SMS interpretation rather than parsing the
+        // unfiltered notification again and losing localized/directional evidence.
         // Store only normalized payment fields and the source package, not notification text or keys.
-        return candidate.copy(source = Source.NOTIFICATION, sourceId = fingerprint, payment=PaymentDetails.parse(text,if(candidate.payment.timeOrigin==TimeOrigin.PAYMENT)TimeOrigin.PAYMENT else TimeOrigin.NOTIFICATION,pkg), party = if (MerchantLearning.generic(candidate.party)) "Alert from $pkg" else candidate.party)
+        return candidate.copy(source = Source.NOTIFICATION, sourceId = fingerprint, payment=candidate.payment.copy(app=PaymentDetails.knownPaymentApps[pkg]?:candidate.payment.app,timeOrigin=if(candidate.payment.timeOrigin==TimeOrigin.PAYMENT)TimeOrigin.PAYMENT else TimeOrigin.NOTIFICATION), party = if (MerchantLearning.generic(candidate.party)) "Alert from $pkg" else candidate.party)
     }
 }

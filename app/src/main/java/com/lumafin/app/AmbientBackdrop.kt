@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 /** Both the root and hero draw the same immutable, window-aligned ambient world.
  * The card is a local sample of that world, never a screenshot or screen capture. */
 internal fun Modifier.ambientWorld(base:Color,accent:Color,secondary:Color,
-    worldSize:State<IntSize>?=null,origin:State<Offset>?=null,veil:Color?=null):Modifier=drawWithCache{
+    worldSize:State<IntSize>?=null,origin:State<Offset>?=null,veil:Color?=null,sceneOrigin:State<Offset>?=null):Modifier=drawWithCache{
     val window=worldSize?.value?.takeIf{it.width>0&&it.height>0}
     val w=window?.width?.toFloat()?:size.width
     val h=window?.height?.toFloat()?:size.height
@@ -28,7 +28,7 @@ internal fun Modifier.ambientWorld(base:Color,accent:Color,secondary:Color,
         center=Offset(extent.width*.12f,extent.height*.62f),radius=radius*.55f)
     val lineWidth=1.dp.toPx()
     onDrawBehind{
-        val offset=origin?.value?.takeIf{it.x.isFinite()&&it.y.isFinite()}?:Offset.Zero
+        val offset=(origin?.value?.takeIf{it.x.isFinite()&&it.y.isFinite()}?:Offset.Zero) - (sceneOrigin?.value?:Offset.Zero)
         clipRect{
             translate(-offset.x,-offset.y){
                 drawRect(base,size=extent);drawRect(bloom,size=extent);drawRect(second,size=extent)

@@ -2,7 +2,7 @@ package com.lumafin.app.ledger
 
 import java.util.Locale
 
-enum class AlertReason { UNAPPROVED, INVALID, SENSITIVE, NOTICE, NO_ACTION, AMOUNT_UNCLEAR, SUSPICIOUS, RECOGNIZED }
+enum class AlertReason { UNAPPROVED, INVALID, SENSITIVE, NOTICE, NO_ACTION, AMOUNT_UNCLEAR, REFERENCE_CONFLICT, SUSPICIOUS, RECOGNIZED }
 data class AlertAssessment(val reason:AlertReason,val evidence:Evidence?=null)
 
 /** Untrusted bank alert, converted to a review candidate, never an authorization. */
@@ -47,6 +47,7 @@ object BankSms {
         val primary=SmsIntelligence.paymentText(body)
         if(notice.containsMatchIn(primary))return AlertAssessment(AlertReason.NOTICE)
         if(!action.containsMatchIn(primary) && !explicitEvent.containsMatchIn(primary))return AlertAssessment(AlertReason.NO_ACTION)
+        if(PaymentReference.candidates(body).size>1)return AlertAssessment(AlertReason.REFERENCE_CONFLICT)
         val draft = SharedText.parse(primary)
         if (draft.amount.isBlank()) return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         val lower = primary.lowercase(Locale.ROOT)
