@@ -43,7 +43,7 @@ internal enum class AnalyticsTab(val label:String){
  * The selected state is semantic and remains usable at zero animation scale. */
 @Composable internal fun AnalyticsTabs(selectedTab:AnalyticsTab,onSelect:(AnalyticsTab)->Unit){
     val tabs=AnalyticsTab.entries
-    val position by animateFloatAsState(selectedTab.ordinal.toFloat(),FinMotion.change(),label="Analytics selection")
+    val position by animateFloatAsState(selectedTab.ordinal.toFloat(),FinMotion.settle(),label="Analytics selection")
     val indicator=lerp(surface,lime,.19f)
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(surface)
         .border(1.dp,outline,RoundedCornerShape(18.dp)).padding(4.dp)

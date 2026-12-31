@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -37,9 +38,9 @@ import com.lumafin.app.ledger.ReceiptBatchCounts
  * the Android animator duration scale (including disabled animations). */
 internal object FinMotion {
     const val QUICK = 110
-    const val CHANGE = 200
+    const val CHANGE = PrecisionMotion.SELECTION_MS
     const val PANEL = 260
-    const val CHART = 440
+    const val CHART = PrecisionMotion.CHART_MS
     fun <T> change(): TweenSpec<T> = tween(CHANGE,easing=LumaEase)
     fun <T> panel(): TweenSpec<T> = tween(PANEL,easing=LumaEase)
     fun <T> chart(): TweenSpec<T> = tween(CHART,easing=LumaEase)
@@ -47,6 +48,12 @@ internal object FinMotion {
     val DigitEase = CubicBezierEasing(.18f,.85f,.27f,1f)
     fun press(): SpringSpec<Float> = spring(dampingRatio=.83f,stiffness=720f)
     fun <T> exit(): TweenSpec<T> = tween(QUICK,easing=ExitEase)
+    fun <T> enterPage():TweenSpec<T> = tween(PrecisionMotion.PAGE_ENTER_MS,easing=LumaEase)
+    fun <T> exitPage():TweenSpec<T> = tween(PrecisionMotion.PAGE_EXIT_MS,easing=ExitEase)
+    fun <T> chart(index:Int):TweenSpec<T> = tween(CHART,delayMillis=PrecisionMotion.stagger(index),easing=LumaEase)
+    fun <T> digit():TweenSpec<T> = tween(PrecisionMotion.DIGIT_MS,easing=DigitEase)
+    fun <T> settle():SpringSpec<T> = spring(dampingRatio=1f,stiffness=500f)
+    fun <T> placement():SpringSpec<T> = spring(dampingRatio=.9f,stiffness=560f)
 }
 
 internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClick:()->Unit):Modifier =
@@ -99,11 +106,18 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
         return
     }
     val pattern=amountPattern(value)
+    val previous=remember{LastDisplayedAmount(value)}
+    val direction=remember(value){PrecisionMotion.digitDirection(previous.value,value)}
+    SideEffect{previous.value=value}
     BoxWithConstraints(modifier.clearAndSetSemantics { contentDescription=value }){
         val measurer=rememberTextMeasurer()
         val widthPx=with(LocalDensity.current){maxWidth.toPx()}
-        val measured=remember(value,style,measurer){measurer.measure(AnnotatedString(value),style=style,softWrap=false).size.width}
-        // A little space for individual glyph rounding; long amounts wrap normally.
+        val digitWidth=remember(style,measurer){('0'..'9').maxOf{measurer.measure(AnnotatedString(it.toString()),style=style,softWrap=false).size.width}}
+        val measured=remember(value,style,measurer,digitWidth){
+            value.sumOf{c->if(c in '0'..'9')digitWidth else measurer.measure(AnnotatedString(c.toString()),style=style,softWrap=false).size.width}
+        }
+        val slotWidth=with(LocalDensity.current){digitWidth.toDp()}
+        // Fixed-width digit columns preserve alignment across carries; separators never roll.
         val digits=rolling && pattern!=null && measured+value.length*2 < widthPx
         AnimatedContent(targetState=value,contentKey={if(digits) amountPattern(it)?:it else it},transitionSpec={
             (fadeIn(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase))+slideInVertically(tween(FinMotion.CHANGE,easing=FinMotion.DigitEase)){it/4}) togetherWith
@@ -114,12 +128,14 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
                     text.forEachIndexed { index,c ->
                         key(index){
                             if(c in '0'..'9'){
-                                AnimatedContent(targetState=c,transitionSpec={
-                                    val direction=if(targetState>initialState)1 else -1
-                                    ((fadeIn(tween(150))+slideInVertically(tween(260,easing=FinMotion.DigitEase)){direction*it}) togetherWith
-                                        (fadeOut(tween(130))+slideOutVertically(tween(230,easing=FinMotion.ExitEase)){-direction*it}))
-                                        .using(SizeTransform(clip=true){_,_->snap()})
-                                },label="Digit $index"){digit->Text(digit.toString(),style=style,color=color,softWrap=false,maxLines=1)}
+                                Box(Modifier.width(slotWidth).clipToBounds(),contentAlignment=Alignment.Center){
+                                    AnimatedContent(targetState=c,transitionSpec={
+                                        val travel=if(direction!=0)direction else if(targetState>initialState)1 else -1
+                                        ((fadeIn(FinMotion.change())+slideInVertically(FinMotion.digit()){travel*it}) togetherWith
+                                            (fadeOut(FinMotion.exit())+slideOutVertically(FinMotion.exitPage()){-travel*it}))
+                                            .using(SizeTransform(clip=true){_,_->snap()})
+                                    },label="Digit $index"){digit->Text(digit.toString(),style=style,color=color,softWrap=false,maxLines=1)}
+                                }
                             }else Text(c.toString(),style=style,color=color,softWrap=false,maxLines=1)
                         }
                     }
@@ -128,6 +144,7 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
         }
     }
 }
+private class LastDisplayedAmount(var value:String)
 internal fun amountPattern(value:String):String? =
     value.takeIf{it.length in 1..16&&it.any{c->c in '0'..'9'}&&it.none{c->c.isLetter()||c=='\n'}}
         ?.map{if(it in '0'..'9') '0' else it}?.joinToString("")

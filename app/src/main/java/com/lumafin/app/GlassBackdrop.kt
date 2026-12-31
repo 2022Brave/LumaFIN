@@ -12,6 +12,10 @@ import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
@@ -42,13 +46,18 @@ internal enum class GlassRegion{CARD,TEST_PANE}
     val context=LocalContext.current
     val view=LocalView.current
     var size by remember{mutableStateOf(IntSize.Zero)}
+    val world=remember{mutableStateOf(IntSize.Zero)}
+    val origin=remember{mutableStateOf(Offset.Zero)}
     val eligible=glassSupport(context,view.isHardwareAccelerated,GlassPreferences.enabled(context))==GlassSupport.READY
     val effect=remember(size,eligible){
         if(eligible&&Build.VERSION.SDK_INT>=33&&size.width>0&&size.height>0)runCatching{refraction(size,GlassRegion.CARD)}.getOrNull() else null
     }
-    // Text and charts remain siblings of the card background, not shader input.
-    Box(modifier.onSizeChanged{size=it}.then(if(effect!=null)Modifier.graphicsLayer{renderEffect=effect} else Modifier)
-        .finHeroGradient(background,surface,lime,cyan))
+    // Same window-aligned ambient world as the root. Text and charts remain siblings.
+    Box(modifier.onSizeChanged{size=it}.onGloballyPositioned{coords->
+        world.value=coords.findRootCoordinates().size
+        origin.value=coords.positionInRoot()
+    }.then(if(effect!=null)Modifier.graphicsLayer{renderEffect=effect} else Modifier)
+        .ambientWorld(background,lime,cyan,world,origin,surface.copy(alpha=.52f)))
 }
 
 /** A rounded region in the input layer; the reference scene has content on both

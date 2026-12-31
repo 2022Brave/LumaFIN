@@ -489,11 +489,17 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     var navigationDirection by remember{mutableIntStateOf(1)}
     val predictiveProgress=remember{mutableFloatStateOf(0f)}
     val predictiveEdge=remember{mutableIntStateOf(1)}
+    var predictiveOwner by remember{mutableStateOf<Page?>(null)}
     val gestureScope=rememberCoroutineScope()
     var rebound by remember{mutableStateOf<Job?>(null)}
+    fun resetPredictive(){
+        rebound?.cancel();rebound=null;predictiveProgress.floatValue=0f;predictiveOwner=null
+    }
     fun navigate(target:Page){
         if(target==page)return
-        navigationDirection=if(target==Page.HOME)-1 else 1
+        resetPredictive()
+        val tabs=listOf(Page.HOME,Page.HISTORY,Page.ADD,Page.REVIEW,Page.VEHICLE)
+        navigationDirection=if(target==Page.HOME)-1 else if(page in tabs&&target in tabs)PrecisionMotion.direction(tabs.indexOf(page),tabs.indexOf(target)) else 1
         if(target==Page.HOME)backStack.clear()
         else { backStack.removeAll{it==target || it==page};backStack.add(page) }
         page=target
@@ -503,21 +509,29 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
         navigationDirection=-1
         page=if(backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) else Page.HOME
     }
-    fun back(){if(page==Page.ADD)discardEditor=true else popPage()}
+    fun back(){resetPredictive();if(page==Page.ADD)discardEditor=true else popPage()}
+    fun settleBack(){
+        val owner=predictiveOwner
+        val start=predictiveProgress.floatValue
+        rebound?.cancel()
+        rebound=gestureScope.launch{
+            animate(start,0f,animationSpec=FinMotion.settle()){value,_->predictiveProgress.floatValue=value.coerceIn(0f,1f)}
+            if(predictiveOwner==owner){predictiveProgress.floatValue=0f;predictiveOwner=null}
+        }
+    }
     PredictiveBackHandler(enabled=page!=Page.HOME && !discardEditor){events->
         rebound?.cancel()
+        predictiveOwner=page
         try{
             events.collect{event->
                 predictiveEdge.intValue=if(event.swipeEdge==BackEventCompat.EDGE_RIGHT)-1 else 1
                 predictiveProgress.floatValue=event.progress.coerceIn(0f,1f)
             }
-            predictiveProgress.floatValue=0f
-            back()
+            // Keep the outgoing page's finger-driven transform through its exit;
+            // the incoming page starts at its own transition position.
+            if(page==Page.ADD){settleBack();discardEditor=true}else popPage()
         }catch(cancelled:CancellationException){
-            val start=predictiveProgress.floatValue
-            rebound=gestureScope.launch{
-                animate(start,0f,animationSpec=tween(FinMotion.CHANGE,easing=LumaEase)){value,_->predictiveProgress.floatValue=value}
-            }
+            settleBack()
             throw cancelled
         }
     }
@@ -575,7 +589,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     val unresolvedReceiptCount=remember(snapshot){Ledger.unresolvedReceipts(snapshot).size}
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Scaffold(
-        containerColor = background,
+        modifier=Modifier.fillMaxSize().ambientWorld(background,lime,cyan),
+        containerColor = Color.Transparent,
         bottomBar = {
             if (!keyboardOpen) {
                 Box(Modifier.fillMaxWidth().background(background).navigationBarsPadding().padding(horizontal=12.dp,vertical=6.dp),
@@ -627,18 +642,18 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             }
             if (message.isNotBlank()) Text(message, color = cyan)
             ReceiptStatus(receiptUi,activity::chooseReceipt,activity::dismissReceiptStatus)
-            AnimatedContent(targetState=page,modifier=Modifier.graphicsLayer {
-                val progress=predictiveProgress.floatValue
-                val edge=predictiveEdge.intValue
-                translationX=edge*size.width*.16f*progress
-                scaleX=1f-.035f*progress;scaleY=scaleX
-                alpha=1f-.12f*progress
-            }, transitionSpec = {
-                val direction=navigationDirection
-                ((fadeIn(tween(185,delayMillis=45,easing=LumaEase)) + slideInHorizontally(tween(285,easing=LumaEase)){direction*it/9} + scaleIn(tween(285,easing=LumaEase),initialScale=.985f)) togetherWith
-                    (fadeOut(tween(125,easing=FinMotion.ExitEase))+slideOutHorizontally(tween(175,easing=FinMotion.ExitEase)){-direction*it/12})).using(SizeTransform(clip=true){_,_->snap()})
+            AnimatedContent(targetState=page,transitionSpec = {
+                val direction=if(predictiveOwner==initialState)-predictiveEdge.intValue else navigationDirection
+                ((fadeIn(tween(FinMotion.CHANGE,easing=LumaEase)) + slideInHorizontally(FinMotion.enterPage()){direction*it/9} + scaleIn(FinMotion.enterPage(),initialScale=.985f)) togetherWith
+                    (fadeOut(FinMotion.exit())+slideOutHorizontally(FinMotion.exitPage()){-direction*it/12})).using(SizeTransform(clip=true){_,_->snap()})
             },label="Page transition") { shown ->
-            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(15.dp)) {
+            DisposableEffect(shown){
+                onDispose{if(predictiveOwner==shown&&page!=shown){predictiveProgress.floatValue=0f;predictiveOwner=null}}
+            }
+            Column(Modifier.fillMaxWidth().graphicsLayer{
+                val motion=PrecisionMotion.backTransform(if(shown==predictiveOwner)predictiveProgress.floatValue else 0f,predictiveEdge.intValue)
+                translationX=size.width*motion.offsetFraction;scaleX=motion.scale;scaleY=motion.scale;alpha=motion.alpha
+            },verticalArrangement=Arrangement.spacedBy(15.dp)) {
             when (shown) {
                 Page.HOME -> {
                     val currencies = remember(snapshot) {
@@ -659,7 +674,9 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         if(analyticsTab!=AnalyticsTab.BUDGETS && trips.isNotEmpty())Box(Modifier.weight(1.4f)){Choice("Trip",listOf<String?>(null)+trips,selectedTrip,{it?:"All expenses"}){selectedTrip=it}}
                     }
                     AnimatedContent(targetState=analyticsTab,transitionSpec={
-                        ((fadeIn(tween(FinMotion.CHANGE,delayMillis=35,easing=LumaEase))+slideInHorizontally(tween(FinMotion.PANEL,easing=LumaEase)){it/12}+scaleIn(tween(FinMotion.PANEL),initialScale=.97f)) togetherWith fadeOut(tween(FinMotion.QUICK)))
+                        val direction=PrecisionMotion.direction(initialState.ordinal,targetState.ordinal)
+                        ((fadeIn(FinMotion.change())+slideInHorizontally(FinMotion.panel()){direction*it/12}+scaleIn(FinMotion.panel(),initialScale=.985f)) togetherWith
+                            (fadeOut(FinMotion.exit())+slideOutHorizontally(FinMotion.exitPage()){-direction*it/16}))
                             .using(SizeTransform(clip=true){_,_->snap()})
                     },label="Analytics view"){tab->
                         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(15.dp)){
@@ -1173,7 +1190,7 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
     val totals = report.totals
     var ready by remember(report) { mutableStateOf(false) }
     LaunchedEffect(report) { ready=true }
-    val chartReveal by animateFloatAsState(if(ready) 1f else 0f,tween(520,easing=LumaEase),label="Hero chart sweep")
+    val chartReveal=animateFloatAsState(if(ready) 1f else 0f,FinMotion.chart(),label="Hero chart sweep")
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
         .border(1.dp,lime.copy(alpha=.33f),RoundedCornerShape(26.dp))){
     HeroBackdrop(Modifier.matchParentSize())
@@ -1185,24 +1202,9 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
         FinAmount(money(totals.net,currency),MaterialTheme.typography.displayMedium,rolling=true)
         if(trip!=null)Text(trip,color=muted,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
         if (report.trend.isNotEmpty() && report.trend.any{it.minor!=0L}) {
-            val cumulative = report.trend.runningFold(0L) { sum,b -> sum+b.minor }
-            val low=cumulative.minOrNull()!!.toDouble()
-            val span=(cumulative.maxOrNull()!!.toDouble()-low).coerceAtLeast(1.0)
-            Canvas(Modifier.fillMaxWidth().height(88.dp).semantics { contentDescription = "Cumulative net spending: "+money(totals.net,currency) }) {
-                val points=cumulative.mapIndexed { i,v ->
-                    Offset(size.width*i/(cumulative.size-1),size.height-4.dp.toPx()-(size.height-8.dp.toPx())*((v.toDouble()-low)/span).toFloat())
-                }
-                val path=androidx.compose.ui.graphics.Path().apply {
-                    moveTo(points.first().x,size.height)
-                    points.forEach { lineTo(it.x,it.y) }
-                    lineTo(points.last().x,size.height); close()
-                }
-                clipRect(right=size.width*chartReveal) {
-                    drawPath(path,Brush.verticalGradient(listOf(lime.copy(alpha=.23f),Color.Transparent)))
-                    for(i in 1 until points.size) drawLine(lime,points[i-1],points[i],2.5.dp.toPx(),StrokeCap.Round)
-                    if(chartReveal>=.99f) drawCircle(lime,3.5.dp.toPx(),points.last())
-                }
-            }
+            val cumulative=remember(report.trend){report.trend.runningFold(0.0){sum,b->sum+b.minor.toDouble()}}
+            PrecisionTrendLine(cumulative,chartReveal,lime,Modifier.fillMaxWidth().height(88.dp)
+                .semantics{contentDescription="Cumulative net spending: "+money(totals.net,currency)})
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text(report.trend.first().from.format(dateLabel),color=muted,style=MaterialTheme.typography.labelSmall)
                 Text(report.trend.last().through.format(dateLabel),color=muted,style=MaterialTheme.typography.labelSmall)
@@ -1236,7 +1238,8 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
     val totals = report.totals
     var ready by remember(report) { mutableStateOf(false) }
     LaunchedEffect(report) { ready=true }
-    val chartReveal by animateFloatAsState(if(ready) 1f else 0f,tween(600,easing=LumaEase),label="Chart reveal")
+    val chartRevealState=animateFloatAsState(if(ready) 1f else 0f,FinMotion.chart(),label="Chart reveal")
+    val chartReveal by chartRevealState
     if (totals.count == 0) {
         Panel {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -1257,7 +1260,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
             Text("No net spending in this period.", color = muted)
         } else {
             var selected by remember(report.trend) { mutableIntStateOf(report.trend.indices.maxByOrNull { report.trend[it].minor } ?: 0) }
-            val max = report.trend.maxOf { it.minor }
+            val max = report.trend.maxOf { it.minor }.coerceAtLeast(1L)
             val current = report.trend[selected]
             FinAmount(money(current.minor,currency),MaterialTheme.typography.headlineSmall,lime)
             Text(rangeLabel(current), color = muted)
@@ -1266,14 +1269,13 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
             Row(Modifier.fillMaxWidth().fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.Bottom) {
                 report.trend.forEachIndexed { i, bucket ->
-                    val fraction by animateFloatAsState((if(ready) (bucket.minor.toDouble() / max).toFloat().coerceIn(0f, 1f) else 0f),
-                        animationSpec = tween(460,delayMillis=i.coerceAtMost(12)*22,easing=LumaEase), label = "trend")
+                    val fraction=animateFloatAsState((if(ready) (bucket.minor.toDouble() / max).toFloat().coerceIn(0f, 1f) else 0f),
+                        animationSpec=FinMotion.chart(i),label="Trend bar")
                     Box(Modifier.weight(1f).fillMaxHeight().finPress(role=androidx.compose.ui.semantics.Role.RadioButton) { selected = i }
                         .semantics { contentDescription = "${rangeLabel(bucket)}, ${money(bucket.minor, currency)}" },
                         contentAlignment = Alignment.BottomCenter) {
-                        val bar by animateColorAsState(if(i==selected) lime else androidx.compose.ui.graphics.lerp(raised,lime,.24f),label="Bar selection")
-                        Box(Modifier.fillMaxWidth().fillMaxHeight(fraction)
-                            .background(bar, RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp)))
+                        val bar=animateColorAsState(if(i==selected) lime else androidx.compose.ui.graphics.lerp(raised,lime,.24f),FinMotion.change(),label="Bar selection")
+                        PrecisionBar(fraction,bar,Modifier.fillMaxSize())
                     }
                 }
             }
@@ -1284,19 +1286,9 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
             }
             Text("Tap a bar to inspect its value.", color = muted, style = MaterialTheme.typography.bodySmall)
             Text("Cumulative spending", fontWeight = FontWeight.SemiBold)
-            val cumulative = report.trend.runningFold(0L) { sum, b -> sum + b.minor }
-            Canvas(Modifier.fillMaxWidth().height(72.dp).semantics { contentDescription = "Cumulative spending rises to " + money(totals.net, currency) }) {
-                val points = cumulative.mapIndexed { i, value -> Offset(size.width * i / (cumulative.size - 1),
-                    (size.height - 5.dp.toPx()) * (1f - (value.toDouble() / totals.net).toFloat()*chartReveal) + 2.dp.toPx()) }
-                val path = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(points.first().x,size.height)
-                    points.forEach { lineTo(it.x,it.y) }
-                    lineTo(points.last().x,size.height); close()
-                }
-                drawPath(path,Brush.verticalGradient(listOf(cyan.copy(alpha=.18f),Color.Transparent)))
-                for (i in 1 until points.size) drawLine(cyan, points[i-1], points[i], 3.dp.toPx(),StrokeCap.Round)
-                drawCircle(cyan,4.dp.toPx(),points.last())
-            }
+            val cumulative=remember(report.trend){report.trend.runningFold(0.0){sum,b->sum+b.minor.toDouble()}}
+            PrecisionTrendLine(cumulative,chartRevealState,cyan,Modifier.fillMaxWidth().height(72.dp)
+                .semantics{contentDescription="Cumulative spending: "+money(totals.net,currency)})
         }
     }
     if (report.recentDays.isNotEmpty()) DailyHeatmap(report, currency,snapshot,trip)
@@ -1340,7 +1332,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
                     Text(money(item.minor, currency), fontWeight = FontWeight.Medium)
                 }
                 val fraction by animateFloatAsState(if(ready)(item.minor.toDouble() / totals.net).toFloat().coerceIn(0f, 1f) else 0f,
-                    animationSpec = tween(500,delayMillis=i*38,easing=LumaEase), label = "category")
+                    animationSpec=FinMotion.chart(i), label="Category progress")
                 LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(7.dp),
                     color = chartColors[i % chartColors.size], trackColor = Color(0xFF303B4D))
             }

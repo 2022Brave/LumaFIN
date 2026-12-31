@@ -90,13 +90,13 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
         Text(current.month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))+if(selected==months.lastIndex) " · month to date" else "",color=muted)
         Row(Modifier.fillMaxWidth().height(126.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             months.forEachIndexed { i,m ->
-                val fraction by animateFloatAsState(if(entered) (m.net.toDouble()/max).toFloat().coerceIn(0f,1f) else 0f,
-                    tween(400+35*i,easing=LumaEase),label="Monthly bar")
-                val tint by androidx.compose.animation.animateColorAsState(if(i==selected) lime else raised,label="Month selection")
+                val fraction=animateFloatAsState(if(entered) (m.net.toDouble()/max).toFloat().coerceIn(0f,1f) else 0f,
+                    FinMotion.chart(i),label="Monthly bar")
+                val tint=androidx.compose.animation.animateColorAsState(if(i==selected) lime else raised,FinMotion.change(),label="Month selection")
                 Column(Modifier.weight(1f).fillMaxHeight().clickable { selected=i }.semantics { contentDescription=m.month.toString()+": "+money(m.net,currency) },
                     horizontalAlignment=Alignment.CenterHorizontally) {
                     Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.BottomCenter) {
-                        Box(Modifier.fillMaxWidth(.68f).fillMaxHeight(fraction).background(tint,RoundedCornerShape(topStart=7.dp,topEnd=7.dp)))
+                        PrecisionBar(fraction,tint,Modifier.fillMaxWidth(.68f).fillMaxHeight())
                     }
                     Spacer(Modifier.height(5.dp))
                     Text(m.month.format(DateTimeFormatter.ofPattern("MMM")),color=if(i==selected) lime else muted,style=MaterialTheme.typography.labelSmall)

@@ -143,7 +143,7 @@ import java.util.Locale
         if(flat!=null||glass!=null){
             TextButton(onClick={
                 copied=copyDiagnostic(activity,"LumaFIN glass validation",buildString{
-                    appendLine("LumaFIN v0.24.0 · ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
+                    appendLine("LumaFIN v0.25.0 · ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
                     listOfNotNull(flat,glass).forEach{r->
                         appendLine("${r.workload.label}: ${r.requestedSeconds}s, ${r.elapsedMs}ms, scene ${r.fixtureWidth}x${r.fixtureHeight}px")
                         appendLine("frames ${r.frames}, missed ${r.missed}, drops ${r.dropped}, capped ${r.truncated}")
