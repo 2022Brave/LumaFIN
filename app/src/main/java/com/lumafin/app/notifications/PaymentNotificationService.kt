@@ -12,6 +12,10 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationManagerCompat
 import com.lumafin.app.ledger.Ledger
 import com.lumafin.app.ledger.PaymentNotification
+import com.lumafin.app.ledger.SmsFinancialBook
+import com.lumafin.app.ledger.SmsSignals
+import com.lumafin.app.ledger.Result
+import com.lumafin.app.ledger.Outcome
 import com.lumafin.app.storage.SecureStore
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.ThreadPoolExecutor
@@ -55,9 +59,23 @@ object PaymentNotifications {
             if (!latest.enabled || pkg !in latest.packages || !granted(app)) return@execute
             CaptureDiagnostics.notification(app,"inspected")
             runCatching {
-                val event=PaymentNotification.candidate(pkg,title,body,key,posted,latest.packages)?:return@execute
-                CaptureDiagnostics.notification(app,"recognized")
-                val result = SecureStore(app).transact { Ledger.captureAlerts(it, listOf(event)) }
+                val assessment=PaymentNotification.assess(pkg,title,body,key,posted,latest.packages)
+                val event=assessment.event
+                val unresolved=assessment.unresolved
+                if(event==null&&unresolved==null)return@execute
+                if(event!=null)CaptureDiagnostics.notification(app,"recognized")
+                val result=SecureStore(app).transact { before->
+                    val sourceId=event?.sourceId?:requireNotNull(unresolved).sourceId
+                    if(before.unreadPayments.any{it.sourceId==sourceId&&it.dismissed})
+                        Result(before,Outcome.DUPLICATE,"Payment alert dismissed")
+                    else if(event!=null){
+                        val captured=Ledger.captureAlerts(before,listOf(event))
+                        captured.copy(snapshot=SmsFinancialBook.capture(captured.snapshot,emptyList(),setOf(sourceId)))
+                    }else{
+                        val after=SmsFinancialBook.capture(before,listOf(SmsSignals(unresolved=unresolved)),emptySet())
+                        Result(after,if(after==before)Outcome.DUPLICATE else Outcome.REVIEW,"Payment alert needs verification")
+                    }
+                }
                 if (result.outcome != com.lumafin.app.ledger.Outcome.DUPLICATE) {
                     CaptureDiagnostics.notification(app,"stored")
                     main.post { listeners.forEach { it() } }

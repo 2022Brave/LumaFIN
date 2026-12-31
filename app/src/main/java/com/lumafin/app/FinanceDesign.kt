@@ -6,6 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,7 +54,7 @@ internal val surface get() = activeFinancePalette.card
 internal val raised get() = androidx.compose.ui.graphics.lerp(surface,Color.White,.045f)
 internal val outline get() = androidx.compose.ui.graphics.lerp(surface,Color.White,.14f)
 internal val lime get() = activeFinancePalette.accent
-internal val muted = Color(0xFFB8C1BE)
+internal val muted = Color(0xFFBFC9C7)
 internal val cyan get() = activeFinancePalette.secondary
 internal val ivory = Color(0xFFF3F5F4)
 internal val warm = Color(0xFFFFCB9B)
@@ -143,8 +146,8 @@ internal enum class Glyph { OVERVIEW, HISTORY, REVIEW, ADD, VEHICLE, CAPTURE, RE
     val tint by animateColorAsState(if (newItem) heroInk else if (active) lime else muted,FinMotion.change(),label="Navigation tint")
     val interaction=remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if(pressed) .96f else if(active) 1.035f else 1f, FinMotion.press(),label="Navigation spring")
-    val marker by animateColorAsState(if(newItem) lime else if(active) androidx.compose.ui.graphics.lerp(surface,lime,.2f) else Color.Transparent,FinMotion.change(),label="Navigation marker")
+    val scale by animateFloatAsState(if(pressed) .96f else 1f, FinMotion.press(),label="Navigation spring")
+    val marker by animateColorAsState(if(newItem) lime else Color.Transparent,FinMotion.change(),label="Navigation marker")
     Column(Modifier.fillMaxWidth().heightIn(min=64.dp).clip(RoundedCornerShape(18.dp))
         .clickable(interactionSource=interaction,indication=null,role=Role.Tab,onClick=onClick).semantics { selected = active }.padding(vertical=6.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
@@ -158,5 +161,43 @@ internal enum class Glyph { OVERVIEW, HISTORY, REVIEW, ADD, VEHICLE, CAPTURE, RE
         }
         Text(label,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,
             color=if(active) lime else if(newItem) ivory else muted)
+    }
+}
+
+/** Continuous selection lens; actual controls remain stationary and accessible.
+ * The lens never obscures amounts or samples financial text. */
+@Composable internal fun Modifier.financeSelectionTrack(index:Int,count:Int):Modifier {
+    val position=animateFloatAsState(index.coerceAtLeast(0).toFloat(),FinMotion.settle(),label="Selection position")
+    val opacity=animateFloatAsState(if(index>=0)1f else 0f,FinMotion.change(),label="Selection visibility")
+    val glass=LocalGlassSupport.current==GlassSupport.READY
+    val base=surface
+    val accent=lime
+    return this.then(Modifier.drawBehind{
+        if(count<1||opacity.value<=0f)return@drawBehind
+        val width=size.width/count
+        val selected=if(layoutDirection==androidx.compose.ui.unit.LayoutDirection.Ltr)position.value else count-1-position.value
+        val inset=3.dp.toPx()
+        val origin=Offset(selected*width+inset,inset)
+        val extent=Size((width-inset*2).coerceAtLeast(0f),(size.height-inset*2).coerceAtLeast(0f))
+        val corner=androidx.compose.ui.geometry.CornerRadius(14.dp.toPx())
+        drawRoundRect(androidx.compose.ui.graphics.lerp(base,accent,if(glass).16f else .12f).copy(alpha=opacity.value),
+            origin,extent,corner)
+        if(glass)drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha=.14f*opacity.value),Color.Transparent),
+            startY=inset,endY=(size.height-inset).coerceAtLeast(inset+1f)),origin,extent,corner,style=Stroke(0.9.dp.toPx()))
+    })
+}
+
+@Composable internal fun FinanceSegments(labels:List<String>,selectedIndex:Int,onSelect:(Int)->Unit){
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(surface)
+        .padding(3.dp).financeSelectionTrack(selectedIndex,labels.size).selectableGroup()){
+        labels.forEachIndexed{i,label->
+            val selected=i==selectedIndex
+            Box(Modifier.weight(1f).heightIn(min=48.dp).clip(RoundedCornerShape(12.dp))
+                .finPress(role=Role.Tab){onSelect(i)}.semantics{this.selected=selected}
+                .padding(horizontal=4.dp,vertical=6.dp),contentAlignment=Alignment.Center){
+                Text(label,color=if(selected)lime else ivory,style=MaterialTheme.typography.labelMedium,
+                    textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=3)
+            }
+        }
     }
 }

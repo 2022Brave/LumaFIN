@@ -102,7 +102,7 @@ object SmsIntelligence {
         val text=normalize(body)
         val issuer=BankSms.senderIdentity(sender)
         if(!issuer.any(Char::isLetter)||Regex("\\d{6,}").containsMatchIn(issuer))return SmsSignals()
-        val unresolved=if(assessment.reason==AlertReason.AMOUNT_UNCLEAR) UnreadPayment(sourceId,issuer,receivedAt) else null
+        val unresolved=if(assessment.reason in setOf(AlertReason.AMOUNT_UNCLEAR,AlertReason.REFERENCE_CONFLICT)) UnreadPayment(sourceId,issuer,receivedAt) else null
         if(SharedText.hasForeignCurrency(text)||!marker.containsMatchIn(text))return SmsSignals(unresolved=unresolved)
         if(suspicious(text))return SmsSignals()
         val meta=PaymentDetails.parse(text,TimeOrigin.SMS)
@@ -185,8 +185,13 @@ object SmsFinancialBook {
             if(old==null||old.observedAt<b.observedAt)bills[b.key]=b.copy(state=old?.state?:BillState.OPEN)
         }
         val unread=s.unreadPayments.associateBy{it.sourceId}.toMutableMap()
-        for(item in signals.mapNotNull{it.unresolved}) if(item.sourceId !in unread)unread[item.sourceId]=item
-        recognizedIds.forEach{if(unread[it]?.dismissed!=true)unread.remove(it)}
+        val alreadyHandled=buildSet{
+            s.entries.forEach{entry->entry.evidence.filter{it.source in setOf(Source.SMS,Source.NOTIFICATION)}.forEach{add(it.sourceId)}}
+            s.reviews.filter{it.evidence.source in setOf(Source.SMS,Source.NOTIFICATION)}.forEach{add(it.evidence.sourceId)}
+            s.dismissed.filter{it.source in setOf(Source.SMS,Source.NOTIFICATION)}.forEach{add(it.sourceId)}
+        }
+        for(item in signals.mapNotNull{it.unresolved}) if(item.sourceId !in unread&&item.sourceId !in alreadyHandled)unread[item.sourceId]=item
+        (recognizedIds+alreadyHandled).forEach{if(unread[it]?.dismissed!=true)unread.remove(it)}
         return s.copy(accountObservations=accounts,billObservations=bills.values.sortedByDescending{it.observedAt}.take(1000),
             unreadPayments=unread.values.sortedByDescending{it.observedAt}.take(500))
     }

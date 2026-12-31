@@ -18,12 +18,16 @@ object SharedText {
     // either side. Reject partial matches (e.g. malformed 1,23 or 12.345).
     private const val numeric = "(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:[.][0-9]{1,2})?"
     private const val marker = "(?:₹|\\bINR\\b|\\bRs\\.?(?![A-Za-z])|रु\\.?|रुपये)"
-    private val prefix = Regex("(?i)$marker\\s*[:=]?\\s*($numeric)(?![0-9A-Za-z]|[,.][0-9])")
-    private val suffix = Regex("(?i)(?<![0-9A-Za-z,.-])($numeric)\\s*$marker")
+    private val prefix = Regex("(?i)(?<![-−])$marker\\s*[:=]?\\s*($numeric)(?![0-9A-Za-z]|[,.][0-9]|[ \t]*[-–—−][ \t]*[0-9])")
+    private val suffix = Regex("(?i)(?<![0-9A-Za-z,.−–—-])($numeric)\\s*$marker")
+    // A signed amount or range cannot be safely converted into a positive
+    // expense, including when OCR inserted spaces around the minus sign.
+    private val ambiguousSign=Regex("""(?i)(?:[-−–—+][ \t]*$marker[ \t]*[:=]?[ \t]*[0-9]|$marker[ \t]*[:=]?[ \t]*[-−–—+][ \t]*[0-9]|[-−–—+][ \t]*$numeric[ \t]*$marker|$marker[ \t]*[:=]?[ \t]*$numeric[ \t]*[-−–—][ \t]*[0-9]|$numeric[ \t]*[-−–—][ \t]*$numeric[ \t]*$marker|\([ \t]*(?:$marker[ \t]*$numeric|$numeric[ \t]*$marker)[ \t]*\))""")
     private val foreign = Regex("(?i)\\b(?:USD|EUR|GBP|AED|SGD|CAD|AUD|JPY|HKD|CHF|CNY|THB|SAR|NZD|MYR|IDR|NPR|BDT|PKR|LKR|BHD|KWD|OMR|QAR|KRW|RUB|ZAR)\\b|[$€£¥]")
     private val numericPattern=Regex("^$numeric$")
-    internal fun asciiDigits(text:String):String=text.map{if(it in '०'..'९') '0'+(it-'०') else it}.joinToString("")
+    internal fun asciiDigits(text:String):String=text.map{Character.digit(it,10).takeIf{digit->digit in 0..9}?.let{digit->'0'+digit}?:it}.joinToString("")
     fun hasForeignCurrency(text:String)=foreign.containsMatchIn(text)
+    internal fun hasAmbiguousSign(text:String)=ambiguousSign.containsMatchIn(asciiDigits(text))
     internal fun normalizedAmount(raw:String):String? = runCatching {
         val digits=asciiDigits(raw)
         require(numericPattern.matches(digits))
@@ -32,8 +36,9 @@ object SharedText {
     }.getOrNull()
     fun parse(text: String): Draft {
         val t = text.lowercase(Locale.ROOT)
-        val amounts = if(hasForeignCurrency(text)) emptyList() else
-            (prefix.findAll(asciiDigits(text))+suffix.findAll(asciiDigits(text))).mapNotNull{normalizedAmount(it.groupValues[1])}.distinct().toList()
+        val digits=asciiDigits(text)
+        val amounts = if(hasForeignCurrency(text)||hasAmbiguousSign(digits)) emptyList() else
+            (prefix.findAll(digits)+suffix.findAll(digits)).mapNotNull{normalizedAmount(it.groupValues[1])}.distinct().toList()
         val status = when {
             Regex("\\b(failed|declined|unsuccessful|cancelled|canceled|reversed|not (?:paid|successful|completed|debited|credited|received|deducted|refunded|transferred|spent|charged|used))\\b").containsMatchIn(t) -> Status.FAILED
             Regex("\\b(pending|processing|initiated|due|otp|will be charged|will be debited|will be used|scheduled)\\b").containsMatchIn(t) -> Status.PENDING

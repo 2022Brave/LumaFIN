@@ -31,7 +31,14 @@ object ReceiptDetails {
         val confirmedLayout = ReceiptParser.explicitSuccess(text) && ReceiptParser.parse(text).amount.isNotBlank() || ReceiptParser.explicitTransferAmounts(text).size == 1
         val recipientLabel = Regex("(?i)^\\s*to\\s*:\\s*(.{2,100})$")
         val merchants = lines.mapIndexedNotNull { index, line ->
-            (merchantLabel.matchEntire(line) ?: if (confirmedLayout) recipientLabel.matchEntire(line) else null)?.groupValues?.get(1)?.trim()
+            val labelled=(merchantLabel.matchEntire(line) ?: if (confirmedLayout) recipientLabel.matchEntire(line) else null)?.groupValues?.get(1)?.trim()
+            val continuation=lines.getOrNull(index+1)?.trim().orEmpty()
+            val nextLabel=lines.getOrNull(index+2)?.trim().orEmpty()
+            val boundedContinuation=confirmedLayout&&recipientLabel.matches(line)&&
+                continuation.length in 2..50&&continuation.any(Char::isLetter)&&
+                continuation.none(Char::isDigit)&&!privateValue.containsMatchIn(continuation)&&
+                !continuation.contains(':')&&nextLabel.startsWith("UPI ID",true)
+            labelled?.let{if(boundedContinuation&&it.length+continuation.length<100)"$it $continuation" else it}
                 ?: if (confirmedLayout && line.trim().matches(Regex("(?i)^(?:to|paid to|merchant(?: name)?|seller|vendor|store name):?$"))) lines.getOrNull(index+1)?.trim() else null
         }
             .filter { it.any(Char::isLetter) && !privateValue.containsMatchIn(it) }.distinct()

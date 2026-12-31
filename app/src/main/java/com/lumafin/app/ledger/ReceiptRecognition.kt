@@ -15,12 +15,21 @@ object ReceiptRecognition {
     }
     fun choose(passes:List<String>,caption:String=""):String{
         val note=caption.trim().take(2000)
-        val combined=passes.map{p->listOf(p.take(12000),note).filter{it.isNotBlank()}.distinct().joinToString("\n").take(12000)}
-        if(combined.any{it.contains(CONFLICT)||it.contains("OCR amount conflict")||ReceiptParser.competingLabelledAmounts(it)||PaymentReference.candidates(it).size>1})return CONFLICT
+        val combined=passes.ifEmpty{listOf("")}.map{p->listOf(p.take(12000),note).filter{it.isNotBlank()}.distinct().joinToString("\n").take(12000)}
+        if(combined.any{it.contains(CONFLICT)||it.contains("OCR amount conflict")||ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.competingLabelledAmounts(it)||ReceiptParser.writtenAmountConflict(it)||PaymentReference.candidates(it).size>1})return CONFLICT
         val amounts=combined.map{ReceiptParser.parse(it).amount}.filter{it.isNotBlank()}.distinct()
         val refs=combined.map{PaymentReference.extract(it)}.filter{it.isNotBlank()}.distinct()
         val statuses=combined.map{SharedText.parse(SmsIntelligence.normalize(it)).status}.toSet()
-        if(amounts.size>1||refs.size>1||Status.SETTLED in statuses&&Status.FAILED in statuses)return CONFLICT
+        val merchants=combined.map{MerchantLearning.merchantKey(ReceiptDetails.suggest(it).merchant)}.filter{it.isNotBlank()}.distinct()
+        val metadata=combined.map{PaymentDetails.parse(it,TimeOrigin.UNKNOWN)}
+        val now=System.currentTimeMillis()
+        val times=combined.mapNotNull{ReceiptTimes.paymentTime(it,now)}.distinct()
+        val cards=metadata.map{it.cardSuffix}.filter{it.isNotBlank()}.distinct()
+        val accounts=combined.map{PaymentDetails.accountSuffix(it)}.filter{it.isNotBlank()}.distinct()
+        val cardConflict=cards.any{a->cards.any{b->!a.endsWith(b)&&!b.endsWith(a)}}
+        val accountConflict=accounts.any{a->accounts.any{b->!a.endsWith(b.removePrefix("••••"))&&!b.endsWith(a.removePrefix("••••"))}}
+        if(amounts.size>1||refs.size>1||merchants.size>1||times.size>1||cardConflict||accountConflict||
+            Status.SETTLED in statuses&&Status.FAILED in statuses)return CONFLICT
         return combined.maxByOrNull{grade(it)}?:note
     }
 }

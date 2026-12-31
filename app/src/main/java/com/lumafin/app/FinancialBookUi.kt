@@ -99,13 +99,13 @@ private fun billDate(day:LocalDate)=day.format(DateTimeFormatter.ofPattern("d MM
                 }
                 BookTab.UNREAD->{
                     val items=remember(snapshot.unreadPayments){snapshot.unreadPayments.filterNot{it.dismissed}}
-                    Text("These payment-like SMS had ambiguous or unsupported amounts. No transaction or raw message was stored. Check the sender and receipt time in your SMS app, then add a verified expense or rescan.",color=muted,style=MaterialTheme.typography.bodySmall)
+                    Text("These payment alerts had ambiguous amounts or references. No transaction or raw message was stored. Verify the sender or payment app and time before adding a log.",color=muted,style=MaterialTheme.typography.bodySmall)
                     if(items.isEmpty())Panel{Text("No unrecognized payment alerts");TextButton(onClick=openCapture){Text("Scan SMS")}}
                     items.forEach{item->key(item.sourceId){
                         Panel{
                             Text(item.issuer,style=MaterialTheme.typography.titleMedium)
                             Text(observedAt(item.observedAt),color=muted)
-                            Text("Amount needs verification",color=warm)
+                            Text("Payment details need verification",color=warm)
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 OutlinedButton(onClick=openAdd,modifier=Modifier.weight(1f)){Text("Add manually")}
                                 TextButton(onClick={change{SmsFinancialBook.dismissUnread(it,item.sourceId)}},modifier=Modifier.weight(1f)){Text("Dismiss")}

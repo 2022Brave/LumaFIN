@@ -1,4 +1,46 @@
-# LumaFIN priorities
+# LumaFIN development roadmap
+
+## Verified baseline — 31 December 2026
+
+- PR #18 merged to main `e6765eef`; production build #61 passed, v0.25.0
+  signed APK and update.json published. Build #59 passed previously.
+- PR #19 initial `df08a20b`: v0.26 capture/glass, CI build #62 passed,
+  not merged at audit. Follow-up integrity/authenticity changes require fresh CI.
+- Physical installation of v0.25 or v0.26 not confirmed. Prior device recordings
+  and QA observations are documented in this repository, not newly examined.
+
+| Priority | Status | Evidence and remaining work |
+|---|---|---|
+| P0 SMS/notification capture | Partially implemented; integrity regression addressed in candidate | BankSms, SmsIngress, PaymentNotification, SharedText, PaymentDetails: approved sources, localized digits/phrases, exact INR, timestamps, refs, filtered notices, review queue. New signed/parenthesized/range guards, notification unresolved retention; real CRED/Paytm/Amazon/HDFC variants and delivery permissions pending device verification. |
+| P0 dedup/reconcile | Implemented core; partially implemented | Ledger exact evidence keys, strong reference and review, separate settlement/movement, linked limited refunds, editable audit history. Candidate preflights conflicting refs and statuses, blocks quick-sort. Unverified transfers and unknown debits reviewed; actual wallet/refund/reversal scenarios and complete account journal pending. |
+| P1 receipts | Partially implemented | Secure original, bundled on-device ML Kit OCR, multiple passes, reference matching, edit and retry; unresolved preserved. OCR confidence representation and non-Latin physical receipt accuracy pending. Taar inspected, no GPL code imported. |
+| P2 reporting | Implemented core; pending refinement | Salary day, inclusive range/custom range, category budgets, alerts, optional sorting reminder, merchant correction, local learning, exports, forecast ranges. Not reconciled total net worth or bank cash flow; forecast calibration post device data. |
+| P3 Vehicle/LumaOS | Pending physical validation / blocked | Existing versioned Bluetooth CarLink, recorded trips, fuel purchase and measured coverage, retries; verify both app protocol and actual encrypted fuel storage before changes. OBD support depends on hardware/PIDs; no device connected. Internet sync pending implementation with owner-controlled opt-in and authenticated transport. |
+| P4 Privacy/security | Implemented core; pending validation | Local Keystore AES-GCM atomic snapshot, encrypted receipts, backup/restore, biometrics, allowlisted permissions, signed OTA. No schema/key/package changes. Validate upgrade from actual installed older version, backup recovery, malformed payload/permissions; no destructive migration. |
+| P5 motion / glass | Precision Motion implemented; visual regression addressed | Native timings, prediction/back, chart geometry, preview digit rolls. Candidate actual values atomic. Ambient-only shared-scene refraction, not app-wide; investigate render layers without sampling sensitive text. |
+| P6 premium native UI | Partially implemented | Brand/palettes, dashboard, activity, vehicle, collapsible settings, updater. Permanent PRODUCT/DESIGN/MOTION/ANTI_PATTERNS/DESIGN_AUDIT/AGENTS. Source-only audit; deliberate flattening and full screenshot critique pending. |
+| P7 performance | Pending physical validation | Frame timing instrumentation, refresh policy and thermal/power fallback; actual S24+ 120 Hz / OPPO 144 Hz, jank, memory, battery and thermal not yet measured. No emulator or attached phone. |
+
+## Next reviewable batches
+
+1. Land v0.26 integrity candidates only after fresh successful tests; verify
+   signed main build/OTA separately. Reconcile real alerts and receipt screenshots
+   locally on both phones; preserve exact existing totals and receipt count.
+2. Expand anonymized fixtures and robust amount-role/status parsing, pending /
+   reversal lifecycle, user-confirmed transfer identity, OCR confidence. Add
+   upgrade/restore test coverage and optional permission-denial checks.
+3. Coordinate LumaOS encrypted fuel schema and completed-trip protocol with
+   matching release; test physical OBD/Bluetooth read-only, interruption/retry,
+   then opt-in fuel. Define internet architecture only after explicit controls.
+4. Native screenshot-based audit and refinement of dashboard, ledger and Review;
+   validate accessibility/device scaling before wider visual redesign. Measure
+   frame timing, memory, battery and thermal. Pursue actual backdrop layer only
+   if secure, supported and measurably performant.
+
+See DESIGN_AUDIT.md and docs/v0.24-hardware-validation.md for release gates.
+Do not restart scheduled automation.
+
+## Historical roadmap and earlier release notes
 
 1. **Signed in-app updates (0.3.1)**: public release discovery, background download, APK and signer validation, persistent download state, Android confirmation. Permanent signing secrets and device upgrade validation are release gates.
 2. Receipt/screenshot import with offline OCR, explicit review, existing-payment linkage and no duplicate expense.
@@ -69,3 +111,13 @@ No cloud telemetry, uploaded financial data or paid SDK without an explicit deci
 - Independent category pace forecasts and projected monthly budget exposure with sparse-history exclusions.
 - Read-only CarLink session counters and freshness diagnostics; wire contract unchanged. Throttled interaction refresh preference, battery saver and severe thermal fallback.
 - LumaOS PR #89 includes the identical CarLinkProtocol blob, but LumaOS main lacks the server. Do not claim physical sync or merge the unrelated stacked LumaOS candidate chain here.
+
+### Recording-driven v0.26 follow-up (candidate)
+P0: corroborate numeric receipt amounts with strict written rupees/paise, preserve printed
+timestamps over re-OCR, surface retained legacy contradictions without rewriting data,
+explicit Verify/Categorize/Reconcile queues, colored Scaffold foreground. P1: bounded
+merchant extraction, compact activity, shared selection transitions and exact chart scale.
+P5/P6: prototype native recorded nonfinancial graphics layer for focal glass surfaces;
+no SDK bump or web dependencies. Actual dark palette/contrast, glass optics, 120/144 Hz
+cadence, OTA upgrade, Bluetooth/OBD remain pending physical validation. Further premium
+screens, comprehensive SMS fixtures, forecasts and sync work remain on roadmap.

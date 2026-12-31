@@ -6,6 +6,17 @@ import android.os.PowerManager
 import android.graphics.RuntimeShader
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RenderEffect
@@ -14,11 +25,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 
 internal object GlassPreferences{
     private fun prefs(context:Context)=context.getSharedPreferences("appearance",Context.MODE_PRIVATE)
@@ -30,40 +41,93 @@ internal enum class GlassSupport(val label:String){
     POWER_SAVER("Battery saver active"),THERMAL("Device thermal restriction"),DISABLED("Disabled in appearance settings"),
     PREPARING("Preparing renderer"),FAILED("Shader creation failed")
 }
-internal fun glassSupport(context:Context,accelerated:Boolean,enabled:Boolean=true):GlassSupport{
-    val power=context.getSystemService(PowerManager::class.java)
+internal fun glassSupport(context:Context,accelerated:Boolean,enabled:Boolean=true,observed:RenderPowerState?=null):GlassSupport{
+    val power=if(observed==null)context.getSystemService(PowerManager::class.java)else null
+    val saver=observed?.saver?: (power?.isPowerSaveMode==true)
+    val thermal=observed?.severeThermal?: (Build.VERSION.SDK_INT>=29&&runCatching{(power?.currentThermalStatus?:0)>=PowerManager.THERMAL_STATUS_SEVERE}.getOrDefault(false))
     return when{
         !enabled->GlassSupport.DISABLED
         Build.VERSION.SDK_INT<33->GlassSupport.OLD_ANDROID
         !accelerated->GlassSupport.SOFTWARE
-        power?.isPowerSaveMode==true->GlassSupport.POWER_SAVER
-        Build.VERSION.SDK_INT>=29&&runCatching{(power?.currentThermalStatus?:0)>=PowerManager.THERMAL_STATUS_SEVERE}.getOrDefault(false)->GlassSupport.THERMAL
+        saver->GlassSupport.POWER_SAVER
+        thermal->GlassSupport.THERMAL
         else->GlassSupport.READY
     }
 }
 internal enum class GlassRegion{CARD,TEST_PANE}
-@Composable internal fun HeroBackdrop(modifier:Modifier){
-    val context=LocalContext.current
-    val view=LocalView.current
-    var size by remember{mutableStateOf(IntSize.Zero)}
-    val world=remember{mutableStateOf(IntSize.Zero)}
-    val origin=remember{mutableStateOf(Offset.Zero)}
-    val eligible=glassSupport(context,view.isHardwareAccelerated,GlassPreferences.enabled(context))==GlassSupport.READY
-    val effect=remember(size,eligible){
-        if(eligible&&Build.VERSION.SDK_INT>=33&&size.width>0&&size.height>0)runCatching{refraction(size,GlassRegion.CARD)}.getOrNull() else null
+
+/** A shared viewport-aligned app-owned underlay, recorded once and sampled
+ * by focal hero and navigation dock. No financial or other-window pixels. */
+internal class AmbientScene(val layer:GraphicsLayer){
+    val size=mutableStateOf(IntSize.Zero)
+    val origin=mutableStateOf(Offset.Zero)
+}
+internal val LocalAmbientScene=staticCompositionLocalOf<AmbientScene?>{null}
+internal val LocalGlassSupport=compositionLocalOf{GlassSupport.DISABLED}
+
+@Composable internal fun Modifier.glassPanel(shape:RoundedCornerShape):Modifier{
+    val translucent=LocalGlassSupport.current==GlassSupport.READY
+    val fill=if(translucent)surface.copy(alpha=.79f)else surface
+    val baseEdge=outline
+    val modifier=this.clip(shape).background(fill)
+    val primary=lime;val secondary=cyan
+    val edge=remember(translucent,primary,secondary,baseEdge){
+        if(translucent)Brush.linearGradient(listOf(primary.copy(alpha=.24f),baseEdge.copy(alpha=.58f),secondary.copy(alpha=.16f)))else null
     }
-    // Same window-aligned ambient world as the root. Text and charts remain siblings.
-    Box(modifier.onSizeChanged{size=it}.onGloballyPositioned{coords->
-        world.value=coords.findRootCoordinates().size
-        origin.value=coords.positionInRoot()
-    }.then(if(effect!=null)Modifier.graphicsLayer{renderEffect=effect} else Modifier)
-        .ambientWorld(background,lime,cyan,world,origin,surface.copy(alpha=.52f)))
+    return if(edge!=null)modifier.border(1.dp,edge,shape)else modifier.border(1.dp,baseEdge,shape)
+}
+
+/** Record only the app-owned visual underlay (not transactions or any other
+ * user data) into a native graphics layer. Both visible source and consumers
+ * draw the same recorded layer, rather than regenerating a card background.
+ * Disabled/power-restricted modes do not allocate an offscreen draw. */
+@Composable internal fun SceneBackdrop(scene:AmbientScene,modifier:Modifier){
+    val enabled=LocalGlassSupport.current==GlassSupport.READY
+    Box(modifier.onGloballyPositioned{coords->
+        scene.size.value=coords.size;scene.origin.value=coords.positionInRoot()
+    }.then(if(enabled)Modifier.drawWithContent{
+        scene.layer.record{this@drawWithContent.drawContent()}
+        drawLayer(scene.layer)
+    }else Modifier).ambientWorld(background,lime,cyan))
+}
+
+@Composable internal fun HeroBackdrop(modifier:Modifier,cornerDp:Int=26){
+    val scene=LocalAmbientScene.current
+    val support=LocalGlassSupport.current
+    val eligible=support==GlassSupport.READY&&scene!=null
+    var size by remember{mutableStateOf(IntSize.Zero)}
+    var visible by remember{mutableStateOf(false)}
+    val origin=remember{mutableStateOf(Offset.Zero)}
+    val corner=with(LocalDensity.current){cornerDp.dp.toPx()}
+    val effect=remember(size,eligible,visible,corner){
+        if(eligible&&visible&&Build.VERSION.SDK_INT>=33&&size.width>0&&size.height>0)
+            runCatching{refraction(size,GlassRegion.CARD,corner)}.getOrNull() else null
+    }
+    if(eligible&&scene!=null){
+        Box(modifier.onSizeChanged{size=it}.onGloballyPositioned{coords->
+            origin.value=coords.positionInRoot()
+            val bounds=coords.boundsInWindow()
+            visible=coords.isAttached&&bounds.width>0f&&bounds.height>0f
+        }.background(surface)){
+            if(effect!=null){
+                Canvas(Modifier.matchParentSize().graphicsLayer{renderEffect=effect}){
+                    val offset=origin.value-scene.origin.value
+                    if(scene.size.value.width>0&&scene.size.value.height>0&&offset.x.isFinite()&&offset.y.isFinite()){
+                        clipRect { translate(-offset.x,-offset.y){drawLayer(scene.layer)} }
+                    }
+                }
+                Box(Modifier.matchParentSize().background(surface.copy(alpha=.44f)))
+            }
+        }
+    }else{
+        Box(modifier.background(surface))
+    }
 }
 
 /** A rounded region in the input layer; the reference scene has content on both
  * sides of its edge. The effect never samples other windows or financial text. */
 @RequiresApi(33)
-internal fun refraction(size:IntSize,region:GlassRegion):RenderEffect{
+internal fun refraction(size:IntSize,region:GlassRegion,cornerPx:Float?=null):RenderEffect{
     val shader=RuntimeShader("""
         uniform shader layer;
         uniform float2 extent;
@@ -85,7 +149,7 @@ internal fun refraction(size:IntSize,region:GlassRegion):RenderEffect{
     val short=minOf(size.width,size.height).toFloat()
     shader.setFloatUniform("extent",size.width.toFloat(),size.height.toFloat())
     shader.setFloatUniform("paneHalf",size.width*.5f*scale,size.height*.5f*scale)
-    shader.setFloatUniform("radius",short*.08f)
+    shader.setFloatUniform("radius",cornerPx?.coerceIn(0f,short*.5f)?:short*.08f)
     shader.setFloatUniform("bend",short*.07f)
     return android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"layer").asComposeRenderEffect()
 }

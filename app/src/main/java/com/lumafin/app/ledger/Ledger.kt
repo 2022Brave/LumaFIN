@@ -121,12 +121,49 @@ object Ledger {
 
     // An unknown debit can support a purchase or settlement ONLY with a shared labelled UPI reference.
     // An issuer confirmation without that reference is a review suggestion, not an automatic merge.
+    private fun referenceOwners(s:Snapshot,e:Evidence):List<Entry> =
+        if(e.reference.isBlank())emptyList() else s.entries.filter{entry->
+            key(entry.canonical.reference)==key(e.reference)||entry.evidence.any{key(it.reference)==key(e.reference)}
+        }
+
+    // Automatic evidence may not use contradictory, same-reference alerts to
+    // create a new entry. Pending -> settled is normal; failed -> settled is
+    // not proof of success. A previously recorded entry is never silently edited.
+    private const val referenceConflictReason="Conflicting payment alerts share a reference; verify with bank before recording"
+    private fun sameReference(a:Evidence,b:Evidence):Boolean =
+        PaymentReference.isUpi(a.reference) && key(a.reference)==key(b.reference) && a.key!=b.key
+
+    private fun contradictory(a:Evidence,b:Evidence):Boolean =
+        sameReference(a,b) && (a.minor!=b.minor || a.currency!=b.currency ||
+            (a.kind!=Kind.UNKNOWN && b.kind!=Kind.UNKNOWN && a.kind!=b.kind) ||
+            (a.status==Status.FAILED && b.status==Status.SETTLED) ||
+            (b.status==Status.FAILED && a.status==Status.SETTLED))
+
+    private fun automaticReferenceConflict(s:Snapshot,e:Evidence,peers:List<Evidence> = emptyList()):Result? {
+        if(!PaymentReference.isUpi(e.reference))return null
+        val owners=referenceOwners(s,e)
+        val conflictingOwners=owners.filter{entry->contradictory(entry.canonical,e) ||
+            entry.evidence.any{contradictory(it,e)}}
+        val conflictingReviews=s.reviews.filter{contradictory(it.evidence,e)}
+        if(conflictingOwners.isEmpty() && conflictingReviews.isEmpty() && peers.none{contradictory(it,e)})return null
+        // Mark the earlier queued side as non-sortable as well. Keep any existing
+        // confirmed entries and all source evidence rather than guessing a reversal.
+        val candidates=owners.map{it.id}
+        val marked=s.copy(reviews=s.reviews.map{r->
+            if(r in conflictingReviews || r.evidence.key==e.key)r.copy(reason=referenceConflictReason,canKeepSeparate=false,candidates=candidates)else r
+        })
+        return if(s.reviews.any{it.evidence.key==e.key})
+            Result(marked,if(marked==s)Outcome.DUPLICATE else Outcome.REVIEW,referenceConflictReason)
+        else review(marked,e,candidates,referenceConflictReason,false)
+    }
+
     private fun matchingPurchase(s:Snapshot,e:Evidence):Entry? {
         if(e.kind!=Kind.UNKNOWN || e.status!=Status.SETTLED || !e.payment.outgoing || !PaymentReference.isUpi(e.reference)) return null
-        return s.entries.singleOrNull { entry ->
+        // Refuse to choose the apparently compatible owner from corrupt/legacy
+        // data where more than one entry shares the same reference.
+        return referenceOwners(s,e).singleOrNull()?.takeIf { entry ->
             val a=entry.canonical
             (a.kind.expense || a.kind==Kind.CARD_SETTLEMENT) && a.status==Status.SETTLED &&
-                entry.evidence.any { it.reference.equals(e.reference,true) } &&
                 abs(a.epochMillis-e.epochMillis)<=7*86_400_000L &&
                 compatible(a,e.copy(kind=a.kind))
         }
@@ -142,13 +179,21 @@ object Ledger {
     }
     private fun reconcileOutgoing(s:Snapshot):Snapshot {
         var next=s
-        for(r in s.reviews.filter { it.evidence.kind==Kind.UNKNOWN && (it.candidates.isEmpty() || it.reason.startsWith("Possible card settlement")) }) {
+        for(r in s.reviews.filter { it.evidence.kind==Kind.UNKNOWN && it.reason!=referenceConflictReason && (it.candidates.isEmpty() || it.reason.startsWith("Possible card settlement")) }) {
             val target=matchingPurchase(next,r.evidence)
             if(target!=null) {
                 val base=next.copy(reviews=next.reviews.filterNot{it.id==r.id})
                 val linked=attach(base,target,r.evidence.copy(kind=target.canonical.kind))
                 if(linked.outcome==Outcome.ATTACHED) next=linked.snapshot
             } else {
+                val owners=referenceOwners(next,r.evidence)
+                if(PaymentReference.isUpi(r.evidence.reference)&&r.evidence.payment.outgoing&&
+                    r.evidence.status==Status.SETTLED&&owners.isNotEmpty()){
+                    next=next.copy(reviews=next.reviews.map{
+                        if(it.id==r.id)it.copy(candidates=owners.map{owner->owner.id},reason="Reference matches but payment details conflict",canKeepSeparate=false)else it
+                    })
+                    continue
+                }
                 val candidates=settlementCandidates(next,r.evidence)
                 if(candidates.isNotEmpty()) next=next.copy(reviews=next.reviews.map {
                     if(it.id==r.id) it.copy(candidates=candidates,reason="Possible card settlement; verify whether this is the same payment",canKeepSeparate=false) else it
@@ -192,6 +237,20 @@ object Ledger {
         return Result(s.copy(entries=entries),if(count>0)Outcome.ADDED else Outcome.DUPLICATE,"$count purchases categorized; financial totals unchanged")
     }
 
+    /** Legacy OCR hazards are displayed for manual review, never rewritten.
+     * A subsequent explicit amount correction agreeing with the written amount clears the flag. */
+    fun suspectReceiptEntries(s:Snapshot):List<Entry> {
+        val captures=s.receipts.associateBy{"${it.source.name}:${it.fingerprint}"}
+        return s.entries.filter{entry->
+            entry.canonical.currency=="INR"&&entry.evidence.any{event->
+                val capture=captures[event.key]?:return@any false
+                val words=ReceiptWords.declarations(SmsIntelligence.normalize(capture.text)).distinct()
+                val stated=words.singleOrNull()
+                stated!=null&&stated!=entry.canonical.minor
+            }
+        }
+    }
+
     fun unresolvedReceipts(s:Snapshot):List<ReceiptCapture> {
         val handled=(s.entries.flatMap{it.evidence}+s.reviews.map{it.evidence}+s.dismissed).map{it.key}.toHashSet()
         return s.receipts.filter{!it.ignoredForReview&&"${it.source.name}:${it.fingerprint}" !in handled}
@@ -216,7 +275,10 @@ object Ledger {
             if(alreadyResolved || capture.evidence()==null)
                 return Result(s, Outcome.DUPLICATE, "Receipt already saved")
             // Re-import of the exact encrypted image with newly readable text.
-            val refreshed=old.copy(text=capture.text,paymentAt=ReceiptTimes.paymentTime(capture.text,old.capturedAt))
+            val freshTime=capture.paymentAt ?: ReceiptTimes.paymentTime(capture.text,old.capturedAt)
+            if(old.paymentAt!=null&&freshTime!=null&&old.paymentAt!=freshTime)
+                return Result(s,Outcome.REVIEW,"Receipt timestamp conflict; verify the original manually")
+            val refreshed=old.copy(text=capture.text,paymentAt=old.paymentAt ?: freshTime)
             return captureReceipt(s.copy(receipts=s.receipts.filterNot{it.fingerprint==old.fingerprint}),refreshed)
         }
         val saved = s.copy(receipts = s.receipts + capture)
@@ -225,6 +287,7 @@ object Ledger {
             s.dismissed.any { it.source==capture.source && it.sourceId==capture.fingerprint })
             return Result(saved,Outcome.ATTACHED,"Original receipt saved with existing log")
         val event = capture.evidence() ?: return Result(saved, Outcome.REVIEW, "Receipt saved; amount unreadable")
+        automaticReferenceConflict(saved,event)?.let{return it}
         matchingPurchase(saved,event)?.let { return attach(saved,it,event.copy(kind=it.canonical.kind)) }
         if (event.kind == Kind.UNKNOWN || event.status != Status.SETTLED || event.kind.adjustment)
             return review(saved, event, emptyList(), "Receipt stored; verify payment purpose and status", false).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
@@ -232,13 +295,30 @@ object Ledger {
         return posted.copy(snapshot=reconcileOutgoing(posted.snapshot))
     }
 
+    private fun consistentRescan(old:Evidence,fresh:Evidence):Boolean =
+        (old.reference.isBlank()||old.reference.equals(fresh.reference,true)) &&
+        (old.account.isBlank()||fresh.account.isBlank()||old.account==fresh.account) &&
+        (old.payment.cardSuffix.isBlank()||fresh.payment.cardSuffix.isBlank()||
+            old.payment.cardSuffix.endsWith(fresh.payment.cardSuffix)||fresh.payment.cardSuffix.endsWith(old.payment.cardSuffix)) &&
+        (MerchantLearning.generic(old.party)||MerchantLearning.generic(fresh.party)||key(old.party)==key(fresh.party)) &&
+        (old.payment.timeOrigin!=TimeOrigin.PAYMENT||fresh.payment.timeOrigin!=TimeOrigin.PAYMENT||old.epochMillis==fresh.epochMillis)
+
     /** Auto-post only unambiguous classified payment alerts; existing review semantics remain for the rest. */
     fun captureAlerts(s: Snapshot, rows: List<Evidence>): Result {
         var next = s
         var changed = 0
+        // Group exact references once so a batch is not order-dependent when
+        // contradictory alerts are delivered in the same inbox scan.
+        val dismissedKeys=s.dismissed.map{it.key}.toHashSet()
+        val byReference=rows.filter{PaymentReference.isUpi(it.reference)&&it.key !in dismissedKeys}.groupBy{key(it.reference)}
         for(e in rows) {
             require(e.source == Source.SMS || e.source == Source.NOTIFICATION)
             if(next.entries.any { it.evidence.any { old -> old.key == e.key } } || next.dismissed.any { it.key == e.key }) continue
+            val conflict=automaticReferenceConflict(next,e,byReference[key(e.reference)].orEmpty())
+            if(conflict!=null){
+                if(conflict.snapshot!=next){next=conflict.snapshot;changed++}
+                continue
+            }
             val savedReview=next.reviews.firstOrNull{it.evidence.key==e.key}
             if(savedReview!=null){
                 val old=savedReview.evidence
@@ -246,14 +326,11 @@ object Ledger {
                 // never alter already resolved or conflicting items.
                 if(savedReview.reason.startsWith("Payment alert:") && savedReview.candidates.isEmpty() &&
                     old.kind==Kind.UNKNOWN && e.kind!=Kind.UNKNOWN && !e.kind.adjustment && old.minor==e.minor && old.currency==e.currency && old.status==Status.SETTLED && e.status==Status.SETTLED &&
-                    (old.reference.isBlank()||old.reference==e.reference) &&
-                    (old.account.isBlank()||e.account.isBlank()||old.account==e.account) &&
-                    (old.payment.cardSuffix.isBlank()||e.payment.cardSuffix.isBlank()||
-                        old.payment.cardSuffix.endsWith(e.payment.cardSuffix)||e.payment.cardSuffix.endsWith(old.payment.cardSuffix)) &&
-                    (MerchantLearning.generic(old.party)||MerchantLearning.generic(e.party)||key(old.party)==key(e.party))){
+                    consistentRescan(old,e)){
                     val base=next.copy(reviews=next.reviews.filterNot{it.id==savedReview.id})
                     val refined=ActiveTrips.tag(base,MerchantLearning.applyIncoming(base,e.copy(
-                        payment=old.payment.merge(e.payment).copy(timeOrigin=e.payment.timeOrigin),
+                        payment=old.payment.merge(e.payment),
+                        epochMillis=if(old.payment.timeOrigin==TimeOrigin.PAYMENT)old.epochMillis else e.epochMillis,
                         account=e.account.ifBlank{old.account},
                         party=if(MerchantLearning.generic(e.party))old.party else e.party
                     )),true)
@@ -261,7 +338,7 @@ object Ledger {
                 }
                 if(savedReview.reason.startsWith("Payment alert:") && savedReview.candidates.isEmpty() &&
                     old.kind==e.kind && old.minor==e.minor && old.currency==e.currency && old.status==e.status &&
-                    (old.reference.isBlank()||old.reference==e.reference)){
+                    consistentRescan(old,e)){
                     val enriched=old.copy(payment=old.payment.merge(e.payment),account=old.account.ifBlank{e.account},
                         epochMillis=if(e.payment.timeOrigin==TimeOrigin.PAYMENT)e.epochMillis else old.epochMillis,
                         reference=old.reference.ifBlank{e.reference},
@@ -320,9 +397,7 @@ object Ledger {
             return Result(s, Outcome.DUPLICATE, "This exact receipt has already been imported")
         if (old.any { it.key == e.key }) return review(s, e, emptyList(), "Source ID has conflicting data; verify the source", false)
         if (e.kind == Kind.UNKNOWN) return review(s, e, emptyList(), "Unclassified transaction; select its actual purpose", false)
-        val strong = if (e.reference.isBlank()) emptyList() else s.entries.filter { entry ->
-            entry.evidence.any { it.reference.isNotBlank() && key(it.reference) == key(e.reference) }
-        }
+        val strong = referenceOwners(s,e)
         if (strong.isNotEmpty()) {
             val entry = strong.singleOrNull()
             if (entry == null || !compatible(entry.canonical, e))

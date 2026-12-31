@@ -27,7 +27,7 @@ object MerchantLearning {
     // exact persisted preference keys and transaction matching stay unchanged.
     private val processorNames=setOf("paytm","phonepe","google pay","gpay","bhim","cred","amazon pay","upi payment")
     fun learnable(party:String)=canRemember(party)&&merchantKey(party) !in processorNames
-    private fun alias(party:String):String?{
+    internal fun alias(party:String):String?{
         if(!learnable(party))return null
         val normalized=Normalizer.normalize(party,Normalizer.Form.NFKC)
             .replace(Regex("[‐‑‒–—−]"),"-").replace('’','\'').replace('‘','\'')

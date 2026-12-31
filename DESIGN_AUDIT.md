@@ -1,0 +1,107 @@
+# LumaFIN design review ledger
+
+## 31 December 2026 — v0.26 candidate, source-only review
+
+Evidence: main e6765eef (v0.25 build 61); PR 19 initial df08a20b (build
+62 green, not yet merged at audit). Source examined: FinanceDesign, FinMotion,
+PrecisionMotion, MainActivity, GlassBackdrop, AmbientBackdrop, FinanceSettings,
+RefreshPolicy, RefreshControl, FinancialBookUi and capture/reconciliation.
+Prior screen-recording observations are recorded in docs/VIDEO-REFERENCE-NOTES.md
+and prior QA docs; not re-viewed here. No emulator, live phone or new rendered
+screenshots available. This is a source review, not a screenshot or visual signoff.
+
+| Finding | Correction / follow-up |
+|---|---|
+| Old balance/digit animation could show mixed intermediate digits despite exact accessibility value | Real currency/count text now changes atomically; keep digit rolling in the expressly nonfinancial preview. |
+| Repeated empty-state decorated card and check icon add no financial information | Review empty state now plain concise text. Preserve labels, explicit status/type and correction actions; display confirmed counterpart amount when conflict has an existing owner. |
+| Repeated 24dp Panel and one-pixel borders visually level sections | Retain existing layouts this P0 batch; next screenshot-driven pass flatten ledger rows/settings groups, reserve rounded focal surfaces. |
+| v0.26 shared panels and dock translucent; hero bounded AGSL ambient sampling | Not arbitrary live content refraction. Visual legibility, performance, alignment and disable/fallback behavior pending field validation. |
+| Dense compact labels and overlapping controls may appear under scaling/landscape | Source token targets in DESIGN.md; check actual S24+/OPPO font scaling, contrast, TalkBack, IME and orientation before UI signoff. |
+| Prior financial data and signed upgrade are paramount | No schema, package name, keystore or signing changes; test existing upgrade and restore physically. |
+
+## Reference review and dependency decisions
+
+Reference metadata, license and representative source/instructions inspected
+from GitHub on 31 December. No third-party source copied, no external scripts run,
+no dependency added. Principles adapted, not a copy of a site's UI.
+- Impeccable (Apache-2.0), `.agents/skills/impeccable/SKILL.md`: deliberate art
+  direction, critique/audit, persistent rules. DOM detectors cannot establish
+  Compose screenshots; use equivalent native source and rendered review.
+- Taste Skill (MIT), `skills/taste-skill/SKILL.md`: project-specific hierarchy
+  and reference-led critique, not its browser hooks. Unslop Anything (MIT),
+  Android and chart reference: native back/navigation, insets, touch targets,
+  profile-driven critique. UI Skills (`ibelick/ui-skills`, MIT) registry
+  README directs to `ibelick/skills`; adopt concise interaction principles,
+  not the web CLI. UI UX Pro Max (MIT) skill guidance: finance chart and
+  accessibility checks, do not install scripts.
+- d3-shape (ISC), `src/curve/monotone.js`: monotonic interpolation and
+  avoiding false extrema. xyflow (MIT), bezier edge utility: defer relationship
+  diagram until an actual reconciliation task benefits. Neither runtime needed.
+- NumberFlow (MIT), formatter source; Torph (MIT), numeric plugin; Motion
+  (MIT), spring generator; Bézier Easing (MIT), algebraic solver; dnd-kit (MIT),
+  sortable behavior tests: retain Compose timing/physics and measured numeric
+  layout; prefer exact real balances; no JavaScript dependency.
+- Paper shaders (Apache-2.0), lens-distortion source: explicit source texture
+  plus region distortion. Liquid Glass React (MIT), shader utility uses SDF
+  geometry; no DOM filter. LiquidDroid (Apache-2.0), native skill requirements
+  compileSdk >=37.1 and minSdk >=31 do not meet current 36/26 baseline. Do not
+  raise SDK floor or add its binary; consider native layered scene design after
+  actual profiling. Never sample sensitive UI text.
+- Taar (GPL-3.0), `core/intel/.../MoneyMessageReader.kt`, `PaymentProof.kt`,
+  `core/data/.../OnePayment.kt` and regression tests: on-device SMS classification,
+  role-sensitive amount interpretation, status proof, preserved evidence,
+  sender corrections. Its fuzzy time/account suppression and reference
+  normalization are not suitable for LumaFIN's strict ledger integrity. GPL-3.0
+  source not incorporated. Independently strengthen explicit conflict guards,
+  terminal status handling and retained minimal review markers.
+- Hallmark, Make Interfaces Feel Better, LottieFiles Motion Design Skill,
+  D3Motion, GSAP skills, Magic UI, Animate UI, affectUI, React Bits remain
+  follow-up source/license verification; abbreviated/ambiguous names are not
+  an authorization to install an unverified repository. Existing native
+  implementation satisfies core motion needs; review each only when actionable.
+
+## Before declaring redesign complete
+Collect actual screenshots/recordings on both phones (dashboard, Activity,
+Review with synthetic conflicting refs, Add, Receipt, Vehicle, Settings,
+large font and landscape). Evaluate hierarchy, typography, contrast, spacing,
+geometry, touch targets, back, motion continuity and no generic AI patterns;
+correct critical issues, re-capture. Run paired flat/glass and actual-use
+benchmarks from docs/v0.24-hardware-validation.md and verify exact totals and
+signed upgrade. Record evidence and signoff here. Pending physical validation.
+
+## v0.26 field-recording correction batch
+
+Evidence: supplied 10:26 v0.25 recording, sampled across its duration plus high-resolution
+receipt and transition frames. The actual amount 20 was recognized as 720 and entered the
+ledger; the next receipt had the same currency-glyph noise. Retry lost a previously printed
+date, several dark-surface labels used near-black foreground, repeated outlined panels and
+page crossfades weakened hierarchy. No private receipt, identifiers, or original media are
+committed. Synthetic fixtures cover the failure class.
+
+- Receipt words are parsed independently and only corroborate numeric evidence; disagreement
+  is unresolved, not an automatically corrected transaction. Preserve verified timestamp
+  on same-original retry; contradictory printed timestamps stay in review. Legacy rows
+  whose retained written amount disagrees are flagged for human correction, not changed.
+- Review separates Verify, Categorize (already confirmed purchases), and Reconcile;
+  categorization is no longer the UI path for unclassified payments. Source/amount remain
+  visible and uncertain receipts retained. Explicit labelled SMS merchants and bounded
+  multiline receipt recipients improve suggestions without inventing payment purpose.
+- Scaffold now explicitly supplies on-background foreground. Simplified panel geometry,
+  flat ledger entries, restrained underlay, shared moving selection tracks, exact chart
+  scale and clear search. Page/analytics entrance delayed behind exit to avoid visual noise.
+- AndroidLiquidGlass (Apache-2.0; actual LayerBackdropModifier, Lens, LiquidBottomTabs and
+  Gradle sources reviewed): records a graphics layer, aligns coordinates and applies lens
+  shader. Upstream kmp branch uses SDK 37.2, Kotlin 2.5.0 and Compose 1.13.0 versus our
+  SDK 36/Kotlin 2.2.21/Compose 1.9.4. No direct dependency or toolchain change. Native
+  GraphicsLayer prototype records and reuses a single nonfinancial app backdrop for
+  hero and navigation; no full-window screenshot, no receipt or private financial text
+  in shader input. This is real shared safe-layer sampling, not arbitrary app-wide
+  foreground refraction; visual validation, GPU cost and fallback still pending.
+- bilalgursen/liquid-glass, 0kzh/glisse, AndrewPrifer/liquid-dom and
+  sdegenaar/liquid_glass_widgets (MIT metadata/README examined) supply motion and
+  optical references, not Android binaries; no web/Flutter engine installed.
+- Source review and synthetic regression tests are not rendered signoff. Capture both
+  phones after the build: verify dark labels on all palettes, safe layer alignment,
+  glass fallback, review queues, large text, TalkBack, IME, animation scale and frame
+  timing. No new rendered screenshots available. Keep release gate open until critical
+  visual/financial defects are verified.

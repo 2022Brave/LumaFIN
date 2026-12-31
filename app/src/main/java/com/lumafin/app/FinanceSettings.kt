@@ -37,13 +37,14 @@ import java.time.LocalDate
     var expanded by rememberSaveable { mutableStateOf("") }
     fun toggle(id:String){expanded=if(expanded==id)"" else id}
     SettingsGroup("Appearance","Choose an ambient colour palette",expanded=="appearance",{toggle("appearance")}) {
-    var glass by remember{mutableStateOf(GlassPreferences.enabled(activity))}
+    val glass=activity.glassEnabled
     Row(verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f)){
-            Text("Glass refraction")
-            Text("Native card effect on supported Android 13+ devices; static fallback otherwise.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Text("Ambient Liquid Glass")
+            Text("Translucent panels and dock, plus bounded dashboard refraction. Text stays sharp; power or thermal restrictions use solid surfaces.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Text(LocalGlassSupport.current.label,color=cyan,style=MaterialTheme.typography.labelSmall)
         }
-        Switch(checked=glass,onCheckedChange={glass=it;GlassPreferences.set(activity,it)})
+        Switch(checked=glass,onCheckedChange=activity::configureGlass)
     }
     FinancePalettes.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -93,12 +94,12 @@ import java.time.LocalDate
         FrameBenchmarkSettings(activity)
         GlassValidationPanel(activity)
     }
-    SettingsGroup("App updates","Installed v0.25.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+    SettingsGroup("App updates","Installed v0.26.0 · signed updates",expanded=="updates",{toggle("updates")}) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
-            Text("v0.25.0 — Precision motion, continuous predictive back, aligned digit rolling, cached chart drawing and shared ambient glass.",color=muted)
+            Text("v0.26.0 — Capture conflict checks, safer reconciliation, merchant intelligence, shared glass surfaces and foreground power-aware rendering.",color=muted)
             Text("v0.24.0 — Synthetic flat/glass validation scene, frame-clock cadence reporting and more detailed parked CarLink sensor evidence.",color=muted)
             Text("v0.23.0 — Custom dashboard cards, native card refraction, budget overview, and adjustable spending scenarios.",color=muted)
             Text("v0.22.0 — Smoother native motion, rolling summary digits, compact financial tiles, optional local category suggestions, wider local-language recognition and reference currency/trip tools.",color=muted)
@@ -144,7 +145,7 @@ import java.time.LocalDate
 }
 
 @Composable private fun SettingsGroup(title:String,summary:String,expanded:Boolean,toggle:()->Unit,content:@Composable ColumnScope.()->Unit){
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(surface)
+    Column(Modifier.fillMaxWidth().glassPanel(RoundedCornerShape(18.dp))
         .padding(horizontal=14.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress(onClick=toggle),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
