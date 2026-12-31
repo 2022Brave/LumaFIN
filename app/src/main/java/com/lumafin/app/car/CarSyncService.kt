@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicReference
 data class ClientCarState(val running:Boolean=false,val connected:Boolean=false,val detail:String="Not connected",
     val obd:ObdSnapshot?=null,val receivedAt:Long=0,val roundTripMs:Long=0,val fuelSent:Int?=null,val fuelTotal:Int?=null,
     val recording:Boolean=false,val trip:TripTotals?=null,val priceMinor:Long?=null,val savedRevision:Long=0,
-    val validReplies:Long=0,val authenticatedConnections:Int=0,val connectionFailures:Int=0,val sessionEvidence:CarSessionEvidence=CarSessionEvidence())
+    val validReplies:Long=0,val authenticatedConnections:Int=0,val connectionFailures:Int=0,val sessionEvidence:CarSessionEvidence=CarSessionEvidence(),
+    val fuelSharingRequested:Boolean=false)
 internal sealed interface TripCommand{
     data class Start(val priceMinor:Long?,val label:String):TripCommand
     data object Finish:TripCommand
@@ -63,7 +64,7 @@ class CarSyncService:Service(){
             if(Build.VERSION.SDK_INT>=29)startForeground(530,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)else startForeground(530,notification)
         }catch(_:Exception){CarSync.mutable.value=ClientCarState(detail="Could not start sync; check Nearby devices permissions.");stopSelf();return START_NOT_STICKY}
         CarSync.owner=this;CarSync.commands.set(null)
-        publish(ClientCarState(running=true,detail="Connecting to selected LumaOS"))
+        publish(ClientCarState(running=true,detail="Connecting to selected LumaOS",fuelSharingRequested=shareFuel))
         worker=Thread({
             val store=SecureStore(this)
             var accumulator:CarTripAccumulator?=null
@@ -71,7 +72,7 @@ class CarSyncService:Service(){
             var price:Long?=null
             var tripLabel=""
             var lastReplyAt=0L
-            var current=ClientCarState(running=true,detail="Connecting to selected LumaOS")
+            var current=ClientCarState(running=true,detail="Connecting to selected LumaOS",fuelSharingRequested=shareFuel)
             fun update(v:ClientCarState){current=v;publish(v)}
             fun finish(now:Long){
                 val a=accumulator?:return

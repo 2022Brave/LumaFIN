@@ -1,6 +1,5 @@
 package com.lumafin.app
 
-import android.app.Activity
 import android.os.*
 import android.view.FrameMetrics
 import android.view.Window
@@ -12,7 +11,8 @@ import java.util.Locale
 internal data class FrameSample(val duration:Long,val budget:Long)
 internal data class FrameReport(val frames:Int,val p50:Double,val p95:Double,val p99:Double,val missed:Int,val dropped:Int,val startHz:Float,val endHz:Float,val estimated:Boolean,
     val within120:Int=0,val within144:Int=0,val observedRates:List<Float> = emptyList(),val maxSupported:Float=0f,val truncated:Boolean=false,
-    val elapsedMs:Long=0,val powerSaverObserved:Boolean=false,val severeThermalObserved:Boolean=false)
+    val elapsedMs:Long=0,val powerSaverObserved:Boolean=false,val severeThermalObserved:Boolean=false,
+    val workload:FrameWorkload=FrameWorkload.MANUAL,val cadence:CadenceReport?=null,val requestedSeconds:Int=0,val fixtureWidth:Int=0,val fixtureHeight:Int=0)
 internal object FrameAnalysis {
     fun report(samples:List<FrameSample>,dropped:Int,start:Float,end:Float,estimated:Boolean,rates:List<Float> = emptyList(),maxSupported:Float=0f,truncated:Boolean=false,elapsedMs:Long=0,powerSaverObserved:Boolean=false,severeThermalObserved:Boolean=false):FrameReport?{
         if(samples.isEmpty())return null
@@ -23,11 +23,27 @@ internal object FrameAnalysis {
 }
 
 /** Opt-in, bounded, window-only measurements. Never emits one Compose update per frame. */
-internal class FrameBenchmark(private val activity:Activity){
+internal class FrameBenchmark(private val activity:MainActivity){
     var running by mutableStateOf(false)
         private set
     var result by mutableStateOf<FrameReport?>(null)
         private set
+    var workload by mutableStateOf(FrameWorkload.MANUAL)
+        private set
+    var manualResult by mutableStateOf<FrameReport?>(null)
+        private set
+    var flatResult by mutableStateOf<FrameReport?>(null)
+        private set
+    var glassResult by mutableStateOf<FrameReport?>(null)
+        private set
+    private var cadence=FrameCadence()
+    private var requestedSeconds=0
+    private var fixtureWidth=0
+    private var fixtureHeight=0
+    fun matchesScene(width:Int,height:Int)=width==fixtureWidth&&height==fixtureHeight
+    fun recordSceneFrame(frameTimeNs:Long){
+        if(running&&workload!=FrameWorkload.MANUAL)cadence.record(frameTimeNs)
+    }
     var status by mutableStateOf("")
         private set
     private val handler=Handler(Looper.getMainLooper())
@@ -55,18 +71,23 @@ internal class FrameBenchmark(private val activity:Activity){
     }
     private val poll=object:Runnable{
         override fun run(){
-            if(running){observeDisplay();handler.postDelayed(this,1000)}
+            if(running){if(workload!=FrameWorkload.MANUAL)activity.refresh.boost();observeDisplay();handler.postDelayed(this,1000)}
         }
     }
     @Volatile private var generation=0
     @Suppress("DEPRECATION")
     private fun hz()=activity.windowManager.defaultDisplay.refreshRate.takeIf{it.isFinite()&&it>0}?:60f
     private val finish=Runnable{stop(true)}
-    fun start(seconds:Int=15){
-        if(running||seconds !in setOf(15,45))return
+    fun start(seconds:Int=15,scene:FrameWorkload=FrameWorkload.MANUAL,width:Int=0,height:Int=0){
+        if(running||seconds !in setOf(15,45)||scene!=FrameWorkload.MANUAL&&(width<=0||height<=0))return
+        workload=scene;requestedSeconds=seconds;fixtureWidth=width;fixtureHeight=height;cadence=FrameCadence()
+        if(scene==FrameWorkload.MANUAL)manualResult=null
+        if(scene==FrameWorkload.FLAT)flatResult=null
+        if(scene==FrameWorkload.GLASS)glassResult=null
+        if(scene!=FrameWorkload.MANUAL)activity.refresh.boost()
         val session=++generation
         val sampleCap=if(seconds==45)7500 else 2500
-        result=null;status="Measuring for $seconds seconds — navigate, scroll and tap charts."
+        result=null;status=if(scene==FrameWorkload.MANUAL)"Measuring for $seconds seconds — navigate, scroll and tap charts." else "Measuring ${scene.label} for $seconds seconds — keep the scene visible."
         startHz=hz()
         @Suppress("DEPRECATION")
         val d=activity.windowManager.defaultDisplay
@@ -109,6 +130,11 @@ internal class FrameBenchmark(private val activity:Activity){
                 observeDisplay()
                 result=FrameAnalysis.report(samples.toList(),dropped,startHz,hz(),estimated,rates.toList(),maxSupported,truncated,
                     (SystemClock.elapsedRealtime()-beganAt).coerceAtLeast(0),powerSaverObserved,severeThermalObserved)
+                    ?.copy(workload=workload,cadence=if(workload==FrameWorkload.MANUAL)null else cadence.report(),
+                        requestedSeconds=requestedSeconds,fixtureWidth=fixtureWidth,fixtureHeight=fixtureHeight)
+                if(workload==FrameWorkload.MANUAL)manualResult=result
+                if(workload==FrameWorkload.FLAT)flatResult=result
+                if(workload==FrameWorkload.GLASS)glassResult=result
             }
         }
         worker?.quitSafely();worker=null
@@ -127,8 +153,8 @@ internal class FrameBenchmark(private val activity:Activity){
             FinAction(onClick={copied=false;activity.refresh.boost();benchmark.start(45)},enabled=!benchmark.running){Text("45 s sustained")}
         }
         Text("Use 45 seconds to exercise scrolling, charts and page changes. Android controls the actual refresh rate.",color=muted,style=MaterialTheme.typography.bodySmall)
-        if(benchmark.status.isNotBlank())Text(benchmark.status,color=cyan)
-        benchmark.result?.let{r->
+        if(benchmark.workload==FrameWorkload.MANUAL&&benchmark.status.isNotBlank())Text(benchmark.status,color=cyan)
+        benchmark.manualResult?.let{r->
             Text(String.format(Locale.US,"%.0f → %.0f Hz · %d frames",r.startHz,r.endHz,r.frames),style=MaterialTheme.typography.titleMedium)
             Text(String.format(Locale.US,"Frame duration p50 %.2f ms · p95 %.2f ms · p99 %.2f ms",r.p50,r.p95,r.p99))
             Text("${r.missed} over deadline · ${r.dropped} missed metrics callbacks",color=muted)
@@ -143,12 +169,14 @@ internal class FrameBenchmark(private val activity:Activity){
             if(r.truncated)Text("Frame sample cap reached; report covers captured samples only.",color=muted)
             TextButton(onClick={
                 copied=copyDiagnostic(activity,"LumaFIN frame report",buildString{
-                    appendLine("LumaFIN v0.23.0 motion report — ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
+                    appendLine("LumaFIN v0.24.0 motion report — ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
+                    appendLine("Workload: ${r.workload.label}; requested ${r.requestedSeconds} s; scene ${r.fixtureWidth} × ${r.fixtureHeight} px")
                     appendLine("Observed ${r.elapsedMs} ms; power saver ${r.powerSaverObserved}; severe thermal status ${r.severeThermalObserved}")
                     appendLine("Frames ${r.frames}; over deadline ${r.missed}; callback drops ${r.dropped}; cap reached ${r.truncated}")
                     appendLine(String.format(Locale.US,"p50 %.2f ms; p95 %.2f ms; p99 %.2f ms",r.p50,r.p95,r.p99))
                     appendLine("Within 120Hz ${r.within120}/${r.frames}; within 144Hz ${r.within144}/${r.frames}")
                     appendLine("OS refresh samples: "+r.observedRates.joinToString(","){String.format(Locale.US,"%.1f",it)}+" Hz; max supported ${r.maxSupported}")
+                    r.cadence?.let{c->appendLine(String.format(Locale.US,"Scene frame-clock: %.1f callbacks/s; p50 %.2f ms; p95 %.2f ms; intervals %d; cap %s",c.callbacksPerSecond,c.p50Ms,c.p95Ms,c.intervals,c.capped))}
                     appendLine("Deadline estimated: ${r.estimated}. Not proof of sustained panel FPS.")
                 })
             }){Text(if(copied)"Report copied" else "Copy device test report")}

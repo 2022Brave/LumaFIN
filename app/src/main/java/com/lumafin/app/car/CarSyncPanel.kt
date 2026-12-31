@@ -92,7 +92,14 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
     // Field validation separates protocol presence from physical sensor coverage.
     if(state.authenticatedConnections>0 || state.connectionFailures>0 || state.running){
         Text("Parked validation",style=MaterialTheme.typography.titleMedium)
+        Text("Session: "+(if(state.fuelSharingRequested)"fuel sharing explicitly enabled" else "read-only · no expense data requested"),color=muted)
         Text("Pairing: "+(if(state.authenticatedConnections>0)"observed" else "not yet observed"),color=muted)
+        Text(when{
+            session.freshReplies<10->"Wait for at least 10 fresh replies before assessing the link."
+            session.scannerReplies==0L->"Transport observed, but no connected scanner reported."
+            session.freshPids.isEmpty()->"Scanner reported, but no usable sensor samples."
+            else->"Fresh sensor observations available; compare with the physical scanner."
+        },style=MaterialTheme.typography.bodySmall,color=muted)
         Text("Fresh link replies: ${session.freshReplies} · connected scanner observations: ${session.scannerReplies}",color=muted)
         Text("Fresh speed / fuel-rate observations: ${session.speedReplies} / ${session.fuelRateReplies}",color=muted)
         Text("Direct / relayed scanner observations: ${session.directScannerReplies} / ${session.relayScannerReplies}",color=muted)
@@ -100,10 +107,18 @@ private fun price(value:String):Long?=runCatching{BigDecimal(value.trim()).moveP
         Text("Fuel rate: "+(if(session.fuelRateReplies>0)"observed this session" else "not observed; mileage must remain unknown without it"),color=muted)
         if(session.maxSupportedPids>0)Text("Peak fresh / supported PIDs: ${session.maxFreshPids} / ${session.maxSupportedPids}",color=muted)
         Text("Delayed replies: ${session.delayedReplies} · longest round trip: ${session.maxRoundTripMs} ms",color=muted)
+        Text("Unique PIDs observed fresh: ${session.freshPids.size} / ${session.supportedPids.size} reported supported",color=muted)
+        if(session.supportedPids.isNotEmpty())Text("Supported but not yet fresh: "+(session.supportedPids-session.freshPids).sorted().joinToString(", "){"%02X".format(it)}.ifBlank{"None"},color=muted,style=MaterialTheme.typography.bodySmall)
+        Text("Scanner loss / return observed: ${session.scannerLosses} / ${session.scannerReturns} · longest fresh-reply gap ${session.maxFreshGapMs} ms",color=muted,style=MaterialTheme.typography.bodySmall)
         TextButton(onClick={
             diagnosticCopied=copyDiagnostic(context,"LumaFIN CarLink report",buildString{
-                appendLine("LumaFIN v0.23.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
+                appendLine("LumaFIN v0.24.0 · CarLink protocol ${CarLinkProtocol.VERSION}")
                 appendLine("Device ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
+                appendLine("Read-only requested: ${!state.fuelSharingRequested}")
+                appendLine("Fresh-reply observation span: ${((session.lastFreshAt?:0)-(session.firstFreshAt?:0)).coerceAtLeast(0)} ms")
+                appendLine("Supported PID IDs: "+session.supportedPids.sorted().joinToString(","){"%02X".format(it)})
+                appendLine("Fresh PID IDs: "+session.freshPids.sorted().joinToString(","){"%02X".format(it)})
+                appendLine("Scanner loss/return observations: ${session.scannerLosses}/${session.scannerReturns}; longest fresh-reply gap ${session.maxFreshGapMs} ms")
                 appendLine("Authenticated connections: ${state.authenticatedConnections}; replies: ${state.validReplies}; failed attempts: ${state.connectionFailures}")
                 appendLine("Connected: ${state.connected}; fresh reply: ${health.freshReply}; scanner: ${health.scannerConnected}")
                 appendLine("Fresh PIDs: ${health.freshCount}/${health.supportedCount}; speed: ${health.speedFresh}; fuel rate: ${health.fuelRateFresh}")
