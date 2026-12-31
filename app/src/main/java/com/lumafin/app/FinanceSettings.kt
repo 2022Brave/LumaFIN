@@ -89,14 +89,16 @@ import java.time.LocalDate
     SettingsGroup("Evening reminders","Private expense sorting and bill due alerts",expanded=="review",{toggle("review")}){EveningSortSettings(activity,revision)}
     SettingsGroup("Motion, sound & haptics","Interaction feedback and display benchmark",expanded=="motion",{toggle("motion")}){
         FeedbackSettings(activity)
+        PrecisionMotionPreview()
         FrameBenchmarkSettings(activity)
         GlassValidationPanel(activity)
     }
-    SettingsGroup("App updates","Installed v0.24.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+    SettingsGroup("App updates","Installed v0.25.0 · signed updates",expanded=="updates",{toggle("updates")}) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.25.0 — Precision motion, continuous predictive back, aligned digit rolling, cached chart drawing and shared ambient glass.",color=muted)
             Text("v0.24.0 — Synthetic flat/glass validation scene, frame-clock cadence reporting and more detailed parked CarLink sensor evidence.",color=muted)
             Text("v0.23.0 — Custom dashboard cards, native card refraction, budget overview, and adjustable spending scenarios.",color=muted)
             Text("v0.22.0 — Smoother native motion, rolling summary digits, compact financial tiles, optional local category suggestions, wider local-language recognition and reference currency/trip tools.",color=muted)

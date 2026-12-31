@@ -1,6 +1,5 @@
 package com.lumafin.app
 
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
@@ -27,7 +26,7 @@ import java.time.LocalDate
             LazyColumn(Modifier.heightIn(max=360.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 items(draft.order,key={it.name}){widget->
                     val position=draft.order.indexOf(widget)
-                    Column(Modifier.animateItem(placementSpec=spring(dampingRatio=.88f,stiffness=500f))
+                    Column(Modifier.animateItem(placementSpec=FinMotion.placement())
                         .fillMaxWidth().background(raised,RoundedCornerShape(14.dp)).padding(horizontal=8.dp,vertical=4.dp)){
                         Row(verticalAlignment=Alignment.CenterVertically){
                             Box(Modifier.size(44.dp).semantics{contentDescription="Hold to reorder "+widget.label}
