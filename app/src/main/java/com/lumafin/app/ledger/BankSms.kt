@@ -29,7 +29,7 @@ object BankSms {
         sender.trim().uppercase(Locale.ROOT) in approved || detect && recognizedBankHeader(sender)
     private val secrets = Regex("\\b(?:otp|one[ -]time (?:password|passcode|pin)|verification code|security code|authentication code|login code|cvv|mpin|upi pin|password)\\b", RegexOption.IGNORE_CASE)
     private val notice = Regex("\\b(?:statement (?:generated|ready|available)|payment due|amount due|minimum due|pay by|pay before|reminder|offer|pre[ -]?approved|reward points|cashback offer)\\b", RegexOption.IGNORE_CASE)
-    private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|transaction successful|txn successful|payment completed|transaction completed|money sent|sent successfully|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
+    private val action = Regex("\\b(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|withdrawal|paid|payment received|payment successful|transaction successful|txn successful|payment completed|transaction completed|money sent|sent successfully|payment failed|transaction failed|declined|refunded|refund|reversal|reversed|recharged|recharge successful|top[ -]?up|topped up|purchased|purchase|pending|processing)\\b", RegexOption.IGNORE_CASE)
     // Some banks/apps place the amount between the event and its outcome.
     private val explicitEvent = Regex("""(?i)\b(?:payment|transaction|txn)\b[^\n]{0,100}\b(?:successful(?:ly)?|completed|received|failed|declined)\b|\b(?:successful|completed)\s+(?:payment|transaction|txn)\b""")
 
@@ -61,18 +61,18 @@ object BankSms {
         val inlineMerchant=Regex("""(?i)\b(?:merchant(?: name)?|seller|vendor)\s*[:=]\s*([a-z][a-z0-9 &.'*_-]{1,79}?)(?=\s+(?:on|dated|ref(?:erence)?|UPI|VPA|avl|available)\b|[;.\n]|$)""")
             .findAll(primary).map{it.groupValues[1].trim()}
             .filterNot{Regex("""(?i)\b(?:account|card|bank|otp|pin|balance)\b|\d{6,}|@|https?""").containsMatchIn(it)}.distinct().toList().singleOrNull()
-        val explicitMerchantPayment=labelledMerchant!=null && metadata.outgoing && draft.status==Status.SETTLED &&
-            metadata.mode in setOf(PaymentMode.UPI,PaymentMode.CREDIT_CARD,PaymentMode.DEBIT_CARD,PaymentMode.CARD) &&
-            !Regex("""(?i)\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\b""").containsMatchIn(primary)
+        val explicitMerchantPayment=(labelledMerchant!=null || inlineMerchant!=null) && metadata.outgoing && draft.status==Status.SETTLED &&
+            metadata.mode in setOf(PaymentMode.UPI,PaymentMode.CREDIT_CARD,PaymentMode.DEBIT_CARD,PaymentMode.CARD,PaymentMode.WALLET) &&
+            !Regex("""(?i)\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharged?|top[ -]?up|topped up|transfer|fee|charges|interest|refund|reversal|request|authorization|authorisation|hold)\b""").containsMatchIn(primary)
         val type = when {
             draft.kind != Kind.UNKNOWN -> draft.kind
             // Explicit card purchase only. Generic UPI/debit/credit is ambiguous.
             (Regex("\\b(?:spent|purchase[d]?)\\b").containsMatchIn(lower) ||
                 Regex("\\b(?:was|has been) (?:used|charged)\\b").containsMatchIn(lower) && Regex("\\bat\\s+[a-z]").containsMatchIn(lower)) &&
                 Regex("\\b(?:credit card|debit card|rupay credit|bank card|(?:hdfc|icici|sbi|axis|kotak|idfc)\\s+card)\\b").containsMatchIn(lower) &&
-                !Regex("\\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\\b").containsMatchIn(lower) -> Kind.PURCHASE
+                !Regex("\\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharged?|top[ -]?up|topped up|transfer|fee|charges|interest|refund|reversal|request|authorization|authorisation|hold)\\b").containsMatchIn(lower) -> Kind.PURCHASE
             explicitMerchantPayment -> Kind.PURCHASE
-            explicitCardPurchase && !Regex("""(?i)\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharge|transfer|fee|charges|interest|refund|reversal)\b""").containsMatchIn(primary) -> Kind.PURCHASE
+            explicitCardPurchase && !Regex("""(?i)\b(?:bill|settlement|outstanding|repayment|emi|cash advance|recharged?|top[ -]?up|topped up|transfer|fee|charges|interest|refund|reversal|request|authorization|authorisation|hold)\b""").containsMatchIn(primary) -> Kind.PURCHASE
             else -> Kind.UNKNOWN
         }
         val minor = runCatching { SharedText.minor(draft.amount, draft.currency) }.getOrNull() ?: return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)

@@ -16,7 +16,7 @@ object ReceiptRecognition {
     fun choose(passes:List<String>,caption:String=""):String{
         val note=caption.trim().take(2000)
         val combined=passes.ifEmpty{listOf("")}.map{p->listOf(p.take(12000),note).filter{it.isNotBlank()}.distinct().joinToString("\n").take(12000)}
-        if(combined.any{it.contains(CONFLICT)||it.contains("OCR amount conflict")||ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.competingLabelledAmounts(it)||ReceiptParser.writtenAmountConflict(it)||PaymentReference.candidates(it).size>1})return CONFLICT
+        if(combined.any{it.contains(CONFLICT)||it.contains("OCR amount conflict")||ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.malformedPaymentAmount(it)||ReceiptParser.competingLabelledAmounts(it)||ReceiptParser.writtenAmountConflict(it)||PaymentReference.candidates(it).size>1})return CONFLICT
         val amounts=combined.map{ReceiptParser.parse(it).amount}.filter{it.isNotBlank()}.distinct()
         val refs=combined.map{PaymentReference.extract(it)}.filter{it.isNotBlank()}.distinct()
         val statuses=combined.map{SharedText.parse(SmsIntelligence.normalize(it)).status}.toSet()

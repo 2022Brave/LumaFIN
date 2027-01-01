@@ -121,3 +121,15 @@ P5/P6: prototype native recorded nonfinancial graphics layer for focal glass sur
 no SDK bump or web dependencies. Actual dark palette/contrast, glass optics, 120/144 Hz
 cadence, OTA upgrade, Bluetooth/OBD remain pending physical validation. Further premium
 screens, comprehensive SMS fixtures, forecasts and sync work remain on roadmap.
+
+### v0.27 candidate — 1 January 2027
+Verified v0.26.0 PR #19 merged at b53f8954; #64 dev and #65 main passed.
+Signed APK and update.json published. Installation/testing in progress by owner,
+not independently verified. Next: strict whole-token amounts, explicit
+negation/future status handling, malformed OCR label/alternate pass guard,
+wallet and bounded inline-merchant recognition, observed-only salary-cycle
+charts/comparison and synthetic regression tests. Pending: full reconciliation
+journal and reversal lifecycle, receipt confidence, broader format fixtures,
+larger design/motion pass, actual app-content refraction, physical device
+upgrade/backup, OBD CarLink, performance and visual verification. No scheduled
+automation and no new dependency.

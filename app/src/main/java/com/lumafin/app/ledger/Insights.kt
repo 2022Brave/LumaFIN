@@ -65,7 +65,8 @@ data class DaySpend(val day: LocalDate, val minor: Long)
 data class DayDetails(val totals:Totals,val purchases:List<Entry>)
 data class InsightReport(val range: DateRange?, val totals: Totals, val categories: List<Segment>,
                          val merchants: List<Segment>, val trend: List<TrendBucket>, val previousNet: Long?,
-                         val recentDays: List<DaySpend> = emptyList(), val spendingDays: Int = 0)
+                         val recentDays: List<DaySpend> = emptyList(), val spendingDays: Int = 0,
+                         val comparisonRange:DateRange? = null, val requestedRange:DateRange? = range)
 data class TripBudget(val trip: String, val currency: String, val minor: Long) {
     init {
         require(trip.isNotBlank() && trip == trip.trim() && trip.length <= 120 && minor > 0)
@@ -97,13 +98,14 @@ object Insights {
         }
         fun date(e: Evidence) = Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()
         val scoped = settled.filter { !it.canonical.kind.adjustment && (trip == null || it.canonical.trip == trip) }
-        val range = ReportPeriods.range(period,today,salaryDay,custom)
+        val requested = ReportPeriods.range(period,today,salaryDay,custom)
             ?: if (scoped.isEmpty()) null else DateRange(scoped.minOf { date(it.canonical) }, scoped.maxOf { date(it.canonical) })
-        // Compare recorded data only; future days of a current salary cycle are not elapsed.
-        val observedEnd=range?.let{minOf(it.end,today)}
-        val observedDays=if(range!=null && observedEnd!=null && observedEnd>=range.start) DateRange(range.start,observedEnd).days else 0L
-        val prior = if (period != Period.ALL && range != null && observedDays>0)
-            DateRange(range.start.minusDays(observedDays), range.start.minusDays(1)) else null
+        // Reports represent recorded activity through today, not a forecast.
+        // Keep the selected range for context, but use the observed range for
+        // totals, heatmap, charts and the exact comparison dates.
+        val range=requested?.let{if(it.start>today)null else DateRange(it.start,minOf(it.end,today))}
+        val prior = if (period != Period.ALL && range != null)
+            DateRange(range.start.minusDays(range.days), range.start.minusDays(1)) else null
         var hasPriorEvidence=false
         val width = if (range == null) 1L else ((range.days + 11L) / 12L).coerceAtLeast(1L)
         val bins = if (range == null) LongArray(0) else LongArray(((range.days + width - 1) / width).toInt())
@@ -116,7 +118,7 @@ object Insights {
             val day = date(e)
             val adjustment = if (e.kind.expense) (adjusted[entry.id] ?: 0L) else 0L
             val net = e.minor - adjustment
-            if (prior != null && day in prior) { hasPriorEvidence=true; if(e.kind.expense) previousNet = Math.addExact(previousNet, net) }
+            if (prior != null && day in prior && e.kind.expense) { hasPriorEvidence=true; previousNet = Math.addExact(previousNet, net) }
             if (range == null || day !in range) continue
             when {
                 e.kind.expense -> {
@@ -149,7 +151,8 @@ object Insights {
             }
         }
         return InsightReport(range, Totals(gross, refunds, income, movement, count), segments(categories), segments(merchants), trend,
-            if (prior == null || !hasPriorEvidence) null else previousNet, recentDays, daily.values.count { it > 0L })
+            if (prior == null || !hasPriorEvidence) null else previousNet, recentDays, daily.values.count { it > 0L },
+            prior?.takeIf{hasPriorEvidence},requested)
     }
 
     fun saveBudget(s: Snapshot, trip: String, currency: String, amount: Long?): Snapshot {

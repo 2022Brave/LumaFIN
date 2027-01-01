@@ -693,7 +693,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     val report = remember(snapshot, selectedCurrency, selectedTrip, period, day,activity.salaryDay,customRange) {
                         Insights.report(snapshot, selectedCurrency, selectedTrip, period, day,salaryDay=activity.salaryDay,custom=customRange)
                     }
-                    FinSection("Overview", report.range?.displayRange() ?: "All recorded activity")
+                    FinSection("Overview", report.range?.displayRange() ?: if(report.requestedRange!=null) "No elapsed days in selected period" else "All recorded activity")
                     AnalyticsTabs(analyticsTab){analyticsTab=it}
                     if(analyticsTab!=AnalyticsTab.BUDGETS) ReportPeriodControls(period,customRange,activity.salaryDay,{period=it},{customRange=it})
                     if(currencies.size>1 || (analyticsTab!=AnalyticsTab.BUDGETS && trips.isNotEmpty())) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -742,7 +742,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                         when(widget){
                                             DashboardWidget.METRICS->OverviewTiles(report,selectedCurrency)
                                             DashboardWidget.FINANCE->FinancialBookShortcut(snapshot){financeBills=false;navigate(Page.FINANCE)}
-                                            DashboardWidget.RECENT->RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range,onAll={
+                                            DashboardWidget.RECENT->RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range?:report.requestedRange,onAll={
                                                 historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null;navigate(Page.HISTORY)
                                             },onEdit={item->editingEntry=item;correction=null;editingCapture=null;draftText=null;navigate(Page.ADD)})
                                             DashboardWidget.FLOW->MoneyActivityPanel(report,selectedCurrency)
@@ -981,7 +981,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     val parsed = remember(receipt) {
         raw?.let {
             if(it.contains(ReceiptRecognition.CONFLICT)||it.contains("OCR amount conflict",true)||
-                ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.competingLabelledAmounts(it)||ReceiptParser.writtenAmountConflict(it)||
+                ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.malformedPaymentAmount(it)||ReceiptParser.competingLabelledAmounts(it)||ReceiptParser.writtenAmountConflict(it)||
                 PaymentReference.candidates(it).size>1) Draft()
             else if (receipt?.fromDocument == true) ReceiptParser.parse(it) else {
             val ranked = ReceiptParser.parse(it)
@@ -1416,10 +1416,10 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
 @Composable
 private fun DailyHeatmap(report: InsightReport, currency: String,snapshot:Snapshot,trip:String?) {
     val days = report.recentDays
-    var picked by remember { mutableStateOf(days.last().day) }
+    var picked by remember(report.range) { mutableStateOf(days.last().day) }
     val selected = days.firstOrNull { it.day==picked } ?: days.last()
     val max = days.maxOf { it.minor }.coerceAtLeast(1L)
-    var details by remember { mutableStateOf(false) }
+    var details by remember(report.range) { mutableStateOf(false) }
     Panel {
         Text("Spending calendar", style=MaterialTheme.typography.titleLarge)
         Text("${days.first().day.format(dateLabel)} – ${days.last().day.format(dateLabel)}",color=muted)
