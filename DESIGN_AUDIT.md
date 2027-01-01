@@ -196,3 +196,17 @@ Integration: v0.28.1 production build #74 and signed publication succeeded.
 The Silk candidate incorporates that exact financial baseline; no visual
 validation has been completed by this merge. versionCode 36 avoids OTA
 collision with the production build's code 35.
+
+### Preview QA isolation — 1 January 2027
+
+Integrated build #75 succeeded. Source review found a stale installed-version
+label and an ordinary debug artifact that shares the production package.
+Add a release-style, non-debuggable, separately labelled preview APK, a
+plain sample-data notice, real installed-version metadata and current
+changelog. Omit sensitive background capabilities in the preview manifest
+and prevent backup/restore, incoming shares and OTA checks; explicit
+synthetic receipt picking and native manual entry remain for testing.
+No change to production package, signing pipeline, encryption or ledger.
+The physical checklist is extended, not replaced. Preview CI APK identity
+and permission validation, actual co-installation, rendered screenshots,
+large text, TalkBack and 120/144 Hz measurement remain unverified.

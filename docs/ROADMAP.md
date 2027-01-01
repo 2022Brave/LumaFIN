@@ -185,3 +185,10 @@ publication step successful. Receipt timezone replay fix and stricter
 conflict gate retained in the v0.29 candidate; versionCode advanced to 36.
 Integrated CI and physical design/accessibility/upgrade validation required.
 Do not release the draft UI solely from a green build.
+
+### Visual QA checkpoint
+Integrated Silk build #75 passed. Produce an independently installable
+LumaFIN Preview artifact for synthetic data testing, with separate package
+and reduced permissions; preserve signed production identity. CI must
+verify the compiled APK before providing it to the owner. Actual co-install,
+visual review and physical device measurements remain pending.

@@ -14,6 +14,18 @@ android {
         versionCode = 36
         versionName = "0.29.0"
     }
+    buildTypes {
+        // Side-by-side owner QA: release-style rendering, disposable debug signing,
+        // distinct Android sandbox. Never signed or published by the OTA job.
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            matchingFallbacks += listOf("release")
+        }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

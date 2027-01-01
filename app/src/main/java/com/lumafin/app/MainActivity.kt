@@ -107,6 +107,7 @@ private fun percentLabel(minor:Long,total:Long):String {
 private fun decimal(minor: Long, code: String) = BigDecimal.valueOf(minor, Currency.getInstance(code).defaultFractionDigits).toPlainString()
 
 class MainActivity : ComponentActivity() {
+    internal val visualPreview get()=packageName=="com.lumastats.app.preview"
     var salaryDay by mutableIntStateOf(7)
         private set
     var reportDefault by mutableStateOf(Period.THIS_MONTH)
@@ -114,6 +115,7 @@ class MainActivity : ComponentActivity() {
     var manualSmsResult by mutableStateOf("")
         private set
     fun scanSmsRange(range:DateRange) {
+        if(visualPreview)return
         manualSmsResult="Scanning ${range.start} – ${range.end}…"
         SmsIngress.scan(this,range.days.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),range=range,
             completed={manualSmsResult=if(it.startsWith("${range.start} – ${range.end}"))it else "${range.start} – ${range.end}: $it";smsRevision.intValue++})
@@ -126,6 +128,7 @@ class MainActivity : ComponentActivity() {
         private set
     fun consumeReviewRequest(){openReviewRequest=false}
     fun configureSortReminder(enabled:Boolean,hour:Int,minute:Int){
+        if(visualPreview)return
         com.lumafin.app.notifications.SortReminders.configure(this,enabled,hour,minute)
         smsRevision.intValue++
         if(enabled&&Build.VERSION.SDK_INT>=33&&!com.lumafin.app.notifications.SortReminders.permitted(this))
@@ -156,10 +159,12 @@ class MainActivity : ComponentActivity() {
         smsRevision.intValue++
     }
     fun configureBudgetAlerts(value:Boolean){
+        if(visualPreview)return
         BudgetAlerts.setEnabled(this,value);budgetNotificationsEnabled=value
         if(value&&Build.VERSION.SDK_INT>=33&&!BudgetAlerts.permitted(this))alertPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     fun chooseBackup(restore:Boolean,password:CharArray){
+        if(visualPreview){password.fill('\u0000');backupStatus="Backups are disabled in the visual preview.";return}
         if(backupBusy || (protection.enabled&&!protection.unlocked)){password.fill('\u0000');return}
         backupPassword?.fill('\u0000');backupPassword=password;backupBusy=true;backupStatus=""
         try{
@@ -236,14 +241,16 @@ class MainActivity : ComponentActivity() {
     private val bluetoothRevision = mutableIntStateOf(0)
     private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { bluetoothRevision.intValue++ }
     fun requestBluetooth() {
+        if(visualPreview)return
         if (Build.VERSION.SDK_INT >= 31) bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
     }
-    fun canBluetooth() = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+    fun canBluetooth() = !visualPreview && (Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED)
     override fun onDestroy() { protection.destroy(); refresh.pause(); backupPassword?.fill('\u0000'); work.cancel(); super.onDestroy() }
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         smsRevision.intValue++
     }
     fun enableReceiptLocation(enabled:Boolean) {
+        if(visualPreview)return
         ReceiptLocation.configure(this,enabled)
         if(enabled && !ReceiptLocation.allowed(this)) locationPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION))
         smsRevision.intValue++
@@ -368,6 +375,7 @@ class MainActivity : ComponentActivity() {
         if (SmsIngress.canRead(this)) scanSms(2)
     }
     private fun scanSms(days: Int) {
+        if(visualPreview)return
         SmsIngress.scan(this, days, completed = { smsMessage.value = it; smsRevision.intValue++ })
     }
     override fun onStart() {
@@ -377,7 +385,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
-        com.lumafin.app.notifications.SortReminders.ensure(this)
+        if(!visualPreview)com.lumafin.app.notifications.SortReminders.ensure(this)
         refresh.start();refresh.boost()
         smsRevision.intValue++
         bluetoothRevision.intValue++
@@ -432,9 +440,11 @@ class MainActivity : ComponentActivity() {
                     smsRevision.intValue, smsMessage.value, this@MainActivity, receiptUi.value, bluetoothRevision.intValue,
                     palette = palette, choosePalette = { selected -> activeFinancePalette=selected; prefs.edit().putString("palette",selected.name).apply() },
                     requestSms = { senders, detect ->
-                        SmsIngress.configure(this@MainActivity, true, senders,detect)
-                        smsRevision.intValue++
-                        smsPermissions.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+                        if(!visualPreview){
+                            SmsIngress.configure(this@MainActivity, true, senders,detect)
+                            smsRevision.intValue++
+                            smsPermissions.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+                        }
                     }, stopSms = { senders ->
                         SmsIngress.configure(this@MainActivity, false, senders)
                         smsMessage.value = "Automatic capture paused."
@@ -446,6 +456,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); acceptIntent(intent) }
     private fun acceptIntent(intent: Intent) {
+        if(visualPreview)return
         if(intent.action==com.lumafin.app.notifications.SortReminders.OPEN_FINANCE){openFinanceRequest=true;return}
         if(intent.action==com.lumafin.app.notifications.SortReminders.OPEN_REVIEW){openReviewRequest=true;return}
         if(intent.action==Intent.ACTION_SEND_MULTIPLE){
@@ -554,7 +565,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
         confirmButton={TextButton(onClick={discardEditor=false;popPage()}){Text("Leave")}},
         dismissButton={TextButton(onClick={discardEditor=false}){Text("Keep editing")}})
 
-    var liveVehicle by remember { mutableStateOf(true) }
+    var liveVehicle by remember { mutableStateOf(!activity.visualPreview) }
     var message by remember { mutableStateOf("") }
     var draftText by remember { mutableStateOf<SharedReceipt?>(null) }
     var correction by remember { mutableStateOf<Review?>(null) }
@@ -667,6 +678,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     IconButton(onClick = { navigate(Page.SETTINGS) }) { FinGlyph(Glyph.SETTINGS,lime,Modifier.size(25.dp).semantics { contentDescription = "Settings" }) }
                 }
             }
+            if(activity.visualPreview) Text("Visual preview · use synthetic records only",color=muted,style=MaterialTheme.typography.bodySmall)
             if (message.isNotBlank()) Text(message, color = cyan)
             ReceiptStatus(receiptUi,activity::chooseReceipt,activity::dismissReceiptStatus)
             AnimatedContent(targetState=page,transitionSpec = {
@@ -884,7 +896,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                 Page.SETTINGS -> SettingsPanel(activity,revision,palette,choosePalette,snapshot,{change->persist(change)},period,customRange) { navigate(Page.SMS) }
                 Page.FINANCE -> FinancialBookPanel(snapshot,financeBills,{change->persist(change)},{navigate(Page.SMS)},
                     {draftText=null;correction=null;editingEntry=null;editingCapture=null;navigate(Page.ADD)})
-                Page.SMS -> SmsPanel(activity, revision, smsMessage, requestSms, stopSms, scanSms)
+                Page.SMS -> if(activity.visualPreview) Text("Automatic SMS and notification capture are disabled in this offline preview.",color=muted) else SmsPanel(activity, revision, smsMessage, requestSms, stopSms, scanSms)
                 Page.VEHICLE -> {
                     val vehicleCurrencies=(listOf("INR")+snapshot.budgets.map { it.currency }+snapshot.entries.map { it.canonical.currency }).distinct()
                     val vehicleTrips=(snapshot.budgets.map { it.trip }+snapshot.entries.map { it.canonical.trip }).filter { it.isNotBlank() }.distinct().sorted()
@@ -907,10 +919,10 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                         } } },
                         stop={ persist { Result(ActiveTrips.stop(it),Outcome.ADDED,"Trip capture stopped.") } })
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = liveVehicle, onClick = { liveVehicle = true }, label = { Text("Live car link · test") }, modifier = Modifier.weight(1f))
+                        FilterChip(selected = liveVehicle, enabled=!activity.visualPreview, onClick = { liveVehicle = true }, label = { Text("Live car link · test") }, modifier = Modifier.weight(1f))
                         FilterChip(selected = !liveVehicle, onClick = { liveVehicle = false }, label = { Text("Completed trips") }, modifier = Modifier.weight(1f))
                     }
-                    if (liveVehicle) CarSyncPanel(store, snapshot)
+                    if (liveVehicle && !activity.visualPreview) CarSyncPanel(store, snapshot)
                     else VehiclePanel(snapshot, activity, bluetoothRevision,
                     save = { incoming ->
                         var overlaps = false
@@ -1678,7 +1690,7 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
 private fun VehiclePanel(snapshot: Snapshot, activity: MainActivity, revision: Int,
                          save: (List<VehicleTrip>) -> Boolean, rename: (String, String) -> Boolean) {
     val scope = rememberCoroutineScope()
-    var peers by remember(revision) { mutableStateOf(runCatching { VehicleBluetooth.peers(activity) }.getOrDefault(emptyList())) }
+    var peers by remember(revision) { mutableStateOf(if(activity.visualPreview) emptyList<VehicleBluetooth.Peer>() else runCatching { VehicleBluetooth.peers(activity) }.getOrDefault(emptyList())) }
     var peer by remember { mutableStateOf<VehicleBluetooth.Peer?>(null) }
     var working by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -1723,7 +1735,8 @@ private fun VehiclePanel(snapshot: Snapshot, activity: MainActivity, revision: I
     Panel {
         Text("Completed journey sync", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text("Sync completed journeys over secure Bluetooth from a paired LumaOS device with a compatible exporter. Pair in Android settings first. Do not also import a journey recorded live.", color = muted)
-        if (!activity.canBluetooth()) Button(onClick = { activity.requestBluetooth() }, modifier = Modifier.fillMaxWidth()) { Text("Allow nearby devices") }
+        if (activity.visualPreview) Text("Bluetooth sync is disabled in the visual preview.",color=muted)
+        else if (!activity.canBluetooth()) Button(onClick = { activity.requestBluetooth() }, modifier = Modifier.fillMaxWidth()) { Text("Allow nearby devices") }
         else {
             OutlinedButton(onClick = {
                 peers = runCatching { VehicleBluetooth.peers(activity) }.getOrDefault(emptyList())

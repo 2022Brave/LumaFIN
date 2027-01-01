@@ -17,6 +17,10 @@ import java.util.Locale
 /** Placed in Overview's header; does not add another bottom navigation tab. */
 @Composable
 fun UpdateEntry(activity: Activity) {
+    if(activity.packageName=="com.lumastats.app.preview"){
+        Text("OTA updates unavailable in this separate preview",style=MaterialTheme.typography.bodySmall)
+        return
+    }
     val controller = remember(activity.applicationContext) { UpdateController(activity.applicationContext) }
     val state by controller.state.collectAsState()
     val scope = rememberCoroutineScope()
