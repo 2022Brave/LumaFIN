@@ -286,3 +286,15 @@ Seven synthetic tests added; Android CI and physical upgrade/backup validation
 pending. User-visible audit-history browsing and full automated rescan
 provenance remain separate priorities. No changes to UI, encryption/AAD,
 signed OTA configuration, production or automation.
+
+### Build #84 follow-up — user-facing decision history
+Build #84 verified green. Review now offers a local searchable history action
+even when no payments require review. Append order (newest decision first),
+not unreliable wall-clock sorting. Original and submitted observations remain
+separate; show original review reason, action/outcome at decision time,
+explicit conflict confirmation and a labelled current link target when present.
+Existing receipt preview available where an original was saved. No live
+ledger edits, new permissions, package/schema/crypto or release changes.
+Five synthetic search/presentation regressions added. CI and actual screen
+review/lock behavior on physical phones pending. Older lost observations
+cannot be recovered; full automated rescan history remains pending.

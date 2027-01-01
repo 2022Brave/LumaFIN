@@ -114,3 +114,12 @@ field. This is append-only at the decision path, not a tamper-proof external
 audit trail. Automated rescans and auto-linked observations are not a full
 audit history; earlier overwritten observations cannot be reconstructed.
 Do not downgrade to old readers that would discard the new field.
+
+## Read-only decision history (build #84 follow-up)
+Review's Decision history action displays stored explicit review decisions
+in reverse append order, not device-clock order. Search original/submitted
+observations and decision labels locally. Show the prior and submitted
+amounts/status/source/time separately, with outcome at the decision time.
+A current selected link target is explicitly not a historical target
+snapshot. Return-to-review, dismissal and duplicate outcomes are never
+represented as new spending. The inspector does not write to the ledger.

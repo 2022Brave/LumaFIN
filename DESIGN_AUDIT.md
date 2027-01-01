@@ -338,3 +338,23 @@ A future history inspector must clearly label original vs corrected evidence
 and avoid implying an unresolved outcome was posted. Seven synthetic tests;
 CI and installed upgrade/restore validation pending. No screenshot or
 device-performance claims.
+
+### After build #84 — accessible decision-history inspector
+Source-only audit: the live Review screen is busy with Verify, Categorize
+and Reconcile queues; adding another equal tab would blur the primary task.
+Add one secondary history action below the existing selector, including
+when all queues are empty. Follow the already documented ThinkUI, Taste
+and Impeccable principles (task-led hierarchy and flat, deliberate sections);
+use the app's existing native receipt dialog and typography, not a cloned
+interface. Present a lazy flat ledger of real historical decisions with
+explicit outcome, action, decision time and labelled amount. Search using
+both original and submitted merchant/reference/category/metadata and the
+decision reason, never mutate evidence. Sequential detail blocks support
+narrow and large-font layouts; original, submitted and current selected
+target are labelled separately. Use unanimated exact amounts, no fake
+balances, no extra gradients/cards, 48dp minimum actions and native dialog
+back/close; inherit secure-window policy and discard query/selection on
+lock. Receipt preview uses existing local decryption. No rendered screenshots
+available; check both phones, TalkBack, large font, keyboard, landscape,
+cancelled back, lock/unlock and original-receipt access before visual signoff.
+Five pure search/presentation regression tests; CI pending.

@@ -838,6 +838,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     FinSection("Review", "Verify sources before recording spending", Glyph.REVIEW)
                     val counts=listOf(verify.size+missing.size+suspiciousReceipts.size,uncategorized.size,reconciliation.size)
                     FinanceSegments(ReviewQueue.entries.mapIndexed{i,q->"${q.label} · ${counts[i]}"},reviewQueue.ordinal){reviewQueue=ReviewQueue.entries[it]}
+                    ReviewHistoryButton(snapshot)
                     if(reviewQueue==ReviewQueue.CATEGORIZE){
                     Text("Confirmed purchases only. Categorization does not change spending totals.",color=muted,style=MaterialTheme.typography.bodySmall)
                     val automatic=remember(snapshot){Ledger.autoCategoryCount(snapshot)}
