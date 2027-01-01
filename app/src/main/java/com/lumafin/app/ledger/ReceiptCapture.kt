@@ -121,7 +121,11 @@ object ReceiptTimes {
             val df=Regex("(?i)^$date\\s*(?:[,–]|at)?\\s*$time$")
             lines.mapIndexedNotNull { index,line ->
                 if(!refLine.containsMatchIn(line)) return@mapIndexedNotNull null
-                val following=lines.getOrNull(index+1).orEmpty()
+                val next=lines.getOrNull(index+1).orEmpty()
+                // OCR frequently wraps the labelled reference onto its own line.
+                // Skip only the exact extracted reference, never arbitrary digits.
+                val reference=PaymentReference.extract(text).removePrefix("upi:")
+                val following=if(next==reference && !line.contains(reference))lines.getOrNull(index+2).orEmpty() else next
                 val a=tf.matchEntire(following);val b=df.matchEntire(following)
                 when { a!=null -> a.groupValues[2] to a.groupValues[1]; b!=null -> b.groupValues[1] to b.groupValues[2]; else -> null }
             }.map{parse(it.first,it.second)}
@@ -141,3 +145,4 @@ object ReceiptTimes {
             else PaymentTimeAssessment(distinct.singleOrNull())
     }
 }
+

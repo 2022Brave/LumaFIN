@@ -192,3 +192,15 @@ LumaFIN Preview artifact for synthetic data testing, with separate package
 and reduced permissions; preserve signed production identity. CI must
 verify the compiled APK before providing it to the owner. Actual co-install,
 visual review and physical device measurements remain pending.
+
+
+### Build #76 owner recording follow-up — 1 January 2027
+
+Preview physical recording reviewed on Find X10. P0 receipt OCR disagreement
+remains a blocker: persist bounded alternatives for manual review without
+clearing sticky conflicts or auto-posting, preserve evidence provenance and
+verification. P1 native selection and date/time controls plus ranked categories
+and less repetitive period labeling. CI required; no production merge until
+reviewed. Pending physical validation: receipt layouts, screen-reader, font
+scale, glass A/B run, actual frame presentation and device energy/thermals.
+Full account journal, live SMS and physical OBD remain separate pending work.

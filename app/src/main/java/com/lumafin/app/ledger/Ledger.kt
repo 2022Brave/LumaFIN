@@ -320,6 +320,23 @@ object Ledger {
         return Result(s.copy(receipts=s.receipts.map{if(it.fingerprint==fingerprint)it.copy(ignoredForReview=ignored)else it}),Outcome.ADDED,
             if(ignored)"Receipt kept; removed from review and reminders" else "Receipt returned to review")
     }
+    /** An OCR retry can enrich an unresolved review, never erase a conflict or post
+     * a transaction from review-only alternatives. Keep the existing original/time. */
+    fun retainReceiptRetry(s:Snapshot,capture:ReceiptCapture):Result {
+        val old=unresolvedReceipts(s).firstOrNull{it.fingerprint==capture.fingerprint&&it.source==capture.source}
+            ?:return Result(s,Outcome.DUPLICATE,"Receipt already linked or reviewed")
+        if(!old.text.contains(ReceiptRecognition.CONFLICT)&&!capture.text.contains(ReceiptRecognition.CONFLICT))
+            return captureReceipt(s,capture)
+        // Existing detailed evidence is authoritative until a deliberate correction.
+        if(ReceiptRecognition.reviewFields(old.text,old.capturedAt).passes>0)
+            return Result(s,Outcome.REVIEW,"Existing conflicting OCR evidence retained")
+        val text=ReceiptRecognition.conflictText(listOf(old.text,capture.text))
+        if(ReceiptRecognition.reviewFields(text,old.capturedAt).passes==0)
+            return Result(s,Outcome.REVIEW,"Original retained; verify manually")
+        val updated=old.copy(text=text)
+        return Result(s.copy(receipts=s.receipts.map{if(it==old)updated else it}),Outcome.REVIEW,"OCR alternatives saved; verify original")
+    }
+
     /** Capture first; uncertain amounts remain in the receipt log instead of inventing zero-rupee entries. */
     fun captureReceipt(s: Snapshot, capture: ReceiptCapture): Result {
         val old=s.receipts.firstOrNull{it.fingerprint==capture.fingerprint}

@@ -11,6 +11,9 @@ import android.net.Uri
 import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.graphics.Brush
@@ -258,7 +261,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun persistReceipt(receipt:SharedReceipt,capturedAt:Long,location:CaptureLocation?):ReceiptUi {
         val source=if(receipt.fromDocument)Source.RECEIPT else Source.SHARED_TEXT
         val capture=ReceiptCapture(receipt.fingerprint,source,receipt.text,receipt.mime,capturedAt,
-            ReceiptTimes.paymentTime(receipt.text,capturedAt),location)
+            if(receipt.text.contains(ReceiptRecognition.CONFLICT))null else ReceiptTimes.paymentTime(receipt.text,capturedAt),location)
         val result=withContext(Dispatchers.IO){store.transact{Ledger.captureReceipt(it,capture)}}
         return when(result.outcome){
             Outcome.ADDED->ReceiptUi(ReceiptPhase.SAVED,"Receipt and transaction saved automatically.")
@@ -278,13 +281,17 @@ class MainActivity : ComponentActivity() {
                     val stillUnresolved=withContext(Dispatchers.IO){Ledger.unresolvedReceipts(store.load()).any{it.fingerprint==capture.fingerprint}}
                     if(!stillUnresolved){receiptUi.value=ReceiptUi(ReceiptPhase.DUPLICATE,"Receipt already linked or reviewed.");return@withLock}
                     val read=ReceiptReader.retry(this@MainActivity,capture)
-                    val retryCapture=capture.copy(text=read.text,paymentAt=ReceiptTimes.paymentTime(read.text,capture.capturedAt))
-                    if(retryCapture.evidence()==null){
-                        receiptUi.value=ReceiptUi(ReceiptPhase.REVIEW,"Still unreadable. Original retained; complete details manually.")
-                        return@withLock
+                    val retryCapture=capture.copy(text=read.text,paymentAt=if(read.text.contains(ReceiptRecognition.CONFLICT))null else ReceiptTimes.paymentTime(read.text,capture.capturedAt))
+                    if(capture.text.contains(ReceiptRecognition.CONFLICT)||read.text.contains(ReceiptRecognition.CONFLICT)){
+                        withContext(Dispatchers.IO){store.transact{Ledger.retainReceiptRetry(it,retryCapture)}}
+                        receiptUi.value=ReceiptUi(ReceiptPhase.REVIEW,"OCR evidence needs verification. Original retained; review the available details.")
+                        smsRevision.intValue++
+                    }else if(retryCapture.evidence()==null){
+                        receiptUi.value=ReceiptUi(ReceiptPhase.REVIEW,"Payment details could not be established. Original retained; complete details manually.")
+                    }else{
+                        receiptUi.value=persistReceipt(read,capture.capturedAt,capture.location)
+                        smsRevision.intValue++
                     }
-                    receiptUi.value=persistReceipt(read,capture.capturedAt,capture.location)
-                    smsRevision.intValue++
                 }catch(e:CancellationException){throw e}
                 catch(_:Exception){receiptUi.value=ReceiptUi(ReceiptPhase.ERROR,"Could not retry the original. Existing data was not changed.")}
             }
@@ -705,7 +712,11 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     val report = remember(snapshot, selectedCurrency, selectedTrip, period, day,activity.salaryDay,customRange) {
                         Insights.report(snapshot, selectedCurrency, selectedTrip, period, day,salaryDay=activity.salaryDay,custom=customRange)
                     }
-                    FinSection("Overview", report.range?.let { "Recorded " + it.displayRange() } ?: if(report.requestedRange!=null) "No elapsed days in selected period" else "All recorded activity")
+                    FinSection("Overview", when{
+                        report.range==null&&report.requestedRange!=null->"No elapsed days in selected period"
+                        report.range!=null&&report.requestedRange!=null&&report.range!=report.requestedRange->"Recorded through "+report.range.end.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+                        else->null
+                    })
                     AnalyticsTabs(analyticsTab){analyticsTab=it}
                     if(analyticsTab!=AnalyticsTab.BUDGETS) ReportPeriodControls(period,customRange,activity.salaryDay,{period=it},{customRange=it})
                     if(currencies.size>1 || (analyticsTab!=AnalyticsTab.BUDGETS && trips.isNotEmpty())) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -971,6 +982,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
 internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(surface).animateContentSize(FinMotion.panel()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -> String, onChange: (T) -> Unit) {
     if(values.size<=1){
@@ -987,8 +999,28 @@ internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -
                     FinChevron(expanded)
                 }
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                values.forEach { v -> DropdownMenuItem(text = { Text(display(v)) }, onClick = { onChange(v); expanded = false }) }
+            if(expanded){
+                var query by remember { mutableStateOf("") }
+                val filtered=remember(values,query){values.filter{display(it).contains(query.trim(),ignoreCase=true)}}
+                ModalBottomSheet(onDismissRequest={expanded=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=surface){
+                    Column(Modifier.fillMaxWidth().padding(horizontal=20.dp).padding(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text(label,style=MaterialTheme.typography.titleLarge)
+                        if(values.size>=9) OutlinedTextField(query,{query=it},label={Text("Search "+label.lowercase(Locale.ROOT))},singleLine=true,modifier=Modifier.fillMaxWidth())
+                        if(filtered.isEmpty()) Text("No matching options",color=muted)
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max=400.dp)){
+                            items(filtered){v->
+                                val selected=v==value
+                                Row(Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{this.selected=selected}
+                                    .clickable{onChange(v);expanded=false}.padding(horizontal=4.dp,vertical=10.dp),
+                                    verticalAlignment=Alignment.CenterVertically){
+                                    Text(display(v),modifier=Modifier.weight(1f),color=if(selected)lime else ivory,style=MaterialTheme.typography.bodyLarge)
+                                    if(selected) Text("Selected",color=lime,style=MaterialTheme.typography.labelMedium)
+                                }
+                                HorizontalDivider(color=outline.copy(alpha=.55f))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1008,8 +1040,10 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
         } }
     }
     val prior = editing?.canonical ?: correction?.evidence
-    val hints = remember(receipt) { raw?.let { ReceiptDetails.suggest(it) } ?: ReceiptHints() }
-    var amount by remember { mutableStateOf(prior?.let { decimal(it.minor, it.currency) } ?: parsed?.amount.orEmpty()) }
+    val conflict=raw?.contains(ReceiptRecognition.CONFLICT)==true
+    val reviewFields=remember(raw,capture){if(conflict)ReceiptRecognition.reviewFields(raw.orEmpty(),capture?.capturedAt?:System.currentTimeMillis()) else ReceiptRecognition.ReviewFields()}
+    val hints = remember(receipt,reviewFields) { if(conflict)ReceiptHints(merchant=reviewFields.merchant) else raw?.let { ReceiptDetails.suggest(it) } ?: ReceiptHints() }
+    var amount by remember { mutableStateOf(prior?.let { decimal(it.minor, it.currency) } ?: if(conflict)reviewFields.amount else parsed?.amount.orEmpty()) }
     var currency by remember { mutableStateOf(prior?.currency ?: "INR") }
     var kind by remember { mutableStateOf(prior?.kind ?: parsed?.kind ?: if(raw!=null)Kind.UNKNOWN else Kind.PURCHASE) }
     var status by remember { mutableStateOf(prior?.status ?: parsed?.status ?: Status.SETTLED) }
@@ -1020,14 +1054,15 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     var paymentMode by remember { mutableStateOf(initialPayment.mode) }
     var cardLabel by remember { mutableStateOf(initialPayment.card) }
     var cardSuffix by remember { mutableStateOf(initialPayment.cardSuffix) }
-    var date by remember { mutableStateOf(prior?.let { java.time.Instant.ofEpochMilli(it.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate().toString() } ?: capture?.let { Instant.ofEpochMilli(it.paymentAt ?: it.capturedAt).atZone(ZoneId.systemDefault()).toLocalDate().toString() } ?: hints.date.ifBlank { LocalDate.now().toString() }) }
-    val initialEpoch=prior?.epochMillis ?: capture?.paymentAt ?: capture?.capturedAt ?: System.currentTimeMillis()
+    val initialEpoch=prior?.epochMillis ?: reviewFields.printedAt ?: capture?.paymentAt ?: capture?.capturedAt ?: System.currentTimeMillis()
+    var date by remember { mutableStateOf(if(prior!=null||capture!=null)Instant.ofEpochMilli(initialEpoch).atZone(ZoneId.systemDefault()).toLocalDate().toString() else hints.date.ifBlank { LocalDate.now().toString() }) }
+    var conflictConfirmed by remember { mutableStateOf(false) }
     var clock by remember { mutableStateOf(Instant.ofEpochMilli(initialEpoch).atZone(ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm:ss"))) }
     var trip by remember { mutableStateOf(prior?.trip.orEmpty()) }
     var category by remember { mutableStateOf(prior?.category ?: hints.category) }
     var categoryTouched by remember { mutableStateOf(false) }
     var volume by remember { mutableStateOf(prior?.fuelPurchasedMillilitres?.let { BigDecimal.valueOf(it, 3).stripTrailingZeros().toPlainString() } ?: hints.fuelLitres) }
-    var reference by remember { mutableStateOf(prior?.reference ?: raw?.let(PaymentReference::extract).orEmpty()) }
+    var reference by remember { mutableStateOf(prior?.reference ?: if(conflict)"" else raw?.let(PaymentReference::extract).orEmpty()) }
     var original by remember { mutableStateOf(prior?.originalId) }
     var error by remember { mutableStateOf("") }
     FinSection(if (receipt?.fromDocument == true) "Review receipt" else if (raw != null) "Review payment" else if (prior != null) "Edit transaction" else "New transaction",
@@ -1045,21 +1080,24 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
             AnimatedVisibility(expanded,enter=fadeIn()+expandVertically(FinMotion.panel()),exit=fadeOut()+shrinkVertically(FinMotion.panel())) {
                 Text(raw.take(2000),color=muted,style=MaterialTheme.typography.bodySmall)
             }
-            if(ReceiptParser.writtenAmountConflict(raw)||raw.contains(ReceiptRecognition.CONFLICT))
-                Text("Receipt evidence disagrees. Check the original; enter the actual amount and payment time manually.",color=warm,style=MaterialTheme.typography.bodyMedium)
+            if(ReceiptParser.writtenAmountConflict(raw)||conflict)
+                Text("OCR evidence disagrees. Suggested fields are unverified; confirm amount, recipient, payment status and time against the original.",color=warm,style=MaterialTheme.typography.bodyMedium)
+            if(conflict&&reviewFields.writtenAmounts.isNotEmpty())
+                Text("Written amount evidence: "+reviewFields.writtenAmounts.joinToString(" / "){"₹"+it},color=muted,style=MaterialTheme.typography.bodyMedium)
+            if(capture?.hasAttachment==true)ReceiptAttachment(LocalContext.current,capture)
             Text("An invoice or amount due is not proof of payment. Nothing is saved until confirmed.", color=muted,style=MaterialTheme.typography.bodySmall)
         }
     }
     Panel {
         Text("Payment amount", color=lime,style=MaterialTheme.typography.titleMedium)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-            OutlinedTextField(amount, { amount = it }, label = { Text("Amount") }, textStyle=MaterialTheme.typography.headlineMedium,
+            OutlinedTextField(amount, { amount = it;conflictConfirmed=false }, label = { Text("Amount") }, textStyle=MaterialTheme.typography.headlineMedium,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(currency, { currency = it.uppercase(Locale.ROOT).take(3) }, label = { Text("ISO") }, singleLine = true, modifier = Modifier.width(82.dp))
+            OutlinedTextField(currency, { currency = it.uppercase(Locale.ROOT).take(3);conflictConfirmed=false }, label = { Text("ISO") }, singleLine = true, modifier = Modifier.width(82.dp))
         }
-        TransactionKindPicker(kind){kind=it}
+        TransactionKindPicker(kind){kind=it;conflictConfirmed=false}
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Status.entries.forEach { state -> FilterChip(selected = status == state, onClick = { status = state },
+            Status.entries.forEach { state -> FilterChip(selected = status == state, onClick = { status = state;conflictConfirmed=false },
                 label = { Text(state.name.lowercase().replaceFirstChar { it.uppercase() }) }, shape=RoundedCornerShape(50),
                 colors=FilterChipDefaults.filterChipColors(selectedContainerColor=lime,selectedLabelColor=heroInk)) }
         }
@@ -1069,9 +1107,16 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     Panel {
         Text("Transaction details", style=MaterialTheme.typography.titleLarge)
         prior?.let{PaymentSummary(it)}
-        OutlinedTextField(party, { party = it }, label = { Text("Merchant / counterparty") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(date, { date = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(clock,{ clock=it },label={ Text("Time (HH:mm:ss)") },singleLine=true,modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(party, { party = it;conflictConfirmed=false }, label = { Text("Merchant / counterparty") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        PaymentDateTimeFields(date,clock,{date=it;conflictConfirmed=false},{clock=it;conflictConfirmed=false})
+        if(conflict){
+            if(reviewFields.printedAt==null&&capture?.paymentAt==null)
+                Text("Date and time initially show when the receipt was shared. Choose the actual payment time if known.",color=muted,style=MaterialTheme.typography.bodyMedium)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Checkbox(conflictConfirmed,{conflictConfirmed=it})
+                Text("I checked the original and confirm these payment details and selected date/time.",modifier=Modifier.weight(1f))
+            }
+        }
         if (kind.expense) Choice("Category", (listOf("Chai","Coffee","Fuel","Tolls","Food","Stay","Shopping","Transport","Subscriptions","Fees","Parking","Personal","Miscellaneous","Groceries","Health","Other") + category).distinct(), category, { it }) { categoryTouched=true;category = it }
         if (kind.expense && category.equals("Fuel", true)) OutlinedTextField(volume, { volume = it.take(14) },
             label = { Text("Fuel purchased (litres, optional)") }, supportingText = { Text("Receipt quantity, not fuel consumed while driving.") },
@@ -1138,6 +1183,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
             return@FinAction
         }
         try {
+            require(!conflict||conflictConfirmed) { "Verify the payment details against the original before saving." }
             require(kind != Kind.UNKNOWN) { "Choose the transaction type." }
             require(party.isNotBlank()) { "Enter the merchant or counterparty." }
             require(!kind.adjustment || originalOptions.any{it.entry.id==original}) { "Choose a purchase with enough remaining refundable amount." }
@@ -1150,7 +1196,11 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
                 status, reference.trim(), if (kind.adjustment) original else null, trip.trim(), if (kind.expense) category else "Other",
                 if (kind.expense && category.equals("Fuel", true) && volume.isNotBlank()) ReceiptDetails.millilitres(volume) else null,
                 initialPayment.copy(app=paymentApp.trim(),mode=paymentMode,card=cardLabel.trim(),cardSuffix=cardSuffix,
-                    timeOrigin=if(epoch==initialEpoch && initialPayment.timeOrigin!=TimeOrigin.UNKNOWN)initialPayment.timeOrigin else TimeOrigin.MANUAL),
+                    timeOrigin=when{
+                        conflict&&reviewFields.printedAt==null&&capture?.paymentAt==null&&capture!=null&&epoch/1000==capture.capturedAt/1000->TimeOrigin.SHARED
+                        epoch==initialEpoch&&initialPayment.timeOrigin!=TimeOrigin.UNKNOWN->initialPayment.timeOrigin
+                        else->TimeOrigin.MANUAL
+                    }),
                 categoryOrigin=if(kind.expense && (categoryTouched || category!="Other" && (prior==null || prior.category!=category || correction!=null)))CategoryOrigin.USER else prior?.categoryOrigin?:CategoryOrigin.UNSPECIFIED)
             submit(e)
         } catch (_: Exception) { error = "Check type, amount, currency, merchant, date, reference, original purchase and any fuel quantity." }
@@ -1333,9 +1383,6 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 FinGlyph(Glyph.OVERVIEW,lime); Text("Spending insights", style = MaterialTheme.typography.titleLarge)
             }
-            Canvas(Modifier.fillMaxWidth().height(76.dp).semantics { contentDescription = "Empty spending chart" }) {
-                for (i in 0..3) { val y=size.height*i/3f; drawLine(outline,Offset(0f,y),Offset(size.width,y),1.dp.toPx()) }
-            }
             Text("Record or confirm a paid transaction to unlock trends, categories and merchants.", color = muted)
             Text("Card bill payments and transfers are not expenses.", color=cyan, style=MaterialTheme.typography.bodySmall)
         }
@@ -1384,46 +1431,24 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
     if (report.recentDays.isNotEmpty()) DailyHeatmap(report, currency,snapshot,trip)
     return
     }
-    val categories = if (report.categories.size <= 5) report.categories else
-        report.categories.take(4) + Segment("Other categories", report.categories.drop(4).sumOf { it.minor })
-    var selectedCategory by remember(categories,currency){mutableStateOf<String?>(null)}
-    Panel {
-        Text("Category breakdown", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        if (report.categories.isEmpty()) Text("Record a settled purchase to see the breakdown.", color = muted)
-        else {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(128.dp).semantics { contentDescription = "Category spending chart; exact values listed below" }) {
-                    val thickness = 17.dp.toPx()
-                    val arcSize = Size(size.width - thickness, size.height - thickness)
-                    var angle = -90f
-                    categories.forEachIndexed { i, segment ->
-                        val sweep = (segment.minor.toDouble() / totals.net * 360).toFloat()
-                        val gap = if (categories.size > 1) minOf(3f, sweep * .4f) else 0f
-                        drawArc(chartColors[i % chartColors.size].copy(alpha=if(selectedCategory==null||selectedCategory==segment.label)1f else .26f), angle + gap/2, (sweep-gap).coerceAtLeast(0f), false,
-                            topLeft = Offset(thickness / 2, thickness / 2), size = arcSize, style = Stroke(thickness))
-                        angle += sweep
+    // A ranked ledger is more legible than a donut plus duplicate bars.
+    // Values and fractions update atomically; the chart never invents points.
+    Column(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Category breakdown",style=MaterialTheme.typography.titleLarge)
+        FinAmount(money(totals.net,currency),MaterialTheme.typography.headlineMedium)
+        if (report.categories.isEmpty()||totals.net<=0L) Text("No net category spending in this period.", color=muted)
+        else report.categories.forEachIndexed { i,item ->
+            Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text(item.label,style=MaterialTheme.typography.bodyLarge)
+                        Text(percentLabel(item.minor,totals.net),style=MaterialTheme.typography.bodySmall,color=muted)
                     }
+                    FinAmount(money(item.minor,currency),MaterialTheme.typography.titleMedium)
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    val focused=categories.find{it.label==selectedCategory}
-                    FinAmount(if(focused==null)"${report.categories.size}" else percentLabel(focused.minor,totals.net),MaterialTheme.typography.headlineMedium)
-                    Text(if(focused==null)"categories" else "of net spend",style=MaterialTheme.typography.labelMedium,color=muted)
-                }
-            }
-            categories.forEachIndexed { i, item ->
-                val chosen=selectedCategory==item.label
-                val rowTint by animateColorAsState(if(chosen)raised else Color.Transparent,FinMotion.change(),label="Category focus")
-                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(10.dp)).background(rowTint)
-                    .finPress(role=androidx.compose.ui.semantics.Role.RadioButton){selectedCategory=if(chosen)null else item.label}
-                    .semantics{this.selected=chosen}.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
-                    Box(Modifier.size(10.dp).background(chartColors[i % chartColors.size], RoundedCornerShape(3.dp)))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) { Text(item.label, maxLines=2); Text(percentLabel(item.minor,totals.net),color=muted,style=MaterialTheme.typography.labelMedium) }
-                    Text(money(item.minor, currency), fontWeight = FontWeight.Medium)
-                }
-                val fraction=(item.minor.toDouble() / totals.net).toFloat().coerceIn(0f,1f)
-                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(7.dp),
-                    color = chartColors[i % chartColors.size], trackColor = Color(0xFF303B4D))
+                val fraction=(item.minor.toDouble()/totals.net).toFloat().coerceIn(0f,1f)
+                LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth().height(5.dp),
+                    color=if(i==0)lime else cyan,trackColor=outline)
             }
         }
     }
@@ -1435,7 +1460,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
                 Text(item.label, modifier = Modifier.weight(1f), maxLines = 2)
                 Text(money(item.minor, currency))
             }
-            FinProgress((item.minor.toDouble()/totals.net).toFloat(),chartColors[i % chartColors.size])
+            FinProgress(if(totals.net>0L)(item.minor.toDouble()/totals.net).toFloat() else 0f,chartColors[i % chartColors.size])
         }
     }
 }

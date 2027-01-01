@@ -41,6 +41,41 @@ object ReceiptRecognition {
         return combined.maxByOrNull{grade(it,at)}?:note
     }
 
+    // Persist bounded OCR alternatives in the existing encrypted receipt text.
+    // The leading marker is sticky and prevents ALL automatic settlement.
+    private const val PASS = "\n--- OCR pass (unverified) ---\n"
+    private const val REVIEW_HEADER = "$CONFLICT. OCR alternatives retained for manual review."
+    fun conflictText(passes:List<String>):String {
+        val raw=passes.flatMap { pass ->
+            if(pass.startsWith(REVIEW_HEADER)) reviewPasses(pass) else if(pass.contains(CONFLICT)) emptyList() else listOf(pass)
+        }.map{it.trim()}.filter{it.isNotBlank()}.distinct()
+        val result=REVIEW_HEADER+raw.joinToString(""){PASS+it}
+        // Never infer agreement from a truncated subset of contradictory passes.
+        return if(result.length<=12000)result else "$CONFLICT. OCR alternatives exceed review storage limit."
+    }
+    private fun reviewPasses(text:String):List<String> =
+        if(text.startsWith(REVIEW_HEADER)) text.split(PASS).drop(1).filter{it.isNotBlank()} else emptyList()
+
+    /** The strict selector remains unchanged; only the persisted review representation changes. */
+    fun chooseForCapture(passes:List<String>,at:Long):String =
+        choose(passes,at=at).let{if(it.contains(CONFLICT))conflictText(passes) else it}
+
+    data class ReviewFields(val amount:String="",val merchant:String="",val printedAt:Long?=null,
+                            val writtenAmounts:List<String> = emptyList(),val passes:Int=0)
+    /** Review-only suggestions. Never feed these into ReceiptCapture.evidence or dedup.
+     * Nonempty passes must all agree; missing or conflicting fields are left blank. */
+    fun reviewFields(text:String,at:Long):ReviewFields {
+        val passes=reviewPasses(text)
+        if(passes.isEmpty())return ReviewFields()
+        fun <T> agreement(values:List<T?>):T?=values.distinct().singleOrNull()
+        val amounts=passes.map{ReceiptParser.parse(it).amount.takeIf(String::isNotBlank)}
+        val merchants=passes.map{ReceiptDetails.suggest(it).merchant.takeIf(String::isNotBlank)}
+        val times=passes.map{ReceiptTimes.assess(it,at).let{t->if(t.conflict)null else t.epochMillis}}
+        val written=passes.flatMap{ReceiptWords.declarations(SmsIntelligence.normalize(it))}.filterNotNull().distinct()
+            .map{java.math.BigDecimal.valueOf(it,2).stripTrailingZeros().toPlainString()}
+        return ReviewFields(agreement(amounts).orEmpty(),agreement(merchants).orEmpty(),agreement(times),written,passes.size)
+    }
+
     /** A document is not a collection of payment legs. Never create a single
      * automatic payment by joining multiple independently financial pages or
      * by letting a share caption supply missing proof of amount/settlement. */
@@ -49,7 +84,12 @@ object ReceiptRecognition {
         fun conflict(reason:String)="$CONFLICT. $reason"
         if(pages.any{it.length>12000}||caption.length>2000)return conflict("Document text exceeds the recognition limit.")
         val bounded=pages
-        if(bounded.any{it.contains(CONFLICT)})return conflict("OCR passes disagree about payment details.")
+        if(bounded.any{it.contains(CONFLICT)}) {
+            // Only a single-image review may preserve independent alternatives.
+            // Never pool competing payment evidence across PDF pages or captions.
+            return if(bounded.size==1 && bounded.single().startsWith(REVIEW_HEADER)) bounded.single()
+                else conflict("OCR passes disagree about payment details.")
+        }
         val text=bounded.filter{it.isNotBlank()}.joinToString("\n")
         val withCaption=listOf(text,note).filter{it.isNotBlank()}.distinct().joinToString("\n")
         // Don't discard a later conflict via truncation; incomplete documents
@@ -95,3 +135,4 @@ object ReceiptRecognition {
         else->"Amount and payment status read · check source"
     }
 }
+

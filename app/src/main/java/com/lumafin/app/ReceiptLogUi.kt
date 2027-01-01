@@ -34,7 +34,7 @@ import java.util.Locale
 private fun stamp(epoch:Long)=Instant.ofEpochMilli(epoch).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm:ss"))
 @Composable internal fun ReceiptCaptureMetadata(capture:ReceiptCapture) {
     Text("Shared: ${stamp(capture.capturedAt)}",style=MaterialTheme.typography.bodySmall,color=muted)
-    Text(capture.paymentAt?.let { "Receipt payment time (as printed): ${stamp(it)}" } ?: "Payment time not printed; log time uses capture time.",style=MaterialTheme.typography.bodySmall,color=muted)
+    Text(capture.paymentAt?.let { "Receipt payment time (as printed): ${stamp(it)}" } ?: if(capture.text.contains(ReceiptRecognition.CONFLICT))"Payment time requires verification." else "Payment time not established; log time uses capture time.",style=MaterialTheme.typography.bodySmall,color=muted)
     capture.location?.let { location ->
         Text(String.format(Locale.ENGLISH,"Location when shared: %.5f, %.5f · ±%.0f m",location.latitude,location.longitude,location.accuracyMetres),
             style=MaterialTheme.typography.bodySmall,color=cyan)
@@ -129,7 +129,14 @@ private sealed interface PreviewState {
     val event=linked?.canonical ?: capture.evidence()
     Text(event?.party?.ifBlank { "Shared receipt" } ?: "Shared receipt",style=MaterialTheme.typography.titleLarge)
     val amount=event?.let { java.text.NumberFormat.getCurrencyInstance(Locale("en","IN")).apply { currency=java.util.Currency.getInstance(it.currency) }.format(java.math.BigDecimal.valueOf(it.minor,java.util.Currency.getInstance(it.currency).defaultFractionDigits)) }
-    Text(amount ?: "Amount not detected",style=MaterialTheme.typography.headlineSmall,color=if(linked!=null) lime else warm)
+    val conflict=capture.text.contains(ReceiptRecognition.CONFLICT)
+    val fields=remember(capture.text,capture.capturedAt){ReceiptRecognition.reviewFields(capture.text,capture.capturedAt)}
+    Text(amount ?: if(conflict) "Needs verification" else "Amount not established",style=MaterialTheme.typography.headlineSmall,color=if(linked!=null) lime else warm)
+    if(linked==null&&conflict){
+        if(fields.amount.isNotBlank())Text("OCR amount suggestion: ₹"+fields.amount,color=ivory,style=MaterialTheme.typography.bodyMedium)
+        if(fields.merchant.isNotBlank())Text("Recipient suggestion: "+fields.merchant,color=muted,style=MaterialTheme.typography.bodyMedium)
+        if(fields.writtenAmounts.isNotEmpty())Text("Written amount evidence: "+fields.writtenAmounts.joinToString(" / "){"₹"+it},color=muted,style=MaterialTheme.typography.bodyMedium)
+    }
     FinChip(when { linked!=null->"Logged"; dismissed->"Dismissed"; queued->"Needs review"; capture.ignoredForReview->"Saved · excluded from review"; else->"Saved · missing details" },if(linked!=null) lime else warm)
     event?.let{PaymentSummary(it)}
     if(linked==null&&capture.hasAttachment){
@@ -144,3 +151,4 @@ private sealed interface PreviewState {
     if(retry!=null)OutlinedButton(onClick=retry,modifier=Modifier.fillMaxWidth()){Text("Retry receipt recognition")}
     if(!dismissed) OutlinedButton(onClick=edit,modifier=Modifier.fillMaxWidth()) { Text(if(linked!=null) "Edit log" else "Complete or edit details") }
 }
+

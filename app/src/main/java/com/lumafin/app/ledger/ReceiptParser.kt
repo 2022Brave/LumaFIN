@@ -126,14 +126,21 @@ object ReceiptParser {
         return lines.mapIndexedNotNull { index, line ->
             if (!heading.matches(line)) return@mapIndexedNotNull null
             val next = index + if (lines.getOrNull(index + 1)?.equals("Amount", true) == true) 2 else 1
-            val numeric = lines.getOrNull(next)?.replace(Regex("[✅✔✓]"),"")?.trim() ?: return@mapIndexedNotNull null
-            if (!rupees.matches(lines.getOrNull(next + 1).orEmpty())) return@mapIndexedNotNull null
+            val numberLine = lines.getOrNull(next)?.replace(Regex("[✅✔✓]"),"")?.trim() ?: return@mapIndexedNotNull null
+            // Some narrow Paytm OCR layouts put the INR glyph on its own line.
+            // This is not a repair of a misread digit: require explicit currency
+            // and exact numerical agreement with the adjacent written amount.
+            val wrapped=numberLine.matches(Regex("(?i)₹|INR|Rs\\.?"))
+            val numeric=if(wrapped)numberLine+" "+lines.getOrNull(next+1).orEmpty() else numberLine
+            val writtenIndex=next+if(wrapped)2 else 1
+            if (!rupees.matches(lines.getOrNull(writtenIndex).orEmpty())) return@mapIndexedNotNull null
             val amount = amountPattern.matchEntire(SharedText.asciiDigits(numeric))?.groupValues?.get(1) ?: return@mapIndexedNotNull null
             val normalized=SharedText.normalizedAmount(amount) ?: return@mapIndexedNotNull null
-            val written=ReceiptWords.declarations(lines[next+1]).singleOrNull()
+            val written=ReceiptWords.declarations(lines[writtenIndex]).singleOrNull()
             normalized.takeIf{written!=null&&runCatching{SharedText.minor(it,"INR")}.getOrNull()==written}
         }.distinct()
     }
     fun fingerprint(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
+

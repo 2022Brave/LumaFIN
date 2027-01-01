@@ -210,3 +210,32 @@ No change to production package, signing pipeline, encryption or ledger.
 The physical checklist is extended, not replaced. Preview CI APK identity
 and permission validation, actual co-installation, rendered screenshots,
 large text, TalkBack and 120/144 Hz measurement remain unverified.
+
+
+### Build #76 recording audit — 1 January 2027
+
+Owner-provided isolated-preview recording (~5m35s, Find X10) confirms manual
+entry and category aggregation, salary-period selection and palette switching.
+Two legible receipts required manual recovery; OCR conflict UI discarded text
+and called it unreadable. Narrow dropdowns, keyboard-based date/time inputs,
+repeated date labels and a donut duplicating ranked bars reduced readability.
+No real receipt values or identifiers are retained in repository fixtures.
+
+Next preview changes: sticky conflict marker with bounded independent OCR
+alternatives in existing encrypted receipt text, review-only agreeing fields,
+explicit verification before manual posting, retained original and conservative
+retry. Handle wrapped INR and reference lines without guessing. Use native
+searchable selection sheets, Material date/time controls and ranked category
+bars rather than a decorative duplicate donut. Preserve palette, Logo A,
+exact amounts, existing financial data and preview isolation. No new web
+dependency, permission, schema migration or production release.
+
+Source review complete; actual new UI render, TalkBack, large text, reduced
+motion, keyboard, picker accessibility and capture latency are pending.
+Recording benchmark: 784 frame samples / 15 s, median 6.78 ms, p95 13.16 ms,
+p99 27.52 ms; 639 within 120 Hz budget, 429 within 144 Hz budget. Observed
+display refresh 90–120 Hz, not evidence of sustained 144 Hz presentation.
+Synthetic reference scene showed refraction; glass A/B run was interrupted,
+app-wide backdrop sampling not proven. Next: uninterrupted flat/glass tests,
+FrameMetrics/Perfetto, thermal/battery, physical S24+ and Find X10 validation,
+live SMS/dedup, signed upgrade/restore and paired LumaOS/OBD separately.
