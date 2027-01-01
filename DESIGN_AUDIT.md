@@ -266,3 +266,27 @@ and original evidence. No broadened permissions, data migrations, signing or
 new dependencies. Source review and synthetic tests; CI required. Physical
 A/B sequence, 120/144 Hz presentation, interruption, large font, TalkBack
 and production alert recognition remain pending.
+
+### Preview checkpoint after build #78 — Activity scope and ledger clarity
+Source review: global report period was mutated by opening pending payments;
+receipt browsing showed transaction-date controls with no effect. Separate
+Home and Activity periods, copy dates on an explicit Home-to-Activity action,
+and label the receipt archive as independent of transaction dates. Home recent
+activity uses the selected dates through today, with currency and trip scope;
+unsettled-only history remains visible without being counted as spending.
+
+Use one native flat ledger row across Home and Activity: merchant, time and
+purpose first, exact currency amount, explicit pending/failed exclusion or
+movement classification. At narrow widths, higher font scale or long amounts,
+place the amount below the merchant rather than compressing columns. No press
+scaling of money, no rolling live financial values; crisp disclosure and
+evidence transitions use shared precision timings. Replace the scrolling
+transaction-type chip rail with the existing native single-choice sheet.
+No new theme, logo, dependency, permissions, storage or OTA changes.
+
+Source audit and four synthetic regression scenarios; Android CI and installed
+visual review required. Verify back navigation preserves Home dates, receipt
+search and transaction filters are independent, large font/long INR values
+wrap without clipping, accessible merchant/amount/status/disclosure, reduced
+motion, and frame pacing on both target phones. Rendered screenshot evidence
+and actual glass/device performance are still pending; do not mark UI complete.

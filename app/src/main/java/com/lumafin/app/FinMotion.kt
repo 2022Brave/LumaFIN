@@ -56,12 +56,12 @@ internal object FinMotion {
     fun <T> placement():SpringSpec<T> = spring(dampingRatio=.9f,stiffness=560f)
 }
 
-internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClick:()->Unit):Modifier =
+internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,scaleOnPress:Boolean=true,onClick:()->Unit):Modifier =
     composed {
         val activity=LocalContext.current as? MainActivity
         val interaction=remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
-        val scale by animateFloatAsState(if(pressed && enabled) .965f else 1f,FinMotion.press(),label="Touch response")
+        val scale by animateFloatAsState(if(pressed && enabled && scaleOnPress) .965f else 1f,FinMotion.press(),label="Touch response")
         this.clickable(interactionSource=interaction,indication=LocalIndication.current,enabled=enabled,role=role,onClick={activity?.feedback();onClick()})
             .graphicsLayer { scaleX=scale;scaleY=scale }
     }

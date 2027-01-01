@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,34 +43,52 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
     else -> Glyph.RECEIPT
 }
 
-@Composable internal fun RecentActivity(s: Snapshot, currency: String, trip: String?, range: DateRange?, onAll:()->Unit,onEdit:(Entry)->Unit) {
-    val entries=remember(s,currency,trip,range) {
-        Insights.history(s,"",currency,trip).filter {
-            range==null || Instant.ofEpochMilli(it.canonical.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate() in range
-        }.take(4)
+/** One readable ledger grammar on both screens. Amounts are exact, never scaled
+ * during a gesture; wide values/large accessibility text get the full line. */
+@Composable internal fun LedgerLine(entry:Entry,expanded:Boolean?=null,onClick:()->Unit) {
+    val e=entry.canonical
+    val tint=if(e.status!=Status.SETTLED) warm else if(e.kind.adjustment||e.kind==Kind.INCOME) cyan else ivory
+    val type=if(e.kind.expense) e.category.ifBlank{"Uncategorized"} else e.kind.label
+    val time=Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(if(expanded==null) "d MMM · HH:mm" else "HH:mm"))
+    val status=Insights.ledgerStatus(e)
+    val amount=transactionAmount(e)
+    val fontScale=LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=56.dp).finPress(scaleOnPress=false,onClick=onClick)
+        .semantics { if(expanded!=null) stateDescription=if(expanded) "Expanded" else "Collapsed" }
+        .padding(vertical=8.dp)) {
+        val stack=maxWidth < 340.dp || fontScale >= 1.3f || amount.length>13
+        Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+            FinGlyph(categoryGlyph(e),tint,Modifier.size(24.dp))
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Text(e.party.ifBlank{e.kind.label},fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text("$time · $type",color=muted,style=MaterialTheme.typography.bodySmall)
+                if(stack) {
+                    FinAmount(amount,MaterialTheme.typography.titleMedium,tint)
+                    Text(status,color=if(e.status==Status.SETTLED)muted else warm,style=MaterialTheme.typography.bodySmall)
+                }
+            }
+            if(!stack) Column(Modifier.weight(.95f),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                FinAmount(amount,MaterialTheme.typography.titleMedium.copy(textAlign=androidx.compose.ui.text.style.TextAlign.End),tint)
+                Text(status,color=if(e.status==Status.SETTLED)muted else warm,style=MaterialTheme.typography.bodySmall,
+                    textAlign=androidx.compose.ui.text.style.TextAlign.End)
+            }
+            if(expanded!=null) FinChevron(expanded)
+        }
+    }
+}
+
+@Composable internal fun RecentActivity(s: Snapshot, currency: String, trip: String?, range: DateRange?,today:LocalDate, onAll:()->Unit,onEdit:(Entry)->Unit) {
+    val entries=remember(s,currency,trip,range,today) {
+        Insights.recentHistory(s,currency,trip,range,today).take(4)
     }
     if(entries.isEmpty()) return
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("Recent activity",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
-            TextButton(onClick=onAll) { Text("View all") }
+            TextButton(onClick=onAll) { Text("Open activity") }
         }
         entries.forEachIndexed { index,entry ->
-            val e=entry.canonical
-            val tint=if(e.status!=Status.SETTLED) warm else if(e.kind.expense) lime else cyan
-            Row(Modifier.fillMaxWidth().heightIn(min=57.dp).finPress { onEdit(entry) },
-                horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.size(36.dp),contentAlignment=Alignment.Center) {
-                    FinGlyph(categoryGlyph(e),tint,Modifier.size(21.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(e.party.ifBlank { e.kind.label },fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · HH:mm"))+
-                        " · "+if(e.status==Status.SETTLED) (if(e.kind.expense) e.category else e.kind.label) else e.status.name.lowercase(),
-                        color=muted,style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                }
-                FinAmount(transactionAmount(e),MaterialTheme.typography.titleMedium.copy(textAlign=androidx.compose.ui.text.style.TextAlign.End),if(e.status!=Status.SETTLED)warm else if(e.kind.adjustment || e.kind==Kind.INCOME)cyan else ivory,Modifier.weight(.85f))
-            }
+            LedgerLine(entry,onClick={onEdit(entry)})
             if(index!=entries.lastIndex) HorizontalDivider(color=outline.copy(alpha=.65f))
         }
     }
@@ -148,7 +168,7 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
         Text(if(show) "Hide evidence & edits" else "Evidence & edit history",color=lime,modifier=Modifier.weight(1f))
         FinChevron(show)
     }
-    AnimatedVisibility(show,enter=fadeIn()+expandVertically(tween(260,easing=LumaEase)),exit=fadeOut()+shrinkVertically()) {
+    AnimatedVisibility(show,enter=fadeIn(FinMotion.change())+expandVertically(FinMotion.panel()),exit=fadeOut(FinMotion.exit())+shrinkVertically(FinMotion.exit())) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             entry.evidence.takeLast(20).forEach { e ->
                 Text(e.source.name.lowercase().replace('_',' ').replaceFirstChar { it.uppercase() }+" · "+e.kind.label+" · "+money(e.minor,e.currency)+" · "+e.status.name.lowercase(),

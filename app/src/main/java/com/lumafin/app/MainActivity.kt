@@ -591,9 +591,11 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     var selectedCurrency by remember { mutableStateOf("INR") }
     var selectedTrip by remember { mutableStateOf<String?>(null) }
     var period by remember { mutableStateOf(activity.reportDefault) }
-    LaunchedEffect(activity.reportDefault){period=activity.reportDefault}
     var customRange by remember { mutableStateOf(DateRange(LocalDate.now().minusDays(29),LocalDate.now())) }
-    val activeRange=ReportPeriods.range(period,LocalDate.now(),activity.salaryDay,customRange)
+    var historyPeriod by remember { mutableStateOf(activity.reportDefault) }
+    var historyCustomRange by remember { mutableStateOf(customRange) }
+    LaunchedEffect(activity.reportDefault){period=activity.reportDefault;historyPeriod=activity.reportDefault}
+    val activeRange=ReportPeriods.range(historyPeriod,LocalDate.now(),activity.salaryDay,historyCustomRange)
     var historyQuery by remember { mutableStateOf("") }
     var historyFilter by remember { mutableStateOf(HistoryFilter.ALL) }
     var analyticsTab by remember { mutableStateOf(AnalyticsTab.SUMMARY) }
@@ -770,7 +772,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                             Text("$verifyCount need verification · $sortableEntries to categorize · $pending pending",color=ivory,style=MaterialTheme.typography.bodyMedium)
                                             if(verifyCount>0) Text("Unconfirmed payments stay outside recorded spending.",color=muted,style=MaterialTheme.typography.bodySmall)
                                             if(verifyCount>0||sortableEntries>0) TextButton(onClick = { reviewQueue=if(verifyCount>0)ReviewQueue.VERIFY else ReviewQueue.CATEGORIZE;navigate(Page.REVIEW) },modifier=Modifier.fillMaxWidth()) { Text("Open review") }
-                                            if(pending>0) TextButton(onClick = { recentReceipt=null; period=Period.ALL; navigate(Page.HISTORY); historyQuery = "";historyFilter=HistoryFilter.PENDING },modifier=Modifier.fillMaxWidth()) { Text("View pending payments") }
+                                            if(pending>0) TextButton(onClick = { recentReceipt=null; historyPeriod=Period.ALL; navigate(Page.HISTORY); historyQuery = "";historyFilter=HistoryFilter.PENDING },modifier=Modifier.fillMaxWidth()) { Text("View pending payments") }
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
@@ -780,8 +782,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                         when(widget){
                                             DashboardWidget.METRICS->OverviewTiles(report,selectedCurrency)
                                             DashboardWidget.FINANCE->FinancialBookShortcut(snapshot){financeBills=false;navigate(Page.FINANCE)}
-                                            DashboardWidget.RECENT->RecentActivity(snapshot,selectedCurrency,selectedTrip,report.range?:report.requestedRange,onAll={
-                                                historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null;navigate(Page.HISTORY)
+                                            DashboardWidget.RECENT->RecentActivity(snapshot,selectedCurrency,selectedTrip,ReportPeriods.range(period,day,activity.salaryDay,customRange),day,onAll={
+                                                historyPeriod=period;historyCustomRange=customRange;historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null;navigate(Page.HISTORY)
                                             },onEdit={item->editingEntry=item;correction=null;editingCapture=null;draftText=null;navigate(Page.ADD)})
                                             DashboardWidget.FLOW->MoneyActivityPanel(report,selectedCurrency)
                                             DashboardWidget.BUDGET->DashboardBudgets(snapshot,selectedCurrency,day,RecurringCycle(if(activity.reportDefault==Period.SALARY)activity.salaryDay else null)){analyticsTab=AnalyticsTab.BUDGETS}
@@ -813,8 +815,8 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
 
                 }
                 Page.HISTORY -> {
-                    ReportPeriodControls(period,customRange,activity.salaryDay,{period=it},{customRange=it})
                     HistoryPanel(snapshot, activeRange, historyQuery, { historyQuery = it }, historyFilter,{historyFilter=it},activity, recentReceipt,
+                        periodControls={ReportPeriodControls(historyPeriod,historyCustomRange,activity.salaryDay,{historyPeriod=it},{historyCustomRange=it})},
                         openReview={ reviewQueue=ReviewQueue.VERIFY;navigate(Page.REVIEW) }, setReceiptIgnored={capture,ignored->persist{Ledger.setReceiptIgnored(it,capture.fingerprint,ignored)}}, confirm = { id -> persist { Ledger.confirmPending(it,id) } },
                         undo = { id -> persist { Ledger.undoEdit(it,id) } },
                         edit = { item -> editingEntry=item; correction=null; editingCapture=null; draftText=null; navigate(Page.ADD) },
@@ -1598,7 +1600,7 @@ private fun BudgetPanel(snapshot: Snapshot, currency: String, trip: String?, sav
 }
 
 @Composable
-private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, change: (String) -> Unit, filter:HistoryFilter,changeFilter:(HistoryFilter)->Unit,activity:MainActivity, recentReceipt:String?, openReview:()->Unit, setReceiptIgnored:(ReceiptCapture,Boolean)->Unit, confirm: (String) -> Unit, undo:(String)->Unit, edit:(Entry)->Unit, editReceipt:(ReceiptCapture)->Unit) {
+private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, change: (String) -> Unit, filter:HistoryFilter,changeFilter:(HistoryFilter)->Unit,activity:MainActivity, recentReceipt:String?, periodControls:@Composable ()->Unit, openReview:()->Unit, setReceiptIgnored:(ReceiptCapture,Boolean)->Unit, confirm: (String) -> Unit, undo:(String)->Unit, edit:(Entry)->Unit, editReceipt:(ReceiptCapture)->Unit) {
     var confirming by remember { mutableStateOf<Entry?>(null) }
     var receiptOnly by remember { mutableStateOf(recentReceipt != null) }
     var receiptQuery by remember { mutableStateOf("") }
@@ -1624,15 +1626,15 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
         TextButton(onClick=openReview) { Text("Open sort & review") }
     }
     FinanceSegments(listOf("Transactions","Receipts · ${snapshot.receipts.size}"),if(receiptOnly)1 else 0){receiptOnly=it==1}
+    if(receiptOnly) Text("All saved receipts · independent of transaction dates",color=muted,style=MaterialTheme.typography.bodySmall)
+    else periodControls()
     OutlinedTextField(if(receiptOnly)receiptQuery else query,{text->
         if(receiptOnly){receiptQuery=text.take(120);receiptLimit=20}else change(text.take(120))
     },placeholder={Text(if(receiptOnly)"Search receipts" else "Search transactions")},
         leadingIcon={FinGlyph(Glyph.SEARCH,muted)},trailingIcon={
             if((if(receiptOnly)receiptQuery else query).isNotBlank())IconButton(onClick={if(receiptOnly){receiptQuery="";receiptLimit=20}else change("")},modifier=Modifier.semantics{contentDescription="Clear search"}){Text("×",color=ivory)}
         },shape=RoundedCornerShape(12.dp),singleLine=true,modifier=Modifier.fillMaxWidth())
-    if(!receiptOnly) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-        HistoryFilter.entries.forEach{item->FinPill(item.label,filter==item,{changeFilter(item)})}
-    }
+    if(!receiptOnly) Choice("Transaction type",HistoryFilter.entries,filter,{it.label},changeFilter)
     if (receiptOnly) {
         val captures=remember(snapshot,appliedReceipt){Insights.receiptHistory(snapshot,appliedReceipt)}
         if(captures.isEmpty()) Text("No saved receipts match this search.",color=muted)
@@ -1666,34 +1668,9 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
                 Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMM yyyy")),style=MaterialTheme.typography.labelLarge,color=muted)
             var expanded by remember { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                val tint = if(a.status != Status.SETTLED) warm else if(a.kind.expense) ivory else cyan
-                val glyph = when {
-                    a.kind.adjustment || a.kind == Kind.INCOME -> Glyph.DOWN
-                    !a.kind.expense -> Glyph.TRANSFER
-                    a.category == "Fuel" -> Glyph.FUEL
-                    a.category == "Food" -> Glyph.FOOD
-                    a.category == "Stay" -> Glyph.STAY
-                    a.category == "Shopping" -> Glyph.SHOP
-                    a.category in listOf("Transport","Tolls","Parking") -> Glyph.VEHICLE
-                    else -> Glyph.RECEIPT
-                }
-                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress { expanded=!expanded }.semantics { contentDescription = if(expanded) "Collapse transaction details" else "Expand transaction details" }, verticalAlignment = Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(40.dp),contentAlignment=Alignment.Center) { FinGlyph(glyph,tint) }
-                    Column(Modifier.weight(1f)) {
-                        Text(a.party.ifBlank { a.kind.label }, fontWeight = FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        Text((if(a.kind.expense) a.category else a.kind.label)+" · "+entry.evidence.map{it.source.name.lowercase().replace("_"," ")}.distinct().joinToString(", "), color = muted,style=MaterialTheme.typography.bodySmall,maxLines=2)
-                    }
-                    Column(Modifier.weight(.85f),horizontalAlignment=Alignment.End) {
-                        FinAmount(transactionAmount(a),MaterialTheme.typography.titleMedium.copy(textAlign=androidx.compose.ui.text.style.TextAlign.End),tint)
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            Text(a.status.name.lowercase().replaceFirstChar { it.uppercase() },style=MaterialTheme.typography.labelSmall,color=muted)
-                            FinChevron(expanded)
-                        }
-                    }
-                }
-                AnimatedVisibility(expanded,enter=fadeIn(FinMotion.change())+expandVertically(FinMotion.panel()),exit=fadeOut(FinMotion.exit())+shrinkVertically(FinMotion.panel())) {
+                LedgerLine(entry,expanded=expanded,onClick={expanded=!expanded})
+                AnimatedVisibility(expanded,enter=fadeIn(FinMotion.change())+expandVertically(FinMotion.panel()),exit=fadeOut(FinMotion.exit())+shrinkVertically(FinMotion.exit())) {
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                FinChip(a.status.name.lowercase().replaceFirstChar { it.uppercase() },tint)
                 Text(when { a.status != Status.SETTLED -> "Excluded"; a.kind.expense -> "Expense"; a.kind.adjustment -> "Linked adjustment"; a.kind == Kind.INCOME -> "Income"; else -> "Not spending" } +
                     " · ${entry.evidence.size} record(s) · " + entry.evidence.map { it.source.name.lowercase().replace("_", " ") }.distinct().joinToString(", "), color = muted, style = MaterialTheme.typography.bodySmall)
                 Text(java.time.Instant.ofEpochMilli(a.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm:ss")) +
@@ -1711,6 +1688,7 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
                 }
                 }
                 }
+                HorizontalDivider(color=outline.copy(alpha=.65f))
             }
         }
     }

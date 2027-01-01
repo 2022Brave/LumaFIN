@@ -181,6 +181,27 @@ object Insights {
         }.sortedByDescending{it.capturedAt}
     }
 
+    /** Dashboard activity uses selected dates through today, including non-posted
+     * payment statuses. Unlike reports, all-time activity is not bounded by the
+     * first/last settled payment. Future records remain accessible in Activity. */
+    fun recentHistory(s:Snapshot,currency:String,trip:String?,requested:DateRange?,today:LocalDate,
+                      zone:ZoneId=ZoneId.systemDefault()):List<Entry> =
+        history(s,"",currency,trip).filter {
+            val day=Instant.ofEpochMilli(it.canonical.epochMillis).atZone(zone).toLocalDate()
+            day<=today && (requested==null || day in requested)
+        }
+
+    fun ledgerStatus(e:Evidence):String = when {
+        e.status==Status.PENDING -> "Pending · excluded"
+        e.status==Status.FAILED -> "Failed · excluded"
+        e.status!=Status.SETTLED -> "Unconfirmed · excluded"
+        e.kind.expense -> "Settled expense"
+        e.kind.adjustment -> "Adjustment"
+        e.kind==Kind.INCOME -> "Income"
+        e.kind==Kind.UNKNOWN -> "Unknown purpose"
+        else -> "Not spending"
+    }
+
     /** History includes all statuses and kinds; no data is removed by a filter. */
     fun history(s: Snapshot, query: String, currency: String?, trip: String?): List<Entry> {
         val tokens = query.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotBlank() }
