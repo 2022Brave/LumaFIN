@@ -884,8 +884,24 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     if (conflicts.isEmpty()&&(reviewQueue==ReviewQueue.RECONCILE||missing.isEmpty()&&suspiciousReceipts.isEmpty())) {
                         Text(if(reviewQueue==ReviewQueue.RECONCILE)"No matching conflicts." else "No payments need verification.",style=MaterialTheme.typography.titleMedium)
                     }
-                    conflicts.forEach { r ->
+                    val groups=remember(snapshot,conflicts){Ledger.reviewGroups(snapshot,conflicts)}
+                    var dismissReview by remember { mutableStateOf<Review?>(null) }
+                    groups.forEach { group -> key(group.key) {
                         Panel {
+                            val sharedReference=group.reference!=null && (group.items.size>1||group.items.any{Ledger.requiresConflictVerification(it)})
+                            if(sharedReference){
+                                Text("Shared payment reference",style=MaterialTheme.typography.titleLarge,color=warm)
+                                Text("${group.items.size} unresolved observation(s) · compare with the original bank/app records",style=MaterialTheme.typography.bodySmall,color=muted)
+                                if(group.recorded.isNotEmpty()){
+                                    Text("Already recorded · unchanged",color=muted,style=MaterialTheme.typography.labelLarge)
+                                    group.recorded.forEach{recorded->
+                                        LedgerLine(recorded,onClick={editingEntry=recorded;correction=null;editingCapture=null;draftText=null;navigate(Page.ADD)})
+                                    }
+                                    HorizontalDivider(color=outline)
+                                }
+                            }
+                            group.items.forEachIndexed { index,r -> key(r.id) {
+                            if(index>0)HorizontalDivider(color=outline)
                             Text(r.evidence.party.ifBlank { r.evidence.kind.label },style=MaterialTheme.typography.titleMedium)
                             FinAmount(money(r.evidence.minor,r.evidence.currency),MaterialTheme.typography.headlineMedium)
                             Text("${r.evidence.kind.label} · ${r.evidence.status.name.lowercase(Locale.ROOT).replaceFirstChar{it.titlecase(Locale.ROOT)}}",
@@ -894,7 +910,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                             if(r.evidence.kind.adjustment)Text("Link the original purchase before this return can reduce spending.",color=warm,style=MaterialTheme.typography.bodyMedium)
                             Text(r.reason, color = muted)
                             PaymentSummary(r.evidence)
-                            if(!r.canKeepSeparate && r.reason.contains("reference",true)){
+                            if(!sharedReference && !r.canKeepSeparate && r.reason.contains("reference",true)){
                                 r.candidates.mapNotNull{id->snapshot.entries.find{it.id==id}}.forEach{existing->
                                     val recorded=existing.canonical
                                     HorizontalDivider(color=outline)
@@ -911,15 +927,22 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                             if (r.canKeepSeparate || r.reason.startsWith("Possible card settlement")) {
                                 r.candidates.forEach { id ->
                                     val candidate = snapshot.entries.find { it.id == id }
-                                    if (candidate != null) OutlinedButton(onClick = { persist { Ledger.resolve(it, r.id, targetId = id) } }, modifier = Modifier.fillMaxWidth()) {
+                                    if (candidate != null) OutlinedButton(onClick = { persist { Ledger.resolveExpected(it,r,target=candidate) } }, modifier = Modifier.fillMaxWidth()) {
                                         Text("Link to ${candidate.canonical.kind.label} · ${money(candidate.canonical.minor,candidate.canonical.currency)} · ${Instant.ofEpochMilli(candidate.canonical.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()}")
                                     }
                                 }
-                                if(r.canKeepSeparate)Button(onClick = { persist { Ledger.resolve(it, r.id, keepSeparate = true) } }, modifier = Modifier.fillMaxWidth()) { Text("Separate payment") }
+                                if(r.canKeepSeparate)Button(onClick = { persist { Ledger.resolveExpected(it,r,keepSeparate=true) } }, modifier = Modifier.fillMaxWidth()) { Text("Separate payment") }
                             }
-                            TextButton(onClick = { correction = r; draftText = null; editingEntry = null; editingCapture = null; navigate(Page.ADD) }) { Text("Correct details") }
-                            TextButton(onClick = { persist { Ledger.resolve(it, r.id, dismiss = true) } }) { Text("Dismiss item") }
+                            TextButton(onClick = { correction = r; draftText = null; editingEntry = null; editingCapture = null; navigate(Page.ADD) }) { Text(if(Ledger.requiresConflictVerification(r))"Verify & correct" else "Correct details") }
+                            TextButton(onClick = { dismissReview=r }) { Text("Dismiss item") }
+                            }}
                         }
+                    }}
+                    dismissReview?.let{r->
+                        AlertDialog(onDismissRequest={dismissReview=null},title={Text("Dismiss this observation?")},
+                            text={Text("This source will stay excluded on re-import. Existing transactions and other unresolved observations are unchanged.")},
+                            confirmButton={TextButton(onClick={persist{Ledger.resolveExpected(it,r,dismiss=true)};dismissReview=null}){Text("Dismiss observation")}},
+                            dismissButton={TextButton(onClick={dismissReview=null}){Text("Cancel")}})
                     }
                     }
                 }
@@ -971,19 +994,16 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                 }
                 Page.ADD -> key(draftText, correction?.id, editingEntry?.id) {
                     if (draftText == null && correction == null && editingEntry == null) OutlinedButton(onClick = { activity.chooseReceipt() }, enabled=!receiptUi.busy, modifier = Modifier.fillMaxWidth()) { Text("Import images / PDFs") }
-                    EntryForm(snapshot, draftText, correction, editingEntry, editingCapture) { evidence ->
+                    EntryForm(snapshot, draftText, correction, editingEntry, editingCapture) { evidence, verifiedConflict, expectedRelated ->
                         // Corrections replace the unresolved review only after the new draft is checked and saved.
                         var outcome = Outcome.DUPLICATE
                         val ok = persist { latest ->
-                            val editId = correction?.id
+                            val expected=correction
                             val existing=editingEntry
-                            if(existing != null) Ledger.edit(latest,existing.id,existing.canonical,evidence).also { outcome=it.outcome }
-                            else if (editId != null && latest.reviews.none { it.id == editId })
-                                Result(latest, Outcome.DUPLICATE, "Review already resolved")
-                            else {
-                                val base = if (editId != null) latest.copy(reviews = latest.reviews.filterNot { it.id == editId }) else latest
-                                Ledger.ingest(base, evidence).also { outcome = it.outcome }
-                            }
+                            val result=if(existing != null) Ledger.edit(latest,existing.id,existing.canonical,evidence)
+                            else if(expected!=null)Ledger.correctReview(latest,expected,evidence,verifiedConflict,expectedRelated)
+                            else Ledger.ingest(latest,evidence)
+                            result.also{outcome=it.outcome}
                         }
                         if (ok) { activity.dismissReceiptStatus(); draftText = null; correction = null; editingEntry=null; editingCapture=null;historyQuery="";historyFilter=HistoryFilter.ALL;recentReceipt=null; activity.feedback(true); val destination=if(outcome==Outcome.REVIEW)Page.REVIEW else Page.HISTORY; backStack.removeAll{it==Page.ADD||it==destination}; page=destination }
                     }
@@ -1045,13 +1065,13 @@ internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -
     }
 }
 @Composable
-private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: Review?, editing:Entry?, capture:ReceiptCapture?, submit: (Evidence) -> Unit) {
+private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: Review?, editing:Entry?, capture:ReceiptCapture?, submit: (Evidence,Boolean,List<Review>) -> Unit) {
     val raw = receipt?.text
     val parsed = remember(receipt) {
         raw?.let {
             if(it.contains(ReceiptRecognition.CONFLICT)||it.contains("OCR amount conflict",true)||
                 ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.malformedPaymentAmount(it)||ReceiptParser.competingLabelledAmounts(it)||ReceiptParser.writtenAmountConflict(it)||
-                PaymentReference.candidates(it).size>1) Draft()
+                PaymentReference.candidates(it).size>1||ReceiptDetails.conflictingMerchants(it)) Draft()
             else if (receipt?.fromDocument == true) ReceiptParser.parse(it) else {
             val ranked = ReceiptParser.parse(it)
             val general = SharedText.parse(it)
@@ -1059,7 +1079,11 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
         } }
     }
     val prior = editing?.canonical ?: correction?.evidence
-    val conflict=raw?.contains(ReceiptRecognition.CONFLICT)==true
+    val conflict=raw?.let{it.contains(ReceiptRecognition.CONFLICT)||ReceiptDetails.conflictingMerchants(it)}==true
+    val reviewConflict=correction?.let(Ledger::requiresConflictVerification)==true
+    val expectedRelated=remember(correction?.id){correction?.let{Ledger.relatedReviews(snapshot,it)}.orEmpty()}
+    val staleReview=correction!=null&&(snapshot.reviews.none{it==correction}||Ledger.relatedReviews(snapshot,correction)!=expectedRelated)
+    val verifyConflict=conflict||reviewConflict
     val reviewFields=remember(raw,capture){if(conflict)ReceiptRecognition.reviewFields(raw.orEmpty(),capture?.capturedAt?:System.currentTimeMillis()) else ReceiptRecognition.ReviewFields()}
     val hints = remember(receipt,reviewFields) { if(conflict)ReceiptHints(merchant=reviewFields.merchant) else raw?.let { ReceiptDetails.suggest(it) } ?: ReceiptHints() }
     var amount by remember { mutableStateOf(prior?.let { decimal(it.minor, it.currency) } ?: if(conflict)reviewFields.amount else parsed?.amount.orEmpty()) }
@@ -1075,7 +1099,6 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     var cardSuffix by remember { mutableStateOf(initialPayment.cardSuffix) }
     val initialEpoch=prior?.epochMillis ?: reviewFields.printedAt ?: capture?.paymentAt ?: capture?.capturedAt ?: System.currentTimeMillis()
     var date by remember { mutableStateOf(if(prior!=null||capture!=null)Instant.ofEpochMilli(initialEpoch).atZone(ZoneId.systemDefault()).toLocalDate().toString() else hints.date.ifBlank { LocalDate.now().toString() }) }
-    var conflictConfirmed by remember { mutableStateOf(false) }
     var clock by remember { mutableStateOf(Instant.ofEpochMilli(initialEpoch).atZone(ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm:ss"))) }
     var trip by remember { mutableStateOf(prior?.trip.orEmpty()) }
     var category by remember { mutableStateOf(prior?.category ?: hints.category) }
@@ -1083,6 +1106,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     var volume by remember { mutableStateOf(prior?.fuelPurchasedMillilitres?.let { BigDecimal.valueOf(it, 3).stripTrailingZeros().toPlainString() } ?: hints.fuelLitres) }
     var reference by remember { mutableStateOf(prior?.reference ?: if(conflict)"" else raw?.let(PaymentReference::extract).orEmpty()) }
     var original by remember { mutableStateOf(prior?.originalId) }
+    var conflictConfirmed by remember(amount,currency,kind,status,party,account,paymentApp,paymentMode,cardLabel,cardSuffix,date,clock,trip,category,volume,reference,original) { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     FinSection(if (receipt?.fromDocument == true) "Review receipt" else if (raw != null) "Review payment" else if (prior != null) "Edit transaction" else "New transaction",
         if(raw != null) "Confirm the extracted details before saving." else null,
@@ -1131,10 +1155,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
         if(conflict){
             if(reviewFields.printedAt==null&&capture?.paymentAt==null)
                 Text("Date and time initially show when the receipt was shared. Choose the actual payment time if known.",color=muted,style=MaterialTheme.typography.bodyMedium)
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Checkbox(conflictConfirmed,{conflictConfirmed=it})
-                Text("I checked the original and confirm these payment details and selected date/time.",modifier=Modifier.weight(1f))
-            }
+
         }
         if (kind.expense) Choice("Category", (listOf("Chai","Coffee","Fuel","Tolls","Food","Stay","Shopping","Transport","Subscriptions","Fees","Parking","Personal","Miscellaneous","Groceries","Health","Other") + category).distinct(), category, { it }) { categoryTouched=true;category = it }
         if (kind.expense && category.equals("Fuel", true)) OutlinedTextField(volume, { volume = it.take(14) },
@@ -1179,19 +1200,27 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
         }
         AnimatedVisibility(showAdditional,enter=fadeIn()+expandVertically(FinMotion.panel()),exit=fadeOut()+shrinkVertically(FinMotion.panel())) {
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Choice("Payment mode",PaymentMode.entries,paymentMode,{it.label.ifBlank{"Unknown"}}){paymentMode=it}
-            OutlinedTextField(paymentApp,{paymentApp=it.take(80)},label={Text("Payment app (optional)")},singleLine=true,modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(cardLabel,{cardLabel=it.take(80)},label={Text("Card name (optional)")},supportingText={Text("Issuer or card nickname only. Never enter a full card number.")},singleLine=true,modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(cardSuffix,{if(it.length<=4&&it.all(Char::isDigit))cardSuffix=it},label={Text("Visible card suffix (optional)")},
+            Choice("Payment mode",PaymentMode.entries,paymentMode,{it.label.ifBlank{"Unknown"}}){paymentMode=it;conflictConfirmed=false}
+            OutlinedTextField(paymentApp,{paymentApp=it.take(80);conflictConfirmed=false},label={Text("Payment app (optional)")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(cardLabel,{cardLabel=it.take(80);conflictConfirmed=false},label={Text("Card name (optional)")},supportingText={Text("Issuer or card nickname only. Never enter a full card number.")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(cardSuffix,{if(it.length<=4&&it.all(Char::isDigit)){cardSuffix=it;conflictConfirmed=false}},label={Text("Visible card suffix (optional)")},
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true,modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(account, { account = it }, label = { Text("Account nickname (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(reference, { reference = it }, label = { Text("Verified reference (optional)") }, supportingText = { Text("Use the same namespace and unique ID, e.g. upi:123456789012. Never use card numbers.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(account, { account = it;conflictConfirmed=false }, label = { Text("Account nickname (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(reference, { reference = it;conflictConfirmed=false }, label = { Text("Verified reference (optional)") }, supportingText = { Text("Use the same namespace and unique ID, e.g. upi:123456789012. Never use card numbers.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         }
         if(!showAdditional) Text("Add a verified payment reference to help match duplicate evidence.",color=muted,style=MaterialTheme.typography.bodySmall)
     }
+    if(staleReview)Text("This review changed while open. Go back and reopen it before saving.",color=warm,style=MaterialTheme.typography.bodyMedium)
+    if(verifyConflict){
+        Text(if(reviewConflict)correction!!.reason else "Receipt evidence disagrees; verify the original.",color=warm,style=MaterialTheme.typography.bodyMedium)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Checkbox(conflictConfirmed,{conflictConfirmed=it},enabled=!staleReview)
+            Text("I checked the original payment evidence and confirm these details, status and time.",modifier=Modifier.weight(1f))
+        }
+    }
     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-    FinAction(onClick = {
+    FinAction(enabled=!staleReview&&(!verifyConflict||conflictConfirmed),onClick = {
         if(kind.adjustment && originalOptions.none{it.entry.id==original}){
             error="Choose an original purchase with enough remaining amount."
             return@FinAction
@@ -1202,7 +1231,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
             return@FinAction
         }
         try {
-            require(!conflict||conflictConfirmed) { "Verify the payment details against the original before saving." }
+            require(!verifyConflict||conflictConfirmed) { "Verify the payment details against the original before saving." }
             require(kind != Kind.UNKNOWN) { "Choose the transaction type." }
             require(party.isNotBlank()) { "Enter the merchant or counterparty." }
             require(!kind.adjustment || originalOptions.any{it.entry.id==original}) { "Choose a purchase with enough remaining refundable amount." }
@@ -1221,7 +1250,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
                         else->TimeOrigin.MANUAL
                     }),
                 categoryOrigin=if(kind.expense && (categoryTouched || category!="Other" && (prior==null || prior.category!=category || correction!=null)))CategoryOrigin.USER else prior?.categoryOrigin?:CategoryOrigin.UNSPECIFIED)
-            submit(e)
+            submit(e,conflictConfirmed,expectedRelated)
         } catch (_: Exception) { error = "Check type, amount, currency, merchant, date, reference, original purchase and any fuel quantity." }
     }, modifier = Modifier.fillMaxWidth().heightIn(min=56.dp)) { FinGlyph(Glyph.CHECK,heroInk,Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(if(editing != null) "Save changes" else "Confirm & record") }
 }

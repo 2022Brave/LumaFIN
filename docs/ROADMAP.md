@@ -243,3 +243,15 @@ marker rather than guessing. Same normalized merchant repeats remain valid.
 Five new regression tests plus correction of prior future-refund fixtures.
 No package, crypto, schema, signing, external OCR or permission changes.
 Android CI and physical review required; no scheduled automation/release.
+
+### Build #81 follow-up — safe actionable conflict review
+Build #81 verified green. Group exact-reference review observations, preserve
+independent actions and show already-recorded owners separately. Transactional
+optimistic concurrency guards reject stale source or related evidence when
+correcting and stale review or recorded target when linking/dismissing. Require
+an explicit owner verification for conflict corrections. Confirmation resets
+on edits; no automatic group dismissal. Six synthetic regression scenarios;
+Android CI and installed visual review required. No production release,
+new dependencies, storage format or permission changes. Complete immutable
+review-correction provenance, physical capture/backup/sync, chart and glass
+device validation remain pending. No scheduled automation.

@@ -76,3 +76,15 @@ available for inventory/reconciliation. CSV/PDF observed exports select
 cutoff and zone before the document picker, and exclude future entries.
 This is a date-based view of current canonical data, not an audit-time
 snapshot or a verified bank balance.
+
+## Manual reference review workflow
+Present exact UPI-reference groups; each observation remains an independent
+review, never aggregated into a new financial event. Compare existing recorded
+entries without adding their amounts to unresolved totals. Verify conflicts
+explicitly with the original source; keep other unresolved observations
+quarantined. Validate the expected review and same-reference sibling set
+inside the save transaction; require current review and current recorded
+target for link/dismiss actions. A stale editor must be reopened, not silently
+rebased. No bulk dismiss. This preserves stable source identity and original
+receipt attachments; immutable review-correction provenance beyond the existing
+ledger edit history is pending a dedicated schema-compatible design.

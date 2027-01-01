@@ -302,3 +302,21 @@ surface, theme, motion or dependency. A conflicting explicit merchant label
 now requires review in the existing capture workflow. Screenshot review of
 the export text/long PDF header, physical capture accuracy and hardware
 validation remain pending; CI cannot establish visual quality.
+
+### After build #81 — actionable reconciliation review
+Source review: quarantined alerts previously appeared as separate panels,
+with no overview of related unresolved evidence; an already-recorded owner
+could repeat on each card. Group only exact labelled UPI references into
+one flat section, show any recorded owner once, retain each source's exact
+amount/status/time/metadata and independent correction/dismiss controls.
+No guessed duplicates, no bulk dismiss. Keep original layout tokens,
+existing ledger row and unanimated live financial amounts. Reuse the native
+confirmation dialog and explicit confirmation near the final editor action;
+reset confirmation on field changes. Disable stale editors, require reload
+when evidence changes and reject stale actions transactionally. No automatic
+posting from a conflict. Existing receipt originals and source IDs remain;
+a complete append-only correction history for unresolved observations is a
+separate data-model task (this checkpoint does not claim to implement it).
+Six synthetic tests; no rendered screenshots available in this environment.
+Check large font, TalkBack, original receipt access, source comparison,
+dialog cancellation, editor state and physical animation in preview.

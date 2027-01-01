@@ -56,6 +56,7 @@ data class Evidence(
 data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>, val revisions: List<EditRevision> = emptyList())
 data class EditRevision(val before: Evidence, val after: Evidence, val editedAt: Long, val undo: Boolean = false)
 data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
+data class ReviewGroup(val key:String,val reference:String?,val items:List<Review>,val recorded:List<Entry>)
 data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList(), val activeTrip: ActiveTrip? = null, val categoryBudgets: List<CategoryBudget> = emptyList(), val merchantPreferences: List<MerchantPreference> = emptyList(), val accountObservations: List<AccountObservation> = emptyList(), val billObservations: List<BillObservation> = emptyList(), val unreadPayments: List<UnreadPayment> = emptyList())
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
@@ -605,6 +606,44 @@ object Ledger {
         )
         val updated = entry.copy(canonical = merged, evidence = entry.evidence + e)
         return Result(s.copy(entries = s.entries.map { if (it.id == entry.id) updated else it }), Outcome.ATTACHED, "Linked as supporting evidence; counted once")
+    }
+
+    /** Group exact reference conflicts, never fuzzy similar amounts or merchant names. */
+    fun reviewGroups(s:Snapshot,rows:List<Review>):List<ReviewGroup> =
+        rows.groupBy{r->if(PaymentReference.isUpi(r.evidence.reference))"reference:"+key(r.evidence.reference) else "review:"+r.id}
+            .map{(groupKey,items)->
+                val reference=items.first().evidence.reference.takeIf{PaymentReference.isUpi(it)}
+                val recorded=if(reference==null)emptyList() else referenceOwners(s,items.first().evidence)
+                ReviewGroup(groupKey,reference,items,recorded)
+            }
+
+    fun requiresConflictVerification(r:Review):Boolean =
+        !r.canKeepSeparate && (r.reason.contains("conflict",true)||r.reason.startsWith("Pending alert shares a recorded reference"))
+
+    /** An editor is an optimistic transaction. An inbox rescan may enrich or
+     * quarantine a review while the user is editing it. Never replace that
+     * newer evidence using a stale form or a stale one-tap decision. */
+    private fun requireCurrentReview(s:Snapshot,expected:Review) {
+        require(s.reviews.singleOrNull{it.id==expected.id}==expected){"Review changed; reopen it before continuing."}
+    }
+
+    fun relatedReviews(s:Snapshot,r:Review):List<Review> =
+        if(!PaymentReference.isUpi(r.evidence.reference))emptyList()
+        else s.reviews.filter{it.id!=r.id&&key(it.evidence.reference)==key(r.evidence.reference)}.sortedBy{it.id}
+
+    fun correctReview(s:Snapshot,expected:Review,updated:Evidence,verifiedConflict:Boolean,expectedRelated:List<Review>):Result {
+        requireCurrentReview(s,expected)
+        require(relatedReviews(s,expected)==expectedRelated){"Related payment evidence changed; reopen the review."}
+        require(updated.key==expected.evidence.key){"The original source identity must be retained."}
+        require(updated.kind!=Kind.UNKNOWN&&updated.party.isNotBlank()){"Choose the actual payment type and merchant."}
+        require(!requiresConflictVerification(expected)||verifiedConflict){"Verify the conflicting evidence against the bank before recording."}
+        return ingest(s.copy(reviews=s.reviews.filterNot{it.id==expected.id}),updated)
+    }
+
+    fun resolveExpected(s:Snapshot,expected:Review,target:Entry?=null,keepSeparate:Boolean=false,dismiss:Boolean=false):Result {
+        requireCurrentReview(s,expected)
+        if(target!=null)require(s.entries.singleOrNull{it.id==target.id}==target){"Recorded transaction changed; review it again."}
+        return resolve(s,expected.id,target?.id,keepSeparate,dismiss)
     }
 
     fun resolve(s: Snapshot, reviewId: String, targetId: String? = null, keepSeparate: Boolean = false, dismiss: Boolean = false): Result {
