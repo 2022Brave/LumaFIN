@@ -147,6 +147,18 @@ refresh timing and glass are unvalidated; this is a targeted functional
 UI improvement, not visual signoff or wholesale redesign.
 
 
+## 1 January 2027 — receipt evidence status, v0.28.1 functional candidate
+Source inspection found a generic missing-amount label when different OCR
+passes disagree on status or timestamp. Keep existing native receipt log
+and diagnostic rows. Add concise plain-language evidence quality and a
+time-conflict diagnostics count; avoid numerical confidence, pills or
+decorative effects. Existing encrypted originals stay available for
+manual correction. No new material treatment, animation or layout.
+CI verifies source and synthetic tests; rendered screenshots and actual
+receipt ingestion latency still need verification on both phones. This
+functional correction is independent of draft Silk redesign PR #22.
+
+
 ## 1 January 2027 — Silk ledger and precision emphasis, v0.29 candidate
 
 Verified main e36a0d48, production build #70 succeeded. Source review found
@@ -179,3 +191,8 @@ motion, first-load/period transitions, graph at partial salary cycle,
 and frame timings on S24+ and Find X10. Safe underlay only; no claim of
 foreground/app-wide refraction. This is a draft UI candidate, not a visual
 release signoff.
+
+Integration: v0.28.1 production build #74 and signed publication succeeded.
+The Silk candidate incorporates that exact financial baseline; no visual
+validation has been completed by this merge. versionCode 36 avoids OTA
+collision with the production build's code 35.

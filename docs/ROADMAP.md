@@ -151,6 +151,24 @@ lifecycle, receipt confidence, wider premium UI and motion, app-wide backdrop
 research, physical encrypted upgrade/backup, CarLink and device performance.
 
 
+### v0.28.1 candidate — receipt and printed-time integrity
+Production v0.28 build #70 passed. Silk redesign PR #22 build #71 passed;
+visual/device validation remains pending and its changes are isolated.
+This functional candidate requires independent CI and signed-release
+verification. Compare bounded on-device OCR passes for explicit status,
+purpose, amount, reference, merchant, card/account and timestamp conflicts.
+Do not collapse multiple financial PDF pages or use a share caption to
+supply missing settlement proof or change financial identity. Store the
+encrypted original and a review reason; unresolved conflict markers
+survive automatic retry. Receipt quality describes evidence completeness
+rather than a guessed OCR confidence percentage. SMS/notification time
+conflicts retain a minimal review marker, not a fabricated payment date.
+Absent time still retains source-labelled capture time. No data migration,
+permission, dependency, signing or remote OCR changes. Synthetic tests
+cover these guardrails. Physical receipt layouts, large PDF timing,
+device time zones and upgrade/restore remain pending.
+
+
 ## v0.29 — Silk ledger / precision emphasis candidate
 Baseline v0.28 main e36a0d48, production CI #70 successful. Proposed native
 visual refinement and chart correctness only; keep transaction processing,
@@ -160,3 +178,10 @@ checks must pass. Further priorities: receipt confidence and real Indian
 payment fixtures, complete account/reconciliation journal, physical paired
 LumaOS/OBD tests, upgrade/restore, secure forward-compatible sync, actual
 120/144Hz performance and app-wide backdrop research. No scheduled automation.
+
+### Integration checkpoint — 1 January 2027
+Production v0.28.1 merged at b706a71e; build #74 successful, signed OTA
+publication step successful. Receipt timezone replay fix and stricter
+conflict gate retained in the v0.29 candidate; versionCode advanced to 36.
+Integrated CI and physical design/accessibility/upgrade validation required.
+Do not release the draft UI solely from a green build.

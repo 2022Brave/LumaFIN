@@ -330,6 +330,11 @@ object Ledger {
                 s.reviews.any{it.evidence.source==old.source&&it.evidence.sourceId==old.fingerprint}
             if(alreadyResolved || capture.evidence()==null)
                 return Result(s, Outcome.DUPLICATE, "Receipt already saved")
+            // A previous multi-pass/document conflict is not cleared by
+            // a later OCR attempt. Only a deliberate manual correction can
+            // resolve contradictory original evidence.
+            if(old.text.contains(ReceiptRecognition.CONFLICT))
+                return Result(s,Outcome.REVIEW,"Receipt evidence conflict; verify the original manually")
             // Re-import of the exact encrypted image with newly readable text.
             val freshTime=capture.paymentAt ?: ReceiptTimes.paymentTime(capture.text,old.capturedAt)
             if(old.paymentAt!=null&&freshTime!=null&&old.paymentAt!=freshTime)
