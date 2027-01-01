@@ -102,7 +102,7 @@ internal fun Modifier.finHeroGradient(base:Color,card:Color,accent:Color,seconda
     var focused by remember(currency){mutableStateOf(progress.first().budget.category)}
     val selectedBudget=progress.firstOrNull{it.budget.category==focused}?:progress.first()
     val tint=if(selectedBudget.level>=100)warm else if(selectedBudget.level>=80)cyan else lime
-    val fraction by animateFloatAsState(selectedBudget.ringFraction,FinMotion.chart(),label="Budget ring")
+    val fraction=selectedBudget.ringFraction
     val percent=selectedBudget.fraction*100
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(raised).padding(14.dp),
         verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -137,15 +137,19 @@ internal fun Modifier.finHeroGradient(base:Color,card:Color,accent:Color,seconda
 
 /** Compact, scoped summary. No claim of a live account balance or available cash. */
 @Composable internal fun OverviewTiles(report:InsightReport,currency:String){
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        listOf(Triple("Income recorded",report.totals.income,Glyph.DOWN),Triple("Other movement",report.totals.movement,Glyph.TRANSFER)).forEachIndexed{index,item->
-            val tint=if(index==0)cyan else warm
-            Column(Modifier.weight(1f).padding(horizontal=4.dp,vertical=8.dp),
-                verticalArrangement=Arrangement.spacedBy(7.dp)){
-                FinGlyph(item.third,tint,Modifier.size(20.dp))
-                Text(item.first,color=muted,style=MaterialTheme.typography.labelMedium)
-                FinAmount(money(item.second,currency),MaterialTheme.typography.titleLarge,tint)
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(9.dp)){
+        HorizontalDivider(color=outline)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp)){
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text("Income recorded",color=muted,style=MaterialTheme.typography.bodySmall)
+                FinAmount(money(report.totals.income,currency),MaterialTheme.typography.titleLarge,cyan)
+            }
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text("Other movement",color=muted,style=MaterialTheme.typography.bodySmall)
+                FinAmount(money(report.totals.movement,currency),MaterialTheme.typography.titleLarge)
             }
         }
+        Text("Movement is not spending or an account balance.",style=MaterialTheme.typography.bodySmall,color=muted)
+        HorizontalDivider(color=outline)
     }
 }

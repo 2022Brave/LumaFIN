@@ -145,3 +145,37 @@ dependency, permissions or persisted schema. No actual rendered screenshots
 or hardware available, so layout/large text/TalkBack, sheet transitions,
 refresh timing and glass are unvalidated; this is a targeted functional
 UI improvement, not visual signoff or wholesale redesign.
+
+
+## 1 January 2027 — Silk ledger and precision emphasis, v0.29 candidate
+
+Verified main e36a0d48, production build #70 succeeded. Source review found
+an outlined hero repeating currency treatment, a nested review panel with
+unconditional pending action, card-like recent activity and tradeoff between
+visible amount and merchant at narrow widths. Six-month selected totals
+crossfaded old values; bar/ring/progress geometry animated away from current
+figures; cumulative samples were normalized by extrema and equally spaced
+even for shorter final buckets. Refine existing code, not a replacement app.
+
+Selected direction from owner-supplied Silk/Acid references: preserve Luma
+Lime identity and stored palette names; use near-black green, muted mint,
+warm actionable warning, clear typography, flatter ledger lines, one hero
+and one review action area. Maintain all existing screens and data paths.
+ThinkUI and Animatix were considered through available indexed descriptions;
+Taste Skill, Impeccable, Emil design-engineering and curated reference
+libraries informed the conceptual plan. These are principles, not imported
+web source; no dependency or asset license obligations introduced.
+
+Native implementation uses existing Compose timing and graphics APIs:
+atomic amounts (including monthly inspector), stable financial marks with
+animated tint and chart emphasis, exact Long minor-unit bucket-end model,
+elapsed-day axis and zero anchor. New synthetic tests cover shortened
+buckets, zero, malformed ranges and overflow. No change to ingestion,
+financial ledger, storage, credentials, logo, permissions or signing.
+Visual validation remains pending: no actual installed screenshots,
+emulator render or attached hardware. Check dark palette contrast, large
+font amount wrapping, review destination/status labels, TalkBack, reduced
+motion, first-load/period transitions, graph at partial salary cycle,
+and frame timings on S24+ and Find X10. Safe underlay only; no claim of
+foreground/app-wide refraction. This is a draft UI candidate, not a visual
+release signoff.

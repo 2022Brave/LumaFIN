@@ -693,7 +693,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     val report = remember(snapshot, selectedCurrency, selectedTrip, period, day,activity.salaryDay,customRange) {
                         Insights.report(snapshot, selectedCurrency, selectedTrip, period, day,salaryDay=activity.salaryDay,custom=customRange)
                     }
-                    FinSection("Overview", report.range?.displayRange() ?: if(report.requestedRange!=null) "No elapsed days in selected period" else "All recorded activity")
+                    FinSection("Overview", report.range?.let { "Recorded " + it.displayRange() } ?: if(report.requestedRange!=null) "No elapsed days in selected period" else "All recorded activity")
                     AnalyticsTabs(analyticsTab){analyticsTab=it}
                     if(analyticsTab!=AnalyticsTab.BUDGETS) ReportPeriodControls(period,customRange,activity.salaryDay,{period=it},{customRange=it})
                     if(currencies.size>1 || (analyticsTab!=AnalyticsTab.BUDGETS && trips.isNotEmpty())) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -721,18 +721,17 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                     }
                                     val missingReceipts=unresolvedReceiptCount
                                     if (snapshot.reviews.isNotEmpty() || sortableEntries>0 || missingReceipts>0 || suspiciousReceipts.isNotEmpty() || snapshot.entries.any { it.canonical.status == Status.PENDING }) {
-                                        Panel {
-                                            val pending = snapshot.entries.count { it.canonical.status == Status.PENDING }
-                                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                                                FinGlyph(Glyph.REVIEW,warm); Text("Sort & review", fontWeight = FontWeight.Bold, color = warm, modifier=Modifier.weight(1f))
-                                                FinChip("${snapshot.reviews.size + pending + sortableEntries + missingReceipts+suspiciousReceipts.size}",warm)
+                                        val pending = snapshot.entries.count { it.canonical.status == Status.PENDING }
+                                        val verifyCount = snapshot.reviews.size+missingReceipts+suspiciousReceipts.size
+                                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(androidx.compose.ui.graphics.lerp(surface,warm,.075f)).padding(12.dp),
+                                            verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                                FinGlyph(Glyph.REVIEW,warm); Text("Payments to review",style=MaterialTheme.typography.titleMedium,color=warm)
                                             }
-                                            val sortCount=sortableEntries
-                                            Text("$sortCount ready to sort · ${snapshot.reviews.size+missingReceipts+suspiciousReceipts.size} need verification · $pending pending.", color = muted)
-                                            Row {
-                                                TextButton(onClick = { reviewQueue=ReviewQueue.VERIFY;navigate(Page.REVIEW) }) { Text("Review payments") }
-                                                TextButton(onClick = { recentReceipt=null; period=Period.ALL; navigate(Page.HISTORY); historyQuery = "";historyFilter=HistoryFilter.PENDING }) { Text("Pending") }
-                                            }
+                                            Text("$verifyCount need verification · $sortableEntries to categorize · $pending pending",color=ivory,style=MaterialTheme.typography.bodyMedium)
+                                            if(verifyCount>0) Text("Unconfirmed payments stay outside recorded spending.",color=muted,style=MaterialTheme.typography.bodySmall)
+                                            if(verifyCount>0||sortableEntries>0) TextButton(onClick = { reviewQueue=if(verifyCount>0)ReviewQueue.VERIFY else ReviewQueue.CATEGORIZE;navigate(Page.REVIEW) },modifier=Modifier.fillMaxWidth()) { Text("Open review") }
+                                            if(pending>0) TextButton(onClick = { recentReceipt=null; period=Period.ALL; navigate(Page.HISTORY); historyQuery = "";historyFilter=HistoryFilter.PENDING },modifier=Modifier.fillMaxWidth()) { Text("View pending payments") }
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
@@ -1271,19 +1270,16 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
     var ready by remember(report) { mutableStateOf(false) }
     LaunchedEffect(report) { ready=true }
     val chartReveal=animateFloatAsState(if(ready) 1f else 0f,FinMotion.chart(),label="Hero chart sweep")
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-        .border(1.dp,lime.copy(alpha=.33f),RoundedCornerShape(26.dp))){
-    HeroBackdrop(Modifier.matchParentSize())
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+        .border(1.dp,outline,RoundedCornerShape(20.dp))){
+    HeroBackdrop(Modifier.matchParentSize(),cornerDp=20)
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text("Net spending", color=muted, style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-            FinChip(currency,lime)
-        }
+        Text("Net spending · $currency",color=muted,style=MaterialTheme.typography.titleMedium)
         FinAmount(money(totals.net,currency),MaterialTheme.typography.displayMedium)
         if(trip!=null)Text(trip,color=muted,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
         if (report.trend.isNotEmpty() && report.trend.any{it.minor!=0L}) {
-            val cumulative=remember(report.trend){report.trend.runningFold(0.0){sum,b->sum+b.minor.toDouble()}}
-            PrecisionTrendLine(cumulative,chartReveal,lime,Modifier.fillMaxWidth().height(88.dp)
+            Text("Cumulative spending · bucket-end totals",color=muted,style=MaterialTheme.typography.bodySmall)
+            PrecisionTrendLine(report.trend,chartReveal,lime,Modifier.fillMaxWidth().height(88.dp)
                 .semantics{contentDescription="Cumulative net spending: "+money(totals.net,currency)})
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text(report.trend.first().from.format(dateLabel),color=muted,style=MaterialTheme.typography.labelSmall)
@@ -1319,7 +1315,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
     var ready by remember(report) { mutableStateOf(false) }
     LaunchedEffect(report) { ready=true }
     val chartRevealState=animateFloatAsState(if(ready) 1f else 0f,FinMotion.chart(),label="Chart reveal")
-    val chartReveal by chartRevealState
+
     if (totals.count == 0) {
         Panel {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -1353,10 +1349,9 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
             Row(Modifier.fillMaxWidth().fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.Bottom) {
                 report.trend.forEachIndexed { i, bucket ->
-                    val fraction=animateFloatAsState((if(ready) (bucket.minor.toDouble() / max).toFloat().coerceIn(0f, 1f) else 0f),
-                        animationSpec=FinMotion.chart(i),label="Trend bar")
+                    val fraction=rememberUpdatedState((bucket.minor.toDouble() / max).toFloat().coerceIn(0f,1f))
                     Box(Modifier.weight(1f).fillMaxHeight().finPress(role=androidx.compose.ui.semantics.Role.RadioButton) { selected = i }
-                        .semantics { contentDescription = "${rangeLabel(bucket)}, ${money(bucket.minor, currency)}" },
+                        .semantics { contentDescription = "${rangeLabel(bucket)}, ${money(bucket.minor, currency)}"; this.selected=i==selected },
                         contentAlignment = Alignment.BottomCenter) {
                         val bar=animateColorAsState(if(i==selected) lime else androidx.compose.ui.graphics.lerp(raised,lime,.24f),FinMotion.change(),label="Bar selection")
                         PrecisionBar(fraction,bar,Modifier.fillMaxSize())
@@ -1370,8 +1365,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
             }
             Text("Tap a bar to inspect its value.", color = muted, style = MaterialTheme.typography.bodySmall)
             Text("Cumulative spending", fontWeight = FontWeight.SemiBold)
-            val cumulative=remember(report.trend){report.trend.runningFold(0.0){sum,b->sum+b.minor.toDouble()}}
-            PrecisionTrendLine(cumulative,chartRevealState,cyan,Modifier.fillMaxWidth().height(72.dp)
+            PrecisionTrendLine(report.trend,chartRevealState,cyan,Modifier.fillMaxWidth().height(72.dp)
                 .semantics{contentDescription="Cumulative spending: "+money(totals.net,currency)})
         }
     }
@@ -1393,7 +1387,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
                     categories.forEachIndexed { i, segment ->
                         val sweep = (segment.minor.toDouble() / totals.net * 360).toFloat()
                         val gap = if (categories.size > 1) minOf(3f, sweep * .4f) else 0f
-                        drawArc(chartColors[i % chartColors.size].copy(alpha=if(selectedCategory==null||selectedCategory==segment.label)1f else .26f), angle + gap/2, minOf(sweep-gap,(360f*chartReveal-(angle+90f)).coerceAtLeast(0f)), false,
+                        drawArc(chartColors[i % chartColors.size].copy(alpha=if(selectedCategory==null||selectedCategory==segment.label)1f else .26f), angle + gap/2, (sweep-gap).coerceAtLeast(0f), false,
                             topLeft = Offset(thickness / 2, thickness / 2), size = arcSize, style = Stroke(thickness))
                         angle += sweep
                     }
@@ -1415,8 +1409,7 @@ private fun SpendingDashboard(report: InsightReport, currency: String,snapshot:S
                     Column(Modifier.weight(1f)) { Text(item.label, maxLines=2); Text(percentLabel(item.minor,totals.net),color=muted,style=MaterialTheme.typography.labelMedium) }
                     Text(money(item.minor, currency), fontWeight = FontWeight.Medium)
                 }
-                val fraction by animateFloatAsState(if(ready)(item.minor.toDouble() / totals.net).toFloat().coerceIn(0f, 1f) else 0f,
-                    animationSpec=FinMotion.chart(i), label="Category progress")
+                val fraction=(item.minor.toDouble() / totals.net).toFloat().coerceIn(0f,1f)
                 LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(7.dp),
                     color = chartColors[i % chartColors.size], trackColor = Color(0xFF303B4D))
             }
@@ -1620,7 +1613,7 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
                 Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMM yyyy")),style=MaterialTheme.typography.labelLarge,color=muted)
             var expanded by remember { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                val tint = if(a.status != Status.SETTLED) warm else if(a.kind.expense) lime else cyan
+                val tint = if(a.status != Status.SETTLED) warm else if(a.kind.expense) ivory else cyan
                 val glyph = when {
                     a.kind.adjustment || a.kind == Kind.INCOME -> Glyph.DOWN
                     !a.kind.expense -> Glyph.TRANSFER
@@ -1635,17 +1628,17 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
                     Box(Modifier.size(40.dp),contentAlignment=Alignment.Center) { FinGlyph(glyph,tint) }
                     Column(Modifier.weight(1f)) {
                         Text(a.party.ifBlank { a.kind.label }, fontWeight = FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        Text(if(a.kind.expense) a.category else a.kind.label, color = muted,style=MaterialTheme.typography.bodySmall,maxLines=2)
+                        Text((if(a.kind.expense) a.category else a.kind.label)+" · "+entry.evidence.map{it.source.name.lowercase().replace("_"," ")}.distinct().joinToString(", "), color = muted,style=MaterialTheme.typography.bodySmall,maxLines=2)
                     }
-                    Column(horizontalAlignment=Alignment.End) {
-                        Text(transactionAmount(a), style = MaterialTheme.typography.titleMedium,color=tint)
+                    Column(Modifier.weight(.85f),horizontalAlignment=Alignment.End) {
+                        FinAmount(transactionAmount(a),MaterialTheme.typography.titleMedium.copy(textAlign=androidx.compose.ui.text.style.TextAlign.End),tint)
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             Text(a.status.name.lowercase().replaceFirstChar { it.uppercase() },style=MaterialTheme.typography.labelSmall,color=muted)
                             FinChevron(expanded)
                         }
                     }
                 }
-                AnimatedVisibility(expanded,enter=fadeIn(tween(160))+expandVertically(tween(260,easing=LumaEase)),exit=fadeOut(tween(100))+shrinkVertically(tween(220,easing=LumaEase))) {
+                AnimatedVisibility(expanded,enter=fadeIn(FinMotion.change())+expandVertically(FinMotion.panel()),exit=fadeOut(FinMotion.exit())+shrinkVertically(FinMotion.panel())) {
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 FinChip(a.status.name.lowercase().replaceFirstChar { it.uppercase() },tint)
                 Text(when { a.status != Status.SETTLED -> "Excluded"; a.kind.expense -> "Expense"; a.kind.adjustment -> "Linked adjustment"; a.kind == Kind.INCOME -> "Income"; else -> "Not spending" } +

@@ -4,8 +4,8 @@ Precision Motion v0.25 is the native foundation: FinMotion and PrecisionMotion
 own timing/easing, not unrelated screen-local curves. Retain native predictive
 back with editor discard constraints. Default Luma ease cubic Bézier
 (0.22, 1, 0.36, 1); durations from the actual tokens:
-page enter 285ms, exit 180ms, selection 200ms, chart 440ms, digit preview 255ms,
-stagger max 96ms. Damped placement spring (0.9/560), critically damped settle
+page enter 280ms, exit 180ms, selection 180ms, chart emphasis 360ms, digit preview 255ms,
+stagger max 96ms. Quick feedback 100ms, disclosure 220ms. Damped placement spring (0.9/560), critically damped settle
 (1/500). No gratuitous bounce or delayed financial confirmation.
 
 Animate spatial transitions, chart geometry, disclosure arrows, press feedback,
@@ -22,3 +22,12 @@ modes, no forced constant maximum. Release preference on inactivity, background,
 battery saver or thermal restriction, and disable costly glass in restricted
 conditions. Report frame-clock cadence, render times and display mode separately;
 actual presented-frame rate, jank, battery and thermal measurements need phones.
+
+
+For recorded financial charts, bars, rings and progress indicators, render
+the current fraction immediately. Animate selection tint and a sweep of
+emphasis over an already-visible exact path, not its height, magnitude,
+or prior values. The six-month inspector also replaces the selected amount
+atomically. Chart geometry uses actual elapsed bucket duration and a zero
+baseline. Continue respecting platform reduced motion. These tokens are
+a proposal until validated on actual devices.

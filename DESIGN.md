@@ -3,7 +3,7 @@
 ## Identity
 Financial ledger first, not automotive cockpit. Preserve selected Logo A and
 current ambient palette preferences. Default Luma Lime (#C0FF15) against
-deep charcoal (#0A1014), muted mint secondary, warm warning, ivory text.
+Silk-inspired near-black green (#08110F), muted mint secondary (#7CE0B6), warm warning, ivory text. Keep stored palette names and existing alternative selections unchanged.
 AMOLED/near-black space is a deliberate resting surface, not a canvas for
 unrelated neon gradients. Accent identifies the primary action or selection,
 not the importance of arbitrary cards. Existing ambient colors are choices,
@@ -47,3 +47,16 @@ app; do not advertise app-wide backdrop refraction. Do not capture private
 financial text for shader input. When unsupported, disabled, hot or conserving
 power, use stable opaque surfaces. Preserve contrast (4.5:1 target for normal
 text, 3:1 for large text/meaningful icons), validate on both physical phones.
+
+
+## Silk ledger refinement (v0.29 candidate)
+The home composition is editorial, not a collection of equal tiles. Make
+recorded period and exact net spend the primary reading order; income and
+movement are flat adjacent values. Movement is not account balance or cash
+flow. Recent activity uses unboxed outline icons, aligned exact amounts and
+a visible category/status. Payment attention gets a single warm alert area
+with only relevant actions. Keep the existing Home, Activity, Add, Review,
+Vehicle navigation, settings, and user dashboard layout. Use a 20dp hero
+surface and reserve ambient glass for the hero and navigation only.
+Cumulative charts show actual bucket-end totals on a zero baseline with
+elapsed-day spacing. Distinguish grouped intervals from daily transactions.

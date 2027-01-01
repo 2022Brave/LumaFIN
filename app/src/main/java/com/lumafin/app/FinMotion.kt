@@ -37,9 +37,9 @@ import com.lumafin.app.ledger.ReceiptBatchCounts
 /** One finite, interruptible response per gesture. Compose's frame clock honors
  * the Android animator duration scale (including disabled animations). */
 internal object FinMotion {
-    const val QUICK = 110
+    const val QUICK = 100
     const val CHANGE = PrecisionMotion.SELECTION_MS
-    const val PANEL = 260
+    const val PANEL = 220
     const val CHART = PrecisionMotion.CHART_MS
     fun <T> change(): TweenSpec<T> = tween(CHANGE,easing=LumaEase)
     fun <T> panel(): TweenSpec<T> = tween(PANEL,easing=LumaEase)
@@ -101,7 +101,7 @@ internal fun Modifier.finPress(enabled:Boolean=true,role:Role=Role.Button,onClic
     if(!sampleRolling){
         // Money is a fact, not an animation target. Never leave a previous
         // balance visible or show mixed digits while the ledger has advanced.
-        Text(value,style=style,color=color,maxLines=2,modifier=modifier.clearAndSetSemantics{contentDescription=value})
+        Text(value,style=style,color=color,modifier=modifier.clearAndSetSemantics{contentDescription=value})
         return
     }
     val pattern=amountPattern(value)
@@ -149,8 +149,8 @@ internal fun amountPattern(value:String):String? =
         ?.map{if(it in '0'..'9') '0' else it}?.joinToString("")
 
 @Composable internal fun FinProgress(fraction:Float,tint:Color=lime,modifier:Modifier=Modifier){
-    val animated by animateFloatAsState(fraction.coerceIn(0f,1f),FinMotion.chart(),label="Recorded progress")
-    LinearProgressIndicator(progress={animated},modifier=modifier.fillMaxWidth().height(8.dp),color=tint,trackColor=raised)
+    val recorded = if(fraction.isFinite()) fraction.coerceIn(0f,1f) else 0f
+    LinearProgressIndicator(progress={recorded},modifier=modifier.fillMaxWidth().height(8.dp),color=tint,trackColor=raised)
 }
 
 internal enum class ReceiptPhase { IDLE, READING, SAVING, SAVED, LINKED, DUPLICATE, SORT, REVIEW, ERROR, BATCH_READING, BATCH_DONE }

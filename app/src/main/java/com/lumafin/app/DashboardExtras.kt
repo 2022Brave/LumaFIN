@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,7 +48,7 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
         }.take(4)
     }
     if(entries.isEmpty()) return
-    Panel {
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("Recent activity",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
             TextButton(onClick=onAll) { Text("View all") }
@@ -57,16 +58,16 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
             val tint=if(e.status!=Status.SETTLED) warm else if(e.kind.expense) lime else cyan
             Row(Modifier.fillMaxWidth().heightIn(min=57.dp).finPress { onEdit(entry) },
                 horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.size(39.dp).background(tint.copy(alpha=.13f),RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center) {
+                Box(Modifier.size(36.dp),contentAlignment=Alignment.Center) {
                     FinGlyph(categoryGlyph(e),tint,Modifier.size(21.dp))
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(e.party.ifBlank { e.kind.label },fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(e.party.ifBlank { e.kind.label },fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                     Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · HH:mm"))+
                         " · "+if(e.status==Status.SETTLED) (if(e.kind.expense) e.category else e.kind.label) else e.status.name.lowercase(),
                         color=muted,style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
                 }
-                Text(transactionAmount(e),color=if(e.kind.adjustment || e.kind==Kind.INCOME) cyan else ivory,style=MaterialTheme.typography.titleMedium)
+                FinAmount(transactionAmount(e),MaterialTheme.typography.titleMedium.copy(textAlign=androidx.compose.ui.text.style.TextAlign.End),if(e.status!=Status.SETTLED)warm else if(e.kind.adjustment || e.kind==Kind.INCOME)cyan else ivory,Modifier.weight(.85f))
             }
             if(index!=entries.lastIndex) HorizontalDivider(color=outline.copy(alpha=.65f))
         }
@@ -79,21 +80,16 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
     if(months.all { it.count==0 }) return
     val max=months.maxOf { it.net }.coerceAtLeast(1L)
     var selected by remember(months) { mutableIntStateOf(months.lastIndex) }
-    var entered by remember(months) { mutableStateOf(false) }
-    LaunchedEffect(months) { entered=true }
     Panel {
         Text("Six-month trend",style=MaterialTheme.typography.titleLarge)
         val current=months[selected]
-        AnimatedContent(targetState=money(current.net,currency),transitionSpec={fadeIn(tween(180)) togetherWith fadeOut(tween(100))},label="Month amount") {
-            Text(it,color=lime,style=MaterialTheme.typography.headlineMedium)
-        }
+        FinAmount(money(current.net,currency),MaterialTheme.typography.headlineMedium,lime)
         Text(current.month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))+if(selected==months.lastIndex) " · month to date" else "",color=muted)
         Row(Modifier.fillMaxWidth().height(126.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             months.forEachIndexed { i,m ->
-                val fraction=animateFloatAsState(if(entered) (m.net.toDouble()/max).toFloat().coerceIn(0f,1f) else 0f,
-                    FinMotion.chart(i),label="Monthly bar")
+                val fraction=rememberUpdatedState((m.net.toDouble()/max).toFloat().coerceIn(0f,1f))
                 val tint=androidx.compose.animation.animateColorAsState(if(i==selected) lime else raised,FinMotion.change(),label="Month selection")
-                Column(Modifier.weight(1f).fillMaxHeight().clickable { selected=i }.semantics { contentDescription=m.month.toString()+": "+money(m.net,currency) },
+                Column(Modifier.weight(1f).fillMaxHeight().clickable { selected=i }.semantics { contentDescription=m.month.toString()+": "+money(m.net,currency); this.selected=i==selected },
                     horizontalAlignment=Alignment.CenterHorizontally) {
                     Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.BottomCenter) {
                         PrecisionBar(fraction,tint,Modifier.fillMaxWidth(.68f).fillMaxHeight())

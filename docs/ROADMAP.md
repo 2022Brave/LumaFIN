@@ -149,3 +149,14 @@ for pending lifecycle, conflict ordering, refunds and transfers. Remaining:
 original/refund dual-reference metadata, account journal, robust refund
 lifecycle, receipt confidence, wider premium UI and motion, app-wide backdrop
 research, physical encrypted upgrade/backup, CarLink and device performance.
+
+
+## v0.29 — Silk ledger / precision emphasis candidate
+Baseline v0.28 main e36a0d48, production CI #70 successful. Proposed native
+visual refinement and chart correctness only; keep transaction processing,
+security, OTA and vehicle implementation intact. UI source review and
+synthetic chart regression tests; CI and physical screenshot/interaction
+checks must pass. Further priorities: receipt confidence and real Indian
+payment fixtures, complete account/reconciliation journal, physical paired
+LumaOS/OBD tests, upgrade/restore, secure forward-compatible sync, actual
+120/144Hz performance and app-wide backdrop research. No scheduled automation.
