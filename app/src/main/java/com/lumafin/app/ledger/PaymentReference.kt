@@ -5,7 +5,7 @@ package com.lumafin.app.ledger
 object PaymentReference {
     // Accept common explicit UPI labels, including a single OCR line break.
     // Do not extract a prefix of a longer/composite identifier.
-    private val label = Regex("""(?i)\b(?:UPI[ \t]+(?:(?:transaction|txn)[ \t]+(?:id|number|no\.?)|ref(?:erence)?\.?(?:[ \t]+(?:id|number|no\.?))?|RRN|UTR)|RRN|UTR)\.?[ \t]*[:#=]?[ \t]*(?:\r?\n[ \t]*)?([0-9]{12})(?![0-9A-Za-z]|[.,/\-][0-9])""")
+    private val label = Regex("""(?i)\b(?:UPI[ \t]+(?:(?:transaction|txn)[ \t]+(?:id|number|no\.?|ref(?:erence)?\.?(?:[ \t]+(?:id|number|no\.?))?)|ref(?:erence)?\.?(?:[ \t]+(?:id|number|no\.?))?|RRN|UTR)|RRN|UTR)\.?[ \t]*[:#=]?[ \t]*(?:\r?\n[ \t]*)?([0-9]{12})(?![0-9A-Za-z]|[.,/\-][0-9])""")
     private val upi = Regex("""(?i)\bUPI\b""")
     internal fun candidates(text:String):List<String> {
         val normalized=SmsIntelligence.normalize(text)

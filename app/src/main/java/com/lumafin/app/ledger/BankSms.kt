@@ -2,7 +2,7 @@ package com.lumafin.app.ledger
 
 import java.util.Locale
 
-enum class AlertReason { UNAPPROVED, INVALID, SENSITIVE, NOTICE, NO_ACTION, AMOUNT_UNCLEAR, REFERENCE_CONFLICT, TIME_CONFLICT, SUSPICIOUS, RECOGNIZED }
+enum class AlertReason { UNAPPROVED, INVALID, SENSITIVE, NOTICE, NO_ACTION, AMOUNT_UNCLEAR, REFERENCE_CONFLICT, IDENTITY_CONFLICT, TIME_CONFLICT, SUSPICIOUS, RECOGNIZED }
 data class AlertAssessment(val reason:AlertReason,val evidence:Evidence?=null)
 
 /** Untrusted bank alert, converted to a review candidate, never an authorization. */
@@ -50,6 +50,10 @@ object BankSms {
         if(PaymentReference.candidates(body).size>1)return AlertAssessment(AlertReason.REFERENCE_CONFLICT)
         val draft = SharedText.parse(primary)
         if (draft.amount.isBlank()) return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
+        // Ambiguous masked identifiers must not disappear into an otherwise
+        // classifiable purchase. Own-account transfers can name both legs.
+        if(PaymentDetails.conflictingCards(primary)||(draft.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(primary)))
+            return AlertAssessment(AlertReason.IDENTITY_CONFLICT)
         val lower = primary.lowercase(Locale.ROOT)
         val metadata=PaymentDetails.parse(primary,TimeOrigin.SMS)
         val explicitCardPurchase=metadata.cardSuffix.isNotBlank() && Regex("""(?i)\bcard[^.\n]{0,35}\b(?:used|charged|spent)\b""").containsMatchIn(primary) &&
@@ -90,8 +94,9 @@ object BankSms {
         // suffix. Amount parsing stays restricted to primary; metadata/reference uses full text.
         val timeEvidence=ReceiptTimes.assess(body,receivedAt)
         if(timeEvidence.conflict)return AlertAssessment(AlertReason.TIME_CONFLICT)
-        val inlineTime=if(!Regex("""(?i)\b(?:payment|transaction) (?:date|time)|\bpaid (?:on|at)\b""").containsMatchIn(body))ReceiptTimes.bankAlertAssessment(primary,receivedAt) else PaymentTimeAssessment()
-        if(inlineTime.conflict)return AlertAssessment(AlertReason.TIME_CONFLICT)
+        val inlineTime=ReceiptTimes.bankAlertAssessment(primary,receivedAt)
+        if(inlineTime.conflict || timeEvidence.epochMillis!=null&&inlineTime.epochMillis!=null&&kotlin.math.abs(timeEvidence.epochMillis-inlineTime.epochMillis)>60_000L)
+            return AlertAssessment(AlertReason.TIME_CONFLICT)
         val printed=timeEvidence.epochMillis ?: inlineTime.epochMillis
         val payment=metadata.copy(timeOrigin=if(printed!=null)TimeOrigin.PAYMENT else TimeOrigin.SMS)
         return AlertAssessment(AlertReason.RECOGNIZED,Evidence(Source.SMS, sourceId, type, minor, draft.currency,

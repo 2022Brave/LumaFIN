@@ -102,7 +102,7 @@ object SmsIntelligence {
         val text=normalize(body)
         val issuer=BankSms.senderIdentity(sender)
         if(!issuer.any(Char::isLetter)||Regex("\\d{6,}").containsMatchIn(issuer))return SmsSignals()
-        val unresolved=if(assessment.reason in setOf(AlertReason.AMOUNT_UNCLEAR,AlertReason.REFERENCE_CONFLICT,AlertReason.TIME_CONFLICT)) UnreadPayment(sourceId,issuer,receivedAt) else null
+        val unresolved=if(assessment.reason in setOf(AlertReason.AMOUNT_UNCLEAR,AlertReason.REFERENCE_CONFLICT,AlertReason.IDENTITY_CONFLICT,AlertReason.TIME_CONFLICT)) UnreadPayment(sourceId,issuer,receivedAt) else null
         if(SharedText.hasForeignCurrency(text)||!marker.containsMatchIn(text))return SmsSignals(unresolved=unresolved)
         if(suspicious(text))return SmsSignals()
         val meta=PaymentDetails.parse(text,TimeOrigin.SMS)

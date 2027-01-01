@@ -26,6 +26,8 @@ object ReceiptRecognition {
         val claimsSettlement=drafts.any{it.status==Status.SETTLED}||normalized.any(ReceiptParser::settlementHeading)
         val claimsUnsettled=normalized.any(SharedText::blocksSettlement)
         val purposes=drafts.map{it.kind}.filter{it!=Kind.UNKNOWN}.distinct()
+        if(normalized.zip(drafts).any{(text,draft)->PaymentDetails.conflictingCards(text)||
+                draft.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(text)})return CONFLICT
         if(claimsSettlement&&claimsUnsettled||purposes.size>1 ||
             (amounts.isNotEmpty()&&normalized.any(SharedText::hasForeignCurrency)))return CONFLICT
         val merchants=combined.map{MerchantLearning.merchantKey(ReceiptDetails.suggest(it).merchant)}.filter{it.isNotBlank()}.distinct()

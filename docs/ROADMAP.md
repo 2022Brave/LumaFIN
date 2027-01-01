@@ -204,3 +204,12 @@ and less repetitive period labeling. CI required; no production merge until
 reviewed. Pending physical validation: receipt layouts, screen-reader, font
 scale, glass A/B run, actual frame presentation and device energy/thermals.
 Full account journal, live SMS and physical OBD remain separate pending work.
+
+### Build #77 follow-up — 1 January 2027
+Build #77 passed. Next candidate strengthens within-alert identity/time
+conflicts and same-reference printed settlement time reconciliation, with
+synthetic regression fixtures; add dedicated synthetic same-window,
+automatically sequenced flat/glass validation, stricter comparison coverage
+and actual version reporting. Physical receipt review from #77, A/B
+measurement, real SMS formats and device performance still pending.
+No production merge/release or scheduled automation.

@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
         private set
     internal lateinit var frameBenchmark:FrameBenchmark
         private set
+    internal var glassLabOpen by mutableStateOf(false)
     internal lateinit var refresh:RefreshControl
         private set
     internal var glassEnabled by mutableStateOf(true)
@@ -461,7 +462,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); acceptIntent(intent) }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); setIntent(intent)
+        if(glassLabOpen){frameBenchmark.stop(false);glassLabOpen=false}
+        acceptIntent(intent)
+    }
     private fun acceptIntent(intent: Intent) {
         if(visualPreview)return
         if(intent.action==com.lumafin.app.notifications.SortReminders.OPEN_FINANCE){openFinanceRequest=true;return}
@@ -551,7 +556,12 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             if(predictiveOwner==owner){predictiveProgress.floatValue=0f;predictiveOwner=null}
         }
     }
-    PredictiveBackHandler(enabled=page!=Page.HOME && !discardEditor){events->
+    PredictiveBackHandler(enabled=(page!=Page.HOME||activity.glassLabOpen) && !discardEditor){events->
+        if(activity.glassLabOpen){
+            try{events.collect{};activity.frameBenchmark.stop(false);activity.glassLabOpen=false}
+            catch(cancelled:CancellationException){throw cancelled}
+            return@PredictiveBackHandler
+        }
         rebound?.cancel()
         predictiveOwner=page
         try{
@@ -623,6 +633,12 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     val sortableEntries=remember(snapshot,suspiciousIds){snapshot.entries.count{Ledger.needsSorting(it.canonical)&&it.id !in suspiciousIds}}
     var reviewQueue by remember{mutableStateOf(ReviewQueue.VERIFY)}
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // Keep navigation state above the lab branch, but remove the financial
+    // surfaces while measuring. This is still the activity's measured window.
+    if(activity.glassLabOpen){
+        GlassValidationScreen(activity)
+        return
+    }
     val scene=checkNotNull(LocalAmbientScene.current)
     Box(Modifier.fillMaxSize()){
     SceneBackdrop(scene,Modifier.matchParentSize())

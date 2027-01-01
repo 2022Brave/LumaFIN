@@ -64,6 +64,12 @@ data class Totals(val gross: Long, val adjustments: Long, val income: Long, val 
     val net: Long get() = gross - adjustments
 }
 private fun key(s: String) = s.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+// Minute-resolution bank alerts and second-resolution receipts can legitimately
+// differ by seconds. A larger discrepancy between independently printed
+// SETTLED times needs review; capture/notification times are not payment times.
+private fun printedTimeConflict(a:Evidence,b:Evidence):Boolean =
+    a.status==Status.SETTLED&&b.status==Status.SETTLED&&a.payment.timeOrigin==TimeOrigin.PAYMENT&&
+        b.payment.timeOrigin==TimeOrigin.PAYMENT&&abs(a.epochMillis-b.epochMillis)>60_000L
 private fun compatible(a: Evidence, b: Evidence): Boolean {
     if (a.kind != b.kind || a.minor != b.minor || a.currency != b.currency || a.originalId != b.originalId) return false
     // Never collapse two distinct explicit UPI references, even after an
@@ -71,7 +77,7 @@ private fun compatible(a: Evidence, b: Evidence): Boolean {
     if(PaymentReference.isUpi(a.reference)&&PaymentReference.isUpi(b.reference)&&
         !a.reference.equals(b.reference,true))return false
     if(PaymentReference.isUpi(a.reference)&&a.reference.equals(b.reference,true)&&
-        abs(a.epochMillis-b.epochMillis)>7*86_400_000L)return false
+        (abs(a.epochMillis-b.epochMillis)>7*86_400_000L||printedTimeConflict(a,b)))return false
     if (a.fuelPurchasedMillilitres != null && b.fuelPurchasedMillilitres != null &&
         a.fuelPurchasedMillilitres != b.fuelPurchasedMillilitres) return false
     // Opposite legs of an explicitly classified transfer may display different accounts.
@@ -136,7 +142,7 @@ object Ledger {
 
     private fun contradictory(a:Evidence,b:Evidence):Boolean {
         if(!sameReference(a,b))return false
-        if(a.minor!=b.minor || a.currency!=b.currency ||
+        if(a.minor!=b.minor || a.currency!=b.currency || printedTimeConflict(a,b) ||
             (a.kind!=Kind.UNKNOWN && b.kind!=Kind.UNKNOWN && a.kind!=b.kind) ||
             (a.status==Status.FAILED && b.status==Status.SETTLED) ||
             (b.status==Status.FAILED && a.status==Status.SETTLED))return true

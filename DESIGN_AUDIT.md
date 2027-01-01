@@ -239,3 +239,30 @@ Synthetic reference scene showed refraction; glass A/B run was interrupted,
 app-wide backdrop sampling not proven. Next: uninterrupted flat/glass tests,
 FrameMetrics/Perfetto, thermal/battery, physical S24+ and Find X10 validation,
 live SMS/dedup, signed upgrade/restore and paired LumaOS/OBD separately.
+
+### Build #77 passed — dedicated rendering test and alert integrity
+
+Build #77 (f3a40dcc) passed; no new physical recording was available for its
+changed UI. The earlier #76 recording established that the Settings-contained
+glass scene was easy to scroll out of view and the run was interrupted.
+Move only the diagnostics to a dedicated, same-activity-window screen. Avoid
+dialog windows (FrameMetrics would measure a different window), avoid nested
+financial cards and use a single primary comparison control, stable synthetic
+scene, brief accurate status and explicit cancellation. Keep the manual
+scroll/navigation benchmark. Automatically run flat, then glass, each with
+the same two-second unmeasured warmup and selected 15/45-second measurement.
+Cancel on background, leaving, scene visibility/size change or unavailable
+shader; retain completed results; no background restart. Compare only matched
+conditions with adequate frame coverage and actual elapsed time; distinguish
+frame-clock cadence, window metrics and refresh modes. Copy reports include
+the actual installed version, never transaction content. Not app-wide
+backdrop validation; use the original synthetic refraction fixture.
+
+P0: explicit extended UPI reference labels, incompatible masked identity
+review, compare inline and labelled payment times, and block same-reference
+settled times differing by more than 60 seconds. Preserve pending-to-settled
+and received-time distinctions, own-account transfers, prior confirmed totals
+and original evidence. No broadened permissions, data migrations, signing or
+new dependencies. Source review and synthetic tests; CI required. Physical
+A/B sequence, 120/144 Hz presentation, interruption, large font, TalkBack
+and production alert recognition remain pending.
