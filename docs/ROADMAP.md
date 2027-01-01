@@ -272,3 +272,17 @@ interrupted restore and cross-device restore tests remain pending. Existing
 encrypted receipts may survive a failed metadata commit as unreferenced
 originals; do not delete originals automatically, and allow validated reuse
 on retry. No UI changes, production release or scheduled automation.
+
+### Build #83 follow-up — review decision provenance
+Build #83 verified green. Preserve explicit manual correction, quick sorting,
+link, separate and dismiss decisions in the encrypted snapshot, including
+previous parsed observation, submitted data, reason, candidates, action,
+outcome, verification and decision timestamp. Never feed historic evidence
+back into matcher or reports. Requeued decisions remain traceable; rejected
+and stale actions add no history. Portable backup validation checks duplicate
+decision IDs and overlap with active reviews. Existing version-1 archives
+decode without the optional history field; avoid downgrade to older readers.
+Seven synthetic tests added; Android CI and physical upgrade/backup validation
+pending. User-visible audit-history browsing and full automated rescan
+provenance remain separate priorities. No changes to UI, encryption/AAD,
+signed OTA configuration, production or automation.

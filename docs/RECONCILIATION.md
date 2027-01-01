@@ -99,3 +99,18 @@ coercion. Preserve the archive format and installed ledger compatibility;
 an inconsistent archive is rejected, not silently repaired. Restoration
 still requires an empty ledger. An authenticated receipt must also match
 its SHA-256 content identity before it can be reused.
+
+## Explicit review decisions (build #83 follow-up)
+Manual correction, quick category sorting, linking, separate posting and
+dismissal append a review decision to the encrypted snapshot. Preserve the
+previous review (including original parsed evidence, candidate IDs and reason),
+submitted evidence where applicable, selected link target, explicit conflict
+verification, initial resulting outcome and local decision time. A correction
+that returns to review keeps its prior observation; failed/stale decisions
+do not create history. History is not live evidence and is never a reference
+alias, posting, budget amount, or source deduplication input. Existing archives
+without history decode to an empty list; current archives retain the optional
+field. This is append-only at the decision path, not a tamper-proof external
+audit trail. Automated rescans and auto-linked observations are not a full
+audit history; earlier overwritten observations cannot be reconstructed.
+Do not downgrade to old readers that would discard the new field.

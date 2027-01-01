@@ -56,8 +56,24 @@ data class Evidence(
 data class Entry(val id: String, val canonical: Evidence, val evidence: List<Evidence>, val revisions: List<EditRevision> = emptyList())
 data class EditRevision(val before: Evidence, val after: Evidence, val editedAt: Long, val undo: Boolean = false)
 data class Review(val id: String, val evidence: Evidence, val candidates: List<String>, val reason: String, val canKeepSeparate: Boolean)
+enum class ReviewAction { CORRECT, SORT, LINK, KEEP_SEPARATE, DISMISS }
+/** Historical observations are intentionally not live evidence: a corrected
+ * reference must not become a matching alias for another transaction. */
+data class ReviewDecision(
+    val original:Review, val action:ReviewAction, val submitted:Evidence?,
+    val targetId:String?, val verifiedConflict:Boolean, val outcome:Outcome,
+    val decidedAt:Long
+) {
+    init {
+        require(original.id.isNotBlank()&&decidedAt>=0)
+        require((action in setOf(ReviewAction.CORRECT,ReviewAction.SORT))==(submitted!=null))
+        require(submitted==null||submitted.key==original.evidence.key)
+        require((action==ReviewAction.LINK)==(targetId!=null)&&targetId?.isNotBlank()!=false)
+        require(!verifiedConflict||action==ReviewAction.CORRECT)
+    }
+}
 data class ReviewGroup(val key:String,val reference:String?,val items:List<Review>,val recorded:List<Entry>)
-data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList(), val activeTrip: ActiveTrip? = null, val categoryBudgets: List<CategoryBudget> = emptyList(), val merchantPreferences: List<MerchantPreference> = emptyList(), val accountObservations: List<AccountObservation> = emptyList(), val billObservations: List<BillObservation> = emptyList(), val unreadPayments: List<UnreadPayment> = emptyList())
+data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList(), val activeTrip: ActiveTrip? = null, val categoryBudgets: List<CategoryBudget> = emptyList(), val merchantPreferences: List<MerchantPreference> = emptyList(), val accountObservations: List<AccountObservation> = emptyList(), val billObservations: List<BillObservation> = emptyList(), val unreadPayments: List<UnreadPayment> = emptyList(), val reviewHistory:List<ReviewDecision> = emptyList())
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
 data class AdjustmentPurchase(val entry:Entry,val remainingMinor:Long)
@@ -299,7 +315,7 @@ object Ledger {
         val resolved=reconciled.entries.any{entry->entry.evidence.any{it.key==original.key}}
         val remembered=if(rememberMerchant&&resolved&&MerchantLearning.learnable(original.party)&&category in quickCategories)
             MerchantLearning.setPreference(reconciled,original.party,original.currency,category).snapshot else reconciled
-        return next.copy(snapshot=remembered)
+        return recordReviewDecision(s,r,next.copy(snapshot=remembered),ReviewAction.SORT,submitted=e)
     }
     val quickCategories=listOf("Chai","Coffee","Parking","Food","Fuel","Transport","Shopping","Personal","Miscellaneous","Groceries","Health","Tolls","Stay","Subscriptions","Fees")
     fun sortEntry(s:Snapshot,entryId:String,category:String,rememberMerchant:Boolean=false):Result {
@@ -637,7 +653,21 @@ object Ledger {
         require(updated.key==expected.evidence.key){"The original source identity must be retained."}
         require(updated.kind!=Kind.UNKNOWN&&updated.party.isNotBlank()){"Choose the actual payment type and merchant."}
         require(!requiresConflictVerification(expected)||verifiedConflict){"Verify the conflicting evidence against the bank before recording."}
-        return ingest(s.copy(reviews=s.reviews.filterNot{it.id==expected.id}),updated)
+        val result=ingest(s.copy(reviews=s.reviews.filterNot{it.id==expected.id}),updated)
+        return recordReviewDecision(s,expected,result,ReviewAction.CORRECT,submitted=updated,verifiedConflict=verifiedConflict)
+    }
+
+    /** Record a completed decision or a corrected observation sent back to
+     * review, not a rejected/no-op attempt. Retain the exact previous review
+     * including candidate IDs and reason. The audit never participates in
+     * financial matching, aggregation or source ownership. */
+    private fun recordReviewDecision(before:Snapshot,original:Review,result:Result,action:ReviewAction,
+                                     submitted:Evidence?=null,targetId:String?=null,verifiedConflict:Boolean=false):Result {
+        if(result.snapshot==before||result.snapshot.reviews.any{it.id==original.id})return result
+        require(result.snapshot.reviewHistory==before.reviewHistory){"Review history changed unexpectedly"}
+        require(before.reviewHistory.none{it.original.id==original.id}){"Review decision already recorded"}
+        val decision=ReviewDecision(original,action,submitted,targetId,verifiedConflict,result.outcome,System.currentTimeMillis())
+        return result.copy(snapshot=result.snapshot.copy(reviewHistory=before.reviewHistory+decision))
     }
 
     fun resolveExpected(s:Snapshot,expected:Review,target:Entry?=null,keepSeparate:Boolean=false,dismiss:Boolean=false):Result {
@@ -649,16 +679,19 @@ object Ledger {
     fun resolve(s: Snapshot, reviewId: String, targetId: String? = null, keepSeparate: Boolean = false, dismiss: Boolean = false): Result {
         val r = s.reviews.find { it.id == reviewId } ?: return Result(s, Outcome.DUPLICATE, "Review already resolved")
         val base = s.copy(reviews = s.reviews.filterNot { it.id == reviewId })
-        if (dismiss) return Result(base.copy(dismissed = base.dismissed + r.evidence), Outcome.DISMISSED, "Dismissed; excluded from totals")
+        require(listOf(dismiss,keepSeparate,targetId!=null).count{it}<=1){"Choose one review action"}
+        if (dismiss) return recordReviewDecision(s,r,Result(base.copy(dismissed = base.dismissed + r.evidence), Outcome.DISMISSED, "Dismissed; excluded from totals"),ReviewAction.DISMISS)
         if(!r.canKeepSeparate && r.reason.startsWith("Possible card settlement") && r.evidence.kind==Kind.UNKNOWN && targetId!=null && !keepSeparate) {
             val target=base.entries.find{it.id==targetId && it.id in settlementCandidates(base,r.evidence) && it.id in r.candidates}
                 ?: return Result(s,Outcome.REVIEW,"Select a matching card settlement")
-            return attach(base,target,r.evidence.copy(kind=Kind.CARD_SETTLEMENT)).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
+            val result=attach(base,target,r.evidence.copy(kind=Kind.CARD_SETTLEMENT)).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
+            return recordReviewDecision(s,r,result,ReviewAction.LINK,targetId=target.id)
         }
         if (!r.canKeepSeparate) return Result(s, Outcome.REVIEW, "Correct the transaction details before recording")
-        if (keepSeparate) return ingest(base, r.evidence, confirmedSeparate = true)
+        if (keepSeparate) return recordReviewDecision(s,r,ingest(base,r.evidence,confirmedSeparate=true),ReviewAction.KEEP_SEPARATE)
         val target = base.entries.find { it.id == targetId && it.id in r.candidates } ?: return Result(s, Outcome.REVIEW, "Select a matching purchase")
-        return attach(base, target, r.evidence).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
+        val result=attach(base,target,r.evidence).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
+        return recordReviewDecision(s,r,result,ReviewAction.LINK,targetId=target.id)
     }
 
     /** Read-only reporting projection. Future-dated records stay in the ledger

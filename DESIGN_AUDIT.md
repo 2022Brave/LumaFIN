@@ -329,3 +329,12 @@ compatibility, Keystore aliases and portable encryption format. Re-authenticate
 existing receipts before reuse and bound encrypted receipt reads. Eight
 synthetic regression tests added; CI and physical restore/upgrade validation
 pending. No rendered screenshots or device performance claims for this batch.
+
+### After build #83 — explicit review provenance
+No visual changes. Keep prior observations and explicit review decisions
+in encrypted storage, separate from live posting, matching and reporting.
+Preserve existing review controls, currency display and visual hierarchy.
+A future history inspector must clearly label original vs corrected evidence
+and avoid implying an unresolved outcome was posted. Seven synthetic tests;
+CI and installed upgrade/restore validation pending. No screenshot or
+device-performance claims.

@@ -27,6 +27,8 @@ object BackupValidation {
         // queue; do not reject that review or remove legacy evidence.
         require(s.receipts.map{it.fingerprint}.distinct().size==s.receipts.size){"Duplicate receipt identity"}
         require(s.reviews.map{it.id}.distinct().size==s.reviews.size&&s.reviews.all{it.id.isNotBlank()}){"Duplicate review identity"}
+        val pastIds=s.reviewHistory.map{it.original.id}.toSet()
+        require(pastIds.size==s.reviewHistory.size&&s.reviews.none{it.id in pastIds}){"Invalid review decision history"}
         require(s.categoryBudgets.map{it.currency to it.category}.distinct().size==s.categoryBudgets.size)
         require(s.budgets.map{it.currency to it.trip}.distinct().size==s.budgets.size)
         require(s.vehicleTrips.map{it.id}.distinct().size==s.vehicleTrips.size){"Duplicate vehicle trip"}

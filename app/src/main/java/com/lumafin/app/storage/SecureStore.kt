@@ -122,6 +122,15 @@ object SnapshotJson {
             it.optString("card"),it.optString("suffix"),TimeOrigin.valueOf(it.optString("timeOrigin","UNKNOWN")),it.optBoolean("outgoing")) } ?: PaymentMetadata(),
         CategoryOrigin.valueOf(j.optString("categoryOrigin","UNSPECIFIED"))
     )
+    private fun review(r:Review)=JSONObject().apply {
+        put("id",r.id);put("evidence",evidence(r.evidence));put("candidates",JSONArray(r.candidates))
+        put("reason",r.reason);put("separate",r.canKeepSeparate)
+    }
+    private fun readReview(j:JSONObject,strict:Boolean):Review {
+        val candidates=j.getJSONArray("candidates")
+        return Review(j.getString("id"),readEvidence(j.getJSONObject("evidence"),strict),
+            (0 until candidates.length()).map(candidates::getString),j.getString("reason"),j.getBoolean("separate"))
+    }
     fun write(s: Snapshot) = JSONObject().apply {
         put("version", 1)
         put("accountObservations",JSONArray().apply{s.accountObservations.forEach{a->put(JSONObject().apply{
@@ -170,10 +179,13 @@ object SnapshotJson {
                 put("before", evidence(r.before)); put("after", evidence(r.after)); put("editedAt", r.editedAt); put("undo", r.undo)
             }) } })
         }) } })
-        put("reviews", JSONArray().apply { s.reviews.forEach { r -> put(JSONObject().apply {
-            put("id", r.id); put("evidence", evidence(r.evidence)); put("candidates", JSONArray(r.candidates))
-            put("reason", r.reason); put("separate", r.canKeepSeparate)
-        }) } })
+        put("reviews",JSONArray().apply{s.reviews.forEach{put(review(it))}})
+        put("reviewHistory",JSONArray().apply{s.reviewHistory.forEach{d->put(JSONObject().apply{
+            put("original",review(d.original));put("action",d.action.name)
+            put("submitted",d.submitted?.let(::evidence)?:JSONObject.NULL)
+            put("targetId",d.targetId?:JSONObject.NULL);put("verifiedConflict",d.verifiedConflict)
+            put("outcome",d.outcome.name);put("decidedAt",d.decidedAt)
+        })}})
         put("dismissed", JSONArray().apply { s.dismissed.forEach { put(evidence(it)) } })
         put("budgets", JSONArray().apply { s.budgets.forEach { budget -> put(JSONObject().apply {
             put("trip", budget.trip); put("currency", budget.currency); put("minor", budget.minor)
@@ -188,10 +200,7 @@ object SnapshotJson {
                 (it.optJSONArray("revisions") ?: JSONArray()).objects { r ->
                     EditRevision(readEvidence(r.getJSONObject("before"),strictIntegers), readEvidence(r.getJSONObject("after"),strictIntegers), r.integer("editedAt",strictIntegers), r.optBoolean("undo"))
                 }) },
-            j.getJSONArray("reviews").objects {
-                val candidates = it.getJSONArray("candidates")
-                Review(it.getString("id"), readEvidence(it.getJSONObject("evidence"),strictIntegers), (0 until candidates.length()).map(candidates::getString), it.getString("reason"), it.getBoolean("separate"))
-            },
+            j.getJSONArray("reviews").objects{readReview(it,strictIntegers)},
             j.getJSONArray("dismissed").objects{e->readEvidence(e,strictIntegers)},
             (j.optJSONArray("budgets") ?: JSONArray()).objects {
                 TripBudget(it.getString("trip"), it.getString("currency"), it.integer("minor",strictIntegers))
@@ -230,6 +239,12 @@ object SnapshotJson {
             unreadPayments=(j.optJSONArray("unreadPayments")?:JSONArray()).objects{u->
                 UnreadPayment(u.getString("id"),u.getString("issuer"),u.integer("at",strictIntegers),u.optBoolean("dismissed"))
             }.also{require(it.size<=500&&it.distinctBy{u->u.sourceId}.size==it.size)},
+            reviewHistory=(if(j.has("reviewHistory"))j.getJSONArray("reviewHistory")else JSONArray()).objects{d->
+                ReviewDecision(readReview(d.getJSONObject("original"),strictIntegers),ReviewAction.valueOf(d.getString("action")),
+                    if(d.isNull("submitted"))null else readEvidence(d.getJSONObject("submitted"),strictIntegers),
+                    if(d.isNull("targetId"))null else d.getString("targetId"),d.getBoolean("verifiedConflict"),
+                    Outcome.valueOf(d.getString("outcome")),d.integer("decidedAt",strictIntegers))
+            }.also{history->require(history.distinctBy{it.original.id}.size==history.size)},
             categoryBudgets = (j.optJSONArray("categoryBudgets") ?: JSONArray()).objects { b ->
                 CategoryBudget(b.getString("category"),b.getString("currency"),b.integer("limitMinor",strictIntegers))
             }
