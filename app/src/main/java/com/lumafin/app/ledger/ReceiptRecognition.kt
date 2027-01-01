@@ -32,6 +32,9 @@ object ReceiptRecognition {
             (amounts.isNotEmpty()&&normalized.any(SharedText::hasForeignCurrency)))return CONFLICT
         val merchants=combined.map{MerchantLearning.merchantKey(ReceiptDetails.suggest(it).merchant)}.filter{it.isNotBlank()}.distinct()
         val metadata=combined.map{PaymentDetails.parse(it,TimeOrigin.UNKNOWN)}
+        val apps=metadata.map{it.app}.filter{it.isNotBlank()}.distinct()
+        val modes=metadata.map{it.mode}.distinct()
+        if(apps.size>1||modes.any{a->modes.any{b->!PaymentDetails.compatibleModes(a,b)}})return CONFLICT
         val timeEvidence=combined.map{ReceiptTimes.assess(it,at)}
         if(timeEvidence.any{it.conflict})return CONFLICT
         val times=timeEvidence.mapNotNull{it.epochMillis}.distinct()
@@ -112,6 +115,18 @@ object ReceiptRecognition {
         if(bounded.size>1&&ReceiptParser.explicitSuccess(withCaption)&&
             financial.none{ReceiptParser.explicitSuccess(it)&&ReceiptParser.parse(it).amount.isNotBlank()})
             return conflict("Payment amount and success were not found together on one page.")
+        if(bounded.size>1&&ReceiptParser.explicitSuccess(withCaption)){
+            val paymentPage=financial.singleOrNull()?:return conflict("A complete payment page is required.")
+            // Supporting/nonfinancial pages cannot manufacture a new payment
+            // identity, even if the main page contains a valid amount/status.
+            if(ReceiptDetails.suggest(paymentPage)!=ReceiptDetails.suggest(text)||
+                PaymentDetails.parse(paymentPage,TimeOrigin.UNKNOWN)!=PaymentDetails.parse(text,TimeOrigin.UNKNOWN)||
+                ReceiptTimes.assess(paymentPage,at)!=ReceiptTimes.assess(text,at)||
+                PaymentReference.extract(paymentPage)!=PaymentReference.extract(text)||
+                PaymentDetails.accountSuffix(paymentPage)!=PaymentDetails.accountSuffix(text)||
+                SharedText.parse(SmsIntelligence.normalize(paymentPage)).kind!=SharedText.parse(SmsIntelligence.normalize(text)).kind)
+                return conflict("Another document page changes payment identity; verify the original.")
+        }
         if(note.isNotBlank()&&ReceiptParser.explicitSuccess(withCaption)){
             val originalMetadata=PaymentDetails.parse(text,TimeOrigin.UNKNOWN)
             val captionMetadata=PaymentDetails.parse(withCaption,TimeOrigin.UNKNOWN)

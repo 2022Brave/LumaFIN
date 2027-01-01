@@ -925,11 +925,20 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                             snapshot.receipts.firstOrNull { it.fingerprint==r.evidence.sourceId && it.source==r.evidence.source }?.let { capture ->
                                 ReceiptAttachment(activity,capture); ReceiptCaptureMetadata(capture)
                             }
-                            if (r.canKeepSeparate || r.reason.startsWith("Possible card settlement")) {
+                            val receiptSuggestion=Ledger.isReceiptLinkSuggestion(r)
+                            if (r.canKeepSeparate || r.reason.startsWith("Possible card settlement") || receiptSuggestion) {
+                                if(receiptSuggestion)Text("Link only if this is the same payment. The existing amount, date and category will remain unchanged.",color=muted,style=MaterialTheme.typography.bodyMedium)
                                 r.candidates.forEach { id ->
                                     val candidate = snapshot.entries.find { it.id == id }
-                                    if (candidate != null) OutlinedButton(onClick = { persist { Ledger.resolveExpected(it,r,target=candidate) } }, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Link to ${candidate.canonical.kind.label} · ${money(candidate.canonical.minor,candidate.canonical.currency)} · ${Instant.ofEpochMilli(candidate.canonical.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()}")
+                                    if (candidate != null) OutlinedButton(onClick = { persist { Ledger.resolveExpected(it,r,target=candidate) } }, modifier = Modifier.fillMaxWidth().heightIn(min=48.dp)) {
+                                        val recorded=candidate.canonical
+                                        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                            Text("Link to "+recorded.party.ifBlank{recorded.kind.label},style=MaterialTheme.typography.titleMedium)
+                                            Text(money(recorded.minor,recorded.currency)+" · "+recorded.kind.label+" · "+recorded.status.name.lowercase(Locale.ROOT),style=MaterialTheme.typography.bodyMedium)
+                                            Text(recorded.payment.timeOrigin.label+": "+Instant.ofEpochMilli(recorded.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm")),style=MaterialTheme.typography.bodySmall)
+                                            if(recorded.payment.description().isNotBlank())Text(recorded.payment.description(),style=MaterialTheme.typography.bodySmall)
+                                            if(recorded.reference.isNotBlank())Text("Reference: "+recorded.reference,style=MaterialTheme.typography.bodySmall)
+                                        }
                                     }
                                 }
                                 if(r.canKeepSeparate)Button(onClick = { persist { Ledger.resolveExpected(it,r,keepSeparate=true) } }, modifier = Modifier.fillMaxWidth()) { Text("Separate payment") }

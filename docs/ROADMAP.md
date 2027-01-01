@@ -298,3 +298,24 @@ ledger edits, new permissions, package/schema/crypto or release changes.
 Five synthetic search/presentation regressions added. CI and actual screen
 review/lock behavior on physical phones pending. Older lost observations
 cannot be recovered; full automated rescan history remains pending.
+
+### Build #85 follow-up — receipt recognition and conservative matching
+Build #85 verified green. Recognize adjacent explicit amount/currency/value
+lines without searching unrelated receipt text, and reject signed, zero or
+malformed labelled payment values even alongside other valid amounts.
+Conflicting explicit OCR payment apps/modes require review; generic card
+may refine to credit/debit. A nonpayment PDF page cannot supply missing
+merchant, payment purpose, time or payment metadata for automatic posting.
+For a saved outgoing, explicitly successful but unclassified receipt with
+no verified reference, offer manual link suggestions only when an existing
+settled purchase agrees on exact non-generic merchant, amount, currency,
+payment identity and time window. Printed times within a minute; nonprinted
+bank alert time within 15 minutes of printed receipt time; otherwise only
+existing purchases up to seven days before share. Limit to eight candidates
+or leave unranked for review. Do not infer actual payment time from sharing.
+Recheck candidate and source ownership at link, retain original receipt
+evidence and explicit review decision, leave canonical record unchanged.
+New link buttons include actual merchant, time provenance, amount, kind,
+status and known payment metadata. Nine synthetic tests added. CI and
+physical OCR/share/review testing pending; no cloud, dependency, encryption,
+schema or signed-release changes.

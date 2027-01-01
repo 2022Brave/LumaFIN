@@ -272,9 +272,40 @@ object Ledger {
                 (a.payment.cardSuffix.isBlank() || e.payment.cardSuffix.isBlank() || a.payment.cardSuffix.endsWith(e.payment.cardSuffix) || e.payment.cardSuffix.endsWith(a.payment.cardSuffix))
         }.map { it.id }
     }
+    private const val receiptMatchReason="Possible receipt match; compare the saved original with the recorded purchase"
+    fun isReceiptLinkSuggestion(r:Review):Boolean = r.reason==receiptMatchReason
+    /** Weak receipt similarities are suggestions only. Require an actual
+     * saved receipt, explicit outgoing success, exact merchant/amount/currency,
+     * no conflicting payment mode/identity and a bounded date window. Never
+     * infer a purchase purely from a UPI recipient or capture timestamp. */
+    private fun receiptCandidates(s:Snapshot,e:Evidence):List<String>{
+        if(e.source !in setOf(Source.RECEIPT,Source.SHARED_TEXT)||e.kind!=Kind.UNKNOWN||
+            e.status!=Status.SETTLED||!e.payment.outgoing||e.reference.isNotBlank()||
+            !MerchantLearning.learnable(e.party)||
+            s.receipts.none{it.source==e.source&&it.fingerprint==e.sourceId&&!it.ignoredForReview}||
+            s.entries.any{it.evidence.any{old->old.key==e.key}}||s.dismissed.any{it.key==e.key}||
+            s.reviews.count{it.evidence.key==e.key}>1||s.reviews.any{it.evidence.key==e.key&&it.evidence!=e})return emptyList()
+        val candidates=s.entries.filter{entry->
+            val a=entry.canonical
+            val difference=e.epochMillis-a.epochMillis
+            val closeInTime=if(e.payment.timeOrigin==TimeOrigin.PAYMENT){
+                // Bank alerts may be delivered after payment; distinguish
+                // explicitly printed timestamps from notification delivery.
+                abs(difference)<=(if(a.payment.timeOrigin==TimeOrigin.PAYMENT)60_000L else 900_000L)
+            }else difference in 0..7*86_400_000L // capture date is NOT payment time
+            a.kind==Kind.PURCHASE&&a.status==Status.SETTLED&&
+                MerchantLearning.learnable(a.party)&&key(a.party)==key(e.party)&&closeInTime&&
+                PaymentDetails.compatibleModes(a.payment.mode,e.payment.mode)&&
+                (a.payment.app.isBlank()||e.payment.app.isBlank()||a.payment.app.equals(e.payment.app,true))&&
+                compatible(a,e.copy(kind=Kind.PURCHASE))
+        }.sortedByDescending{it.canonical.epochMillis}
+        // Avoid arbitrarily hiding candidates in a long ambiguous list.
+        return if(candidates.size<=8)candidates.map{it.id}else emptyList()
+    }
+
     private fun reconcileOutgoing(s:Snapshot):Snapshot {
         var next=s
-        for(r in s.reviews.filter { it.evidence.kind==Kind.UNKNOWN && it.reason!=referenceConflictReason && (it.candidates.isEmpty() || it.reason.startsWith("Possible card settlement")) }) {
+        for(r in s.reviews.filter { it.evidence.kind==Kind.UNKNOWN && it.reason!=referenceConflictReason && (it.candidates.isEmpty() || it.reason.startsWith("Possible card settlement") || isReceiptLinkSuggestion(it)) }) {
             if(next.reviews.none{it.id==r.id})continue
             val conflict=automaticReferenceConflict(next,r.evidence)
             if(conflict!=null){next=conflict.snapshot;continue}
@@ -292,10 +323,19 @@ object Ledger {
                     })
                     continue
                 }
-                val candidates=settlementCandidates(next,r.evidence)
-                if(candidates.isNotEmpty()) next=next.copy(reviews=next.reviews.map {
-                    if(it.id==r.id) it.copy(candidates=candidates,reason="Possible card settlement; verify whether this is the same payment",canKeepSeparate=false) else it
-                })
+                val receiptMatches=if(r.reason.startsWith("Receipt stored")||r.reason.startsWith("Possible card settlement")||isReceiptLinkSuggestion(r))receiptCandidates(next,r.evidence)else emptyList()
+                if(receiptMatches.isNotEmpty()){
+                    next=next.copy(reviews=next.reviews.map{
+                        if(it.id==r.id)it.copy(candidates=receiptMatches,reason=receiptMatchReason,canKeepSeparate=false)else it
+                    })
+                }else {
+                    val candidates=settlementCandidates(next,r.evidence)
+                    if(candidates.isNotEmpty())next=next.copy(reviews=next.reviews.map {
+                        if(it.id==r.id)it.copy(candidates=candidates,reason="Possible card settlement; verify whether this is the same payment",canKeepSeparate=false)else it
+                    })else if(isReceiptLinkSuggestion(r))next=next.copy(reviews=next.reviews.map{
+                        if(it.id==r.id)it.copy(candidates=emptyList(),reason="Receipt stored; verify payment purpose and status",canKeepSeparate=false)else it
+                    })
+                }
             }
         }
         return reconcilePending(next)
@@ -685,6 +725,17 @@ object Ledger {
             val target=base.entries.find{it.id==targetId && it.id in settlementCandidates(base,r.evidence) && it.id in r.candidates}
                 ?: return Result(s,Outcome.REVIEW,"Select a matching card settlement")
             val result=attach(base,target,r.evidence.copy(kind=Kind.CARD_SETTLEMENT)).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
+            return recordReviewDecision(s,r,result,ReviewAction.LINK,targetId=target.id)
+        }
+        if(isReceiptLinkSuggestion(r)&&!r.canKeepSeparate&&targetId!=null&&!keepSeparate){
+            if(base.reviews.any{it.evidence.key==r.evidence.key})return Result(s,Outcome.REVIEW,"Another observation uses this source; verify it first")
+            val target=base.entries.singleOrNull{it.id==targetId&&it.id in r.candidates&&it.id in receiptCandidates(base,r.evidence)}
+                ?:return Result(s,Outcome.REVIEW,"Receipt match is no longer available; compare the payment again")
+            // User linked a supporting observation, not a new expenditure.
+            // Keep the canonical amount/date/category/reference exactly as
+            // recorded; retain the unclassified receipt with its native key.
+            val linked=target.copy(evidence=target.evidence+r.evidence)
+            val result=Result(base.copy(entries=base.entries.map{if(it.id==target.id)linked else it}),Outcome.ATTACHED,"Receipt linked; recorded payment unchanged")
             return recordReviewDecision(s,r,result,ReviewAction.LINK,targetId=target.id)
         }
         if (!r.canKeepSeparate) return Result(s, Outcome.REVIEW, "Correct the transaction details before recording")

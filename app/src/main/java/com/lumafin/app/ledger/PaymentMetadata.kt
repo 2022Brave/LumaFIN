@@ -16,6 +16,12 @@ data class PaymentMetadata(
         outgoing=outgoing||other.outgoing)
 }
 object PaymentDetails {
+    /** A generic card label may be refined to credit/debit; different
+     * explicit payment modes are not equivalent evidence. */
+    internal fun compatibleModes(a:PaymentMode,b:PaymentMode):Boolean =
+        a==b||a==PaymentMode.UNKNOWN||b==PaymentMode.UNKNOWN||
+            (a==PaymentMode.CARD&&b in setOf(PaymentMode.CREDIT_CARD,PaymentMode.DEBIT_CARD))||
+            (b==PaymentMode.CARD&&a in setOf(PaymentMode.CREDIT_CARD,PaymentMode.DEBIT_CARD))
     val knownPaymentApps = mapOf("net.one97.paytm" to "Paytm","com.phonepe.app" to "PhonePe","com.google.android.apps.nbu.paisa.user" to "Google Pay","in.org.npci.upiapp" to "BHIM","com.cred.club" to "CRED")
     private val cardSuffix = Regex("""(?i)\bcard\s*\(?\s*(?:(?:ending(?:\s+(?:in|with))?|last\s*(?:four|4)\s*digits)\s*[:–-]?\s*[xX*•●]*\s*|(?:no\.?|number)?\s*[:–-]?\s*[xX*•●]{1,12}\s*)([0-9]{2,4})(?![0-9A-Za-z])""")
     private val cardIssuer = Regex("""(?i)\b(HDFC|ICICI|SBI|Axis|Kotak|IDFC(?: First)?|IndusInd|YES|RBL|Federal|Bank of Baroda|American Express|PNB|Punjab National Bank)\s*(?:Bank\s*)?(RuPay|Visa|Mastercard|Amex)?\s*(?:credit|debit)?\s*card\b""")

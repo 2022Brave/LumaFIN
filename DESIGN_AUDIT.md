@@ -358,3 +358,16 @@ lock. Receipt preview uses existing local decryption. No rendered screenshots
 available; check both phones, TalkBack, large font, keyboard, landscape,
 cancelled back, lock/unlock and original-receipt access before visual signoff.
 Five pure search/presentation regression tests; CI pending.
+
+### After build #85 — receipt matching and clearer link choice
+Existing review links showed only transaction type, amount and date; several
+equal payments could be visually indistinguishable. Reuse native review
+controls rather than add a new card or navigation destination. Expand each
+action to show merchant first, exact amount, status, time provenance and
+known payment metadata/reference, with standard typography and 48dp minimum
+target. Explicitly state that selecting a receipt match preserves the existing
+payment. Avoid animation of money or a guessed confidence badge. This
+follows the documented Impeccable/Taste/ThinkUI information hierarchy;
+no new external assets or code. Source audit only; no rendered screenshots.
+Nine synthetic tests, Android CI and physical large-font/TalkBack, receipt
+OCR and link verification pending. No actual device recognition claim.

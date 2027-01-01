@@ -123,3 +123,17 @@ amounts/status/source/time separately, with outcome at the decision time.
 A current selected link target is explicitly not a historical target
 snapshot. Return-to-review, dismissal and duplicate outcomes are never
 represented as new spending. The inspector does not write to the ledger.
+
+## Saved receipt without a strong reference (build #85 follow-up)
+A settled outgoing receipt with unclassified purpose and a known merchant
+can propose a recorded settled purchase, never post or auto-link based
+on amount/merchant proximity. No missing references are manufactured.
+Exact merchant/amount/currency, compatible payment mode/app and identity,
+bounded time window, actual saved original and an unowned source are
+required. Multiple candidates stay visible (more than eight requires manual
+verification). User explicitly selects a candidate; the transaction is
+rechecked inside the ledger operation. Attach the original unclassified
+receipt as supporting evidence and retain the review decision; do not
+replace canonical amount, date, category or reference. Contradictory or
+unreadable OCR, unconfirmed status, stale candidates and existing strong
+reference conflicts use normal review. Capture time is not payment time.

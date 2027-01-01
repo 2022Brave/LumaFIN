@@ -8,13 +8,24 @@ object ReceiptParser {
     private val amountPattern = Regex("(?:₹|INR|Rs\\.?|रु\\.?|रुपये)?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*(?:₹|INR|Rs\\.?|रु\\.?|रुपये)?\\s*$", RegexOption.IGNORE_CASE)
     private val paid = Regex("(?i)^\\s*(?:total paid|amount paid|paid amount|payment amount|transaction amount|grand total)\\s*[:=]?\\s*")
     private val total = Regex("(?i)^\\s*(?:net total|invoice total|bill total|total amount|total)\\s*[:=]?\\s*")
+    private val currencyOnly=Regex("(?i)^(?:₹|INR|Rs\\.?|रु\\.?|रुपये)$")
+    private val currencyStart=Regex("(?i)^(?:₹|INR|Rs\\.?|रु\\.?|रुपये)\\s*")
+    private val currencyEnd=Regex("(?i)\\s*(?:₹|INR|Rs\\.?|रु\\.?|रुपये)$")
+    // OCR may split an explicit amount label, currency marker and amount
+    // across two or three adjacent lines. Do not search farther than that
+    // or skip unrelated labels/identifiers to manufacture an amount.
+    private fun labelledValue(lines:List<String>,index:Int,label:Regex):String? {
+        val match=label.find(lines[index])?:return null
+        val inline=lines[index].substring(match.range.last+1).trim()
+        val first=inline.ifBlank{lines.getOrNull(index+1).orEmpty().trim()}
+        val nextIndex=index+if(inline.isBlank())2 else 1
+        return if(currencyOnly.matches(first))first+" "+lines.getOrNull(nextIndex).orEmpty().trim() else first
+    }
     private fun amounts(text: String, label: Regex): List<String> {
-        val lines = text.lines()
-        return lines.mapIndexedNotNull { index, line ->
-            val match = label.find(line) ?: return@mapIndexedNotNull null
-            val tail = line.substring(match.range.last + 1).trim()
-            val value = if (tail.isBlank()) lines.getOrNull(index + 1).orEmpty() else tail
-            val found = amountPattern.matchEntire(SharedText.asciiDigits(value.trim())) ?: return@mapIndexedNotNull null
+        val lines=text.lines()
+        return lines.indices.mapNotNull{index->
+            val value=labelledValue(lines,index,label)?:return@mapNotNull null
+            val found=amountPattern.matchEntire(SharedText.asciiDigits(value.trim()))?:return@mapNotNull null
             SharedText.normalizedAmount(found.groupValues[1])
         }.distinct()
     }
@@ -25,14 +36,11 @@ object ReceiptParser {
         val text=SmsIntelligence.normalize(raw)
         if(SharedText.hasAmbiguousSign(text))return true
         val lines=text.lines()
-        return lines.any{line->
-            listOf(paid,total,successAmountLabel,successHeadingLabel).any{label->
-                val match=label.find(line)
-                match!=null&&signedValue.containsMatchIn(line.substring(match.range.last+1))
-            }
-        }||lines.indices.any{i->
-            i+1<lines.size&&listOf(paid,total,successAmountLabel,successHeadingLabel).any{label->
-                label.matchEntire(lines[i])!=null&&signedValue.containsMatchIn(lines[i+1])
+        return lines.indices.any{i->
+            listOf(paid,total,successAmountLabel,successHeadingLabel).any check@{label->
+                val value=labelledValue(lines,i,label)?:return@check false
+                signedValue.containsMatchIn(value)||signedValue.containsMatchIn(value.replaceFirst(currencyStart,""))||
+                    SharedText.hasAmbiguousSign(value)
             }
         }
     }
@@ -41,14 +49,12 @@ object ReceiptParser {
         if(SharedText.malformedCurrencyAmount(text))return true
         val lines=text.lines()
         return lines.indices.any{i->
-            val line=lines[i]
             listOf(paid,total,successAmountLabel,successHeadingLabel).any check@{label->
-                val match=label.find(line)?:return@check false
-                val value=line.substring(match.range.last+1).trim().ifBlank{lines.getOrNull(i+1).orEmpty().trim()}
-                // A numeric-only labelled value must be an exact amount. Do
-                // not drop bad grouping or excess precision just because a
-                // different label supplied a plausible total.
-                value.matches(Regex("[0-9][0-9,.]*")) && SharedText.normalizedAmount(value)==null
+                val value=labelledValue(lines,i,label)?:return@check false
+                val numeric=value.replaceFirst(currencyStart,"").replace(currencyEnd,"").trim()
+                // Reject malformed grouping, zero and excess precision even
+                // if a different label offers a plausible positive amount.
+                numeric.matches(Regex("[0-9][0-9,.]*"))&&SharedText.normalizedAmount(numeric)==null
             }
         }
     }
