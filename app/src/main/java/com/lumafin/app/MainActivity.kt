@@ -845,16 +845,23 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                     }
                     conflicts.forEach { r ->
                         Panel {
-                            Text(r.evidence.party.ifBlank { r.evidence.kind.label } + " · " + money(r.evidence.minor, r.evidence.currency), fontWeight = FontWeight.Bold)
+                            Text(r.evidence.party.ifBlank { r.evidence.kind.label },style=MaterialTheme.typography.titleMedium)
+                            FinAmount(money(r.evidence.minor,r.evidence.currency),MaterialTheme.typography.headlineMedium)
                             Text("${r.evidence.kind.label} · ${r.evidence.status.name.lowercase(Locale.ROOT).replaceFirstChar{it.titlecase(Locale.ROOT)}}",
                                 color=muted,style=MaterialTheme.typography.bodyMedium)
+                            Text("${r.evidence.source.name.lowercase(Locale.ROOT).replaceFirstChar{it.titlecase(Locale.ROOT)}} · "+Instant.ofEpochMilli(r.evidence.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm")),color=muted,style=MaterialTheme.typography.bodySmall)
+                            if(r.evidence.kind.adjustment)Text("Link the original purchase before this return can reduce spending.",color=warm,style=MaterialTheme.typography.bodyMedium)
                             Text(r.reason, color = muted)
                             PaymentSummary(r.evidence)
                             if(!r.canKeepSeparate && r.reason.contains("reference",true)){
                                 r.candidates.mapNotNull{id->snapshot.entries.find{it.id==id}}.forEach{existing->
                                     val recorded=existing.canonical
-                                    Text("Already recorded: ${recorded.kind.label} · ${money(recorded.minor,recorded.currency)}",
-                                        style=MaterialTheme.typography.bodyMedium,color=ivory)
+                                    HorizontalDivider(color=outline)
+                                    Text("Recorded transaction",style=MaterialTheme.typography.labelLarge,color=muted)
+                                    Text(recorded.party.ifBlank{recorded.kind.label},style=MaterialTheme.typography.titleMedium)
+                                    FinAmount(money(recorded.minor,recorded.currency),MaterialTheme.typography.titleLarge)
+                                    Text("${recorded.kind.label} · ${recorded.status.name.lowercase(Locale.ROOT)} · "+Instant.ofEpochMilli(recorded.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate(),
+                                        style=MaterialTheme.typography.bodySmall,color=muted)
                                 }
                             }
                             snapshot.receipts.firstOrNull { it.fingerprint==r.evidence.sourceId && it.source==r.evidence.source }?.let { capture ->
@@ -1076,11 +1083,17 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     }
     if (knownTrips.isNotEmpty()) Choice("Existing trip", listOf("") + knownTrips, trip.takeIf { it in knownTrips }.orEmpty(),
         { it.ifBlank { "Choose existing or type a new trip above" } }) { if (it.isNotBlank()) trip = it }
-    if (kind.adjustment) {
-        val purchases = snapshot.entries.filter { it.canonical.kind.expense && it.canonical.status == Status.SETTLED && it.canonical.currency == currency }
-        Choice("Original purchase", listOf<String?>(null) + purchases.map { it.id }, original, { id ->
-            purchases.find { it.id == id }?.let { "${it.canonical.party.ifBlank { it.canonical.kind.label }} · ${money(it.canonical.minor, currency)}" } ?: "Select purchase"
-        }) { original = it }
+    val adjustmentMinor=remember(amount,currency){runCatching{SharedText.minor(amount,currency)}.getOrNull()}
+    val originalOptions=remember(snapshot,currency,adjustmentMinor,editing?.id,kind){
+        if(kind.adjustment)Ledger.adjustmentPurchases(snapshot,currency,adjustmentMinor,editing?.id)else emptyList()
+    }
+    if(kind.adjustment){
+        AdjustmentPurchasePicker(originalOptions,original,currency,adjustmentMinor){original=it}
+        val originalEntry=originalOptions.firstOrNull{it.entry.id==original}?.entry
+        if(reference.isNotBlank()&&originalEntry!=null&&
+            (reference.trim().equals(originalEntry.canonical.reference,true)||originalEntry.evidence.any{it.reference.equals(reference.trim(),true)})){
+            Text("This reference belongs to the original purchase. Enter the refund's own reference if known, or leave the reference blank.",color=warm,style=MaterialTheme.typography.bodyMedium)
+        }
     }
     var showAdditional by remember { mutableStateOf(account.isNotBlank() || reference.isNotBlank()) }
     Panel {
@@ -1104,10 +1117,19 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     }
     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
     FinAction(onClick = {
+        if(kind.adjustment && originalOptions.none{it.entry.id==original}){
+            error="Choose an original purchase with enough remaining amount."
+            return@FinAction
+        }
+        if(kind.adjustment && reference.isNotBlank() && originalOptions.any{p->p.entry.id==original&&
+            (p.entry.canonical.reference.equals(reference.trim(),true)||p.entry.evidence.any{it.reference.equals(reference.trim(),true)})}){
+            error="Use the refund's own reference, not the original purchase reference."
+            return@FinAction
+        }
         try {
             require(kind != Kind.UNKNOWN) { "Choose the transaction type." }
             require(party.isNotBlank()) { "Enter the merchant or counterparty." }
-            require(!kind.adjustment || original != null) { "Link the original purchase." }
+            require(!kind.adjustment || originalOptions.any{it.entry.id==original}) { "Choose a purchase with enough remaining refundable amount." }
             require(cardSuffix.isBlank()||cardSuffix.length in 2..4)
             require(!Regex("""\d{6,}""").containsMatchIn(cardLabel))
             val day = LocalDate.parse(date)

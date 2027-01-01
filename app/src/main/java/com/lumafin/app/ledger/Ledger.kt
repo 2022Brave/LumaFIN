@@ -59,6 +59,7 @@ data class Review(val id: String, val evidence: Evidence, val candidates: List<S
 data class Snapshot(val entries: List<Entry> = emptyList(), val reviews: List<Review> = emptyList(), val dismissed: List<Evidence> = emptyList(), val budgets: List<TripBudget> = emptyList(), val vehicleTrips: List<VehicleTrip> = emptyList(), val receipts: List<ReceiptCapture> = emptyList(), val carTrips: List<RecordedCarTrip> = emptyList(), val activeTrip: ActiveTrip? = null, val categoryBudgets: List<CategoryBudget> = emptyList(), val merchantPreferences: List<MerchantPreference> = emptyList(), val accountObservations: List<AccountObservation> = emptyList(), val billObservations: List<BillObservation> = emptyList(), val unreadPayments: List<UnreadPayment> = emptyList())
 enum class Outcome { ADDED, ATTACHED, DUPLICATE, REVIEW, DISMISSED }
 data class Result(val snapshot: Snapshot, val outcome: Outcome, val message: String)
+data class AdjustmentPurchase(val entry:Entry,val remainingMinor:Long)
 data class Totals(val gross: Long, val adjustments: Long, val income: Long, val movement: Long, val count: Int) {
     val net: Long get() = gross - adjustments
 }
@@ -133,12 +134,67 @@ object Ledger {
     private fun sameReference(a:Evidence,b:Evidence):Boolean =
         PaymentReference.isUpi(a.reference) && key(a.reference)==key(b.reference) && a.key!=b.key
 
-    private fun contradictory(a:Evidence,b:Evidence):Boolean =
-        sameReference(a,b) && (a.minor!=b.minor || a.currency!=b.currency ||
+    private fun contradictory(a:Evidence,b:Evidence):Boolean {
+        if(!sameReference(a,b))return false
+        if(a.minor!=b.minor || a.currency!=b.currency ||
             (a.kind!=Kind.UNKNOWN && b.kind!=Kind.UNKNOWN && a.kind!=b.kind) ||
             (a.status==Status.FAILED && b.status==Status.SETTLED) ||
-            (b.status==Status.FAILED && a.status==Status.SETTLED))
+            (b.status==Status.FAILED && a.status==Status.SETTLED))return true
+        // A shared reference is evidence, not permission to choose one of two
+        // incompatible merchants/accounts/card suffixes. Preserve explicitly
+        // classified own-account transfer legs with different accounts.
+        if(a.kind!=Kind.UNKNOWN && a.kind==b.kind)return !compatible(a,b)
+        val known=listOf(a,b).singleOrNull{it.kind!=Kind.UNKNOWN}
+        val unknown=listOf(a,b).firstOrNull{it.kind==Kind.UNKNOWN}
+        return known!=null && unknown!=null && unknown.payment.outgoing &&
+            (known.kind.expense||known.kind==Kind.CARD_SETTLEMENT) &&
+            !compatible(known,unknown.copy(kind=known.kind))
+    }
 
+    /** A typed pending observation can support a subsequently settled event
+     * only with a unique strong reference and compatible evidence. Pending
+     * evidence never replaces the settled timestamp, party or category. */
+    private fun reconcilePending(s:Snapshot):Snapshot {
+        var next=s
+        for(r in s.reviews.filter{it.evidence.status==Status.PENDING &&
+            (it.reason.startsWith("Payment alert:")||it.reason.startsWith("Receipt stored"))}){
+            val e=r.evidence
+            if(!PaymentReference.isUpi(e.reference))continue
+            val owners=referenceOwners(next,e)
+            if(owners.isEmpty())continue
+            val target=owners.singleOrNull()
+            val a=target?.canonical
+            if(target!=null && a!=null && a.status==Status.SETTLED &&
+                e.kind!=Kind.UNKNOWN && !e.kind.adjustment && compatible(a,e) &&
+                !contradictory(a,e) && target.evidence.none{contradictory(it,e)} &&
+                next.reviews.none{it.id!=r.id && contradictory(it.evidence,e)}){
+                if(target.evidence.none{it.key==e.key}){
+                    next=next.copy(entries=next.entries.map{if(it.id==target.id)it.copy(evidence=it.evidence+e)else it},
+                        reviews=next.reviews.filterNot{it.id==r.id})
+                }
+            }else if(a?.status==Status.SETTLED || owners.size>1){
+                next=next.copy(reviews=next.reviews.map{if(it.id==r.id)it.copy(
+                    candidates=owners.map{owner->owner.id},reason="Pending alert shares a recorded reference; verify its purpose and details",canKeepSeparate=false)else it})
+            }
+        }
+        return next
+    }
+
+    /** Choose a real original purchase: exclude self, other currencies and
+     * exhausted balances. An edited adjustment gets its own allocation back. */
+    fun adjustmentPurchases(s:Snapshot,currency:String,minor:Long?=null,editingId:String?=null):List<AdjustmentPurchase> {
+        val used=mutableMapOf<String,Long>()
+        for(entry in s.entries){
+            val e=entry.canonical
+            if(entry.id!=editingId && e.kind.adjustment && e.status==Status.SETTLED && e.currency==currency && e.originalId!=null)
+                used[e.originalId]=Math.addExact(used[e.originalId]?:0L,e.minor)
+        }
+        return s.entries.asSequence().filter{it.id!=editingId && it.canonical.kind.expense &&
+            it.canonical.status==Status.SETTLED && it.canonical.currency==currency}.map{
+            AdjustmentPurchase(it,it.canonical.minor-(used[it.id]?:0L))
+        }.filter{it.remainingMinor>0L && (minor==null||minor<=it.remainingMinor)}
+            .sortedByDescending{it.entry.canonical.epochMillis}.toList()
+    }
     private fun automaticReferenceConflict(s:Snapshot,e:Evidence,peers:List<Evidence> = emptyList()):Result? {
         if(!PaymentReference.isUpi(e.reference))return null
         val owners=referenceOwners(s,e)
@@ -200,7 +256,7 @@ object Ledger {
                 })
             }
         }
-        return next
+        return reconcilePending(next)
     }
     fun readyToSort(r:Review):Boolean =
         r.evidence.kind==Kind.UNKNOWN && r.evidence.status==Status.SETTLED && r.evidence.payment.outgoing &&
@@ -379,7 +435,7 @@ object Ledger {
         }
         val correction = updated.copy(source = Source.MANUAL, sourceId = id(), categoryOrigin =
             if(!undo && (updated.category!=expected.category || updated.categoryOrigin==CategoryOrigin.USER)) CategoryOrigin.USER else updated.categoryOrigin)
-        return Result(s.copy(entries = s.entries.map { if(it.id == entryId) it.copy(canonical = correction, evidence = it.evidence + correction, revisions = it.revisions + EditRevision(entry.canonical, correction, now, undo)) else it }), Outcome.ADDED, "Transaction updated")
+        return Result(reconcilePending(s.copy(entries = s.entries.map { if(it.id == entryId) it.copy(canonical = correction, evidence = it.evidence + correction, revisions = it.revisions + EditRevision(entry.canonical, correction, now, undo)) else it })), Outcome.ADDED, "Transaction updated")
     }
 
     /** Undo only the most recent intact manual edit; all normal refund/reference checks still apply. */
@@ -391,6 +447,11 @@ object Ledger {
     }
 
     fun ingest(s: Snapshot, e: Evidence, confirmedSeparate: Boolean = false): Result {
+        val result=ingestCore(s,e,confirmedSeparate)
+        return if(result.outcome in setOf(Outcome.ADDED,Outcome.ATTACHED))result.copy(snapshot=reconcilePending(result.snapshot))else result
+    }
+
+    private fun ingestCore(s: Snapshot, e: Evidence, confirmedSeparate: Boolean): Result {
         val old = s.entries.flatMap { it.evidence } + s.reviews.map { it.evidence } + s.dismissed
         if (old.any { it == e }) return Result(s, Outcome.DUPLICATE, "Already recorded")
         if (e.source == Source.RECEIPT && old.any { it.key == e.key })
@@ -443,7 +504,7 @@ object Ledger {
         if (a.status != Status.PENDING || a.kind == Kind.UNKNOWN) return Result(s, Outcome.DUPLICATE, "Not a pending transaction")
         val confirmation = a.copy(source = Source.MANUAL, sourceId = id(), status = Status.SETTLED)
         // Use the same attachment and refund safeguards as reconciliation.
-        return attach(s, entry, confirmation)
+        return attach(s, entry, confirmation).let{it.copy(snapshot=reconcilePending(it.snapshot))}
     }
 
     private fun remaining(s: Snapshot, original: Entry): Long {
@@ -458,6 +519,10 @@ object Ledger {
         if ((a.status == Status.SETTLED && e.status == Status.FAILED) ||
             (a.status == Status.FAILED && e.status == Status.SETTLED))
             return review(s, e, listOf(entry.id), "Conflicting settled / failed states; verify with bank", false)
+        if(a.status==Status.SETTLED && e.status==Status.PENDING){
+            val updated=entry.copy(evidence=entry.evidence+e)
+            return Result(s.copy(entries=s.entries.map{if(it.id==entry.id)updated else it}),Outcome.ATTACHED,"Pending evidence linked; confirmed transaction unchanged")
+        }
         val status = when {
             a.status == Status.SETTLED || e.status == Status.SETTLED -> Status.SETTLED
             a.status == Status.FAILED || e.status == Status.FAILED -> Status.FAILED
@@ -474,7 +539,7 @@ object Ledger {
         val mergedVolume = a.fuelPurchasedMillilitres ?: e.fuelPurchasedMillilitres
         if (mergedVolume != null && !mergedCategory.equals("Fuel", true))
             return review(s, e, listOf(entry.id), "Fuel volume conflicts with the recorded category", false)
-        val usePaymentTime = entry.revisions.isEmpty() && a.payment.timeOrigin != TimeOrigin.PAYMENT && e.payment.timeOrigin == TimeOrigin.PAYMENT
+        val usePaymentTime = entry.revisions.isEmpty() && e.status==Status.SETTLED && (a.status==Status.PENDING || a.payment.timeOrigin != TimeOrigin.PAYMENT) && e.payment.timeOrigin == TimeOrigin.PAYMENT
         val mergedPayment = a.payment.merge(e.payment).let {
             if (usePaymentTime) it else it.copy(timeOrigin=a.payment.timeOrigin)
         }
