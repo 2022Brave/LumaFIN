@@ -54,6 +54,24 @@ class ReceiptEvidenceGateTest {
         assertNotNull(notification.unresolved)
     }
 
+    @Test fun retainedPaymentTimeSurvivesTimezoneChangeWithoutRelaxingConflictGate(){
+        val captured=Instant.parse("2026-12-29T08:00:00Z").toEpochMilli()
+        val text=paid+"\nPaid at 01:00 PM, 29 Dec 2026"
+        val original=Instant.parse("2026-12-29T07:30:00Z").toEpochMilli()
+        assertEquals(original,ReceiptTimes.paymentTime(text,captured,zone))
+        val utc=ZoneId.of("UTC")
+        assertTrue(ReceiptTimes.assess(text,captured,utc).conflict)
+        assertEquals(original,ReceiptTimes.assessCapture(text,captured,original,utc).epochMillis)
+        assertEquals(original,ReceiptTimes.assessCapture(text,captured,original,ZoneId.of("America/New_York")).epochMillis)
+        val c=ReceiptCapture("c".repeat(64),Source.RECEIPT,text,"image/png",captured,original)
+        assertEquals(original,c.evidence()!!.epochMillis)
+        assertTrue(ReceiptTimes.assessCapture(text,captured,null,utc).conflict)
+        assertTrue(ReceiptTimes.assessCapture(text+"\nPayment time: 2026-12-29 14:00",captured,original,utc).conflict)
+        assertTrue(ReceiptTimes.assessCapture(paid+"\nPaid at 01:00 PM, 31 Feb 2026",captured,original,utc).conflict)
+        assertTrue(ReceiptTimes.assessCapture(text,captured,original-86_400_000L,utc).conflict)
+        assertNull(c.copy(text=text+"\nPayment time: 2026-12-29 14:00").evidence())
+    }
+
     @Test fun earlierOcrConflictStaysOutsideLedgerOnRetry(){
         val saved=Ledger.captureReceipt(Snapshot(),capture(ReceiptRecognition.CONFLICT)).snapshot
         val retry=Ledger.captureReceipt(saved,capture(paid))

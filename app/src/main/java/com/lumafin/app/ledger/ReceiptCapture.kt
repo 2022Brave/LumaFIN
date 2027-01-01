@@ -18,7 +18,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
     fun evidence(): Evidence? {
         val text=SmsIntelligence.normalize(this.text)
         if(text.contains(ReceiptRecognition.CONFLICT)||text.contains("OCR amount conflict",true)||ReceiptParser.hasAmbiguousSignedAmount(text)||ReceiptParser.malformedPaymentAmount(text)||ReceiptParser.competingLabelledAmounts(text)||ReceiptParser.writtenAmountConflict(text)||PaymentReference.candidates(text).size>1)return null
-        if(ReceiptTimes.assess(text,capturedAt).conflict||ReceiptParser.settlementHeading(text)&&SharedText.blocksSettlement(text))return null
+        if(ReceiptTimes.assessCapture(text,capturedAt,paymentAt).conflict||ReceiptParser.settlementHeading(text)&&SharedText.blocksSettlement(text))return null
         val ranked = ReceiptParser.parse(text)
         val parsed = if(source == Source.SHARED_TEXT && ranked.amount.isBlank()) {
             val general=SharedText.parse(text)
@@ -61,6 +61,29 @@ object ReceiptTimes {
     }
     fun paymentTime(raw:String,capturedAt:Long,zone:ZoneId=ZoneId.systemDefault()):Long? =
         assess(raw,capturedAt,zone).epochMillis
+    /**
+     * A previously resolved receipt epoch belongs to the import-time timezone,
+     * not whatever timezone is active during replay, review or restore.
+     * Check the printed civil timestamp(s) independently of today's zone,
+     * then validate that the retained epoch corresponds to a possible original
+     * UTC offset. New captures without an epoch still use strict zone rules.
+     */
+    fun assessCapture(raw:String,capturedAt:Long,paymentAt:Long?,zone:ZoneId=ZoneId.systemDefault()):PaymentTimeAssessment {
+        if(paymentAt==null)return assess(raw,capturedAt,zone)
+        if(paymentAt !in 0..capturedAt)return PaymentTimeAssessment(conflict=true)
+        val civil=assess(raw,Long.MAX_VALUE,ZoneOffset.UTC)
+        if(civil.conflict)return civil
+        // Older captures may lack recognisable printed time; retain their
+        // existing timestamp rather than inventing one or shifting it.
+        val wall=civil.epochMillis?:return PaymentTimeAssessment(paymentAt)
+        val offsetMillis=wall-paymentAt
+        if(offsetMillis % 1000L != 0L || offsetMillis !in -64_800_000L..64_800_000L)
+            return PaymentTimeAssessment(conflict=true)
+        val originalOffset=ZoneOffset.ofTotalSeconds((offsetMillis/1000L).toInt())
+        val validated=assess(raw,capturedAt,originalOffset)
+        return if(validated.conflict||validated.epochMillis!=paymentAt)PaymentTimeAssessment(conflict=true)
+            else validated
+    }
     /** Distinguish absent timestamps from contradictory/invalid printed timestamps. */
     fun assess(raw: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): PaymentTimeAssessment {
         val text=SmsIntelligence.normalize(raw)
