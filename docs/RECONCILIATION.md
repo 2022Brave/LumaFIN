@@ -64,3 +64,15 @@ legitimate evidence may be captured for review until the owner resolves the
 conflict. Compatible pending-to-settled observations still reconcile normally.
 A dismissed source is not reopened on replay. This gate does not reconcile
 account balances or prove a refund/reversal; it protects automatic ingestion.
+
+## Observed reporting cutoff
+For reports, filter canonical transaction dates through the requested
+observation day in the selected local zone before applying settled returns.
+A later-dated adjustment cannot reduce recorded spending early; after its
+date it reduces the original purchase's attributed spend even if the
+purchase is in a historical range. The stored ledger, original evidence and
+adjustment allocation constraints are untouched. Raw ledger totals remain
+available for inventory/reconciliation. CSV/PDF observed exports select
+cutoff and zone before the document picker, and exclude future entries.
+This is a date-based view of current canonical data, not an audit-time
+snapshot or a verified bank balance.

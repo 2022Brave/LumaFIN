@@ -7,14 +7,16 @@ import android.graphics.pdf.PdfDocument
 import com.lumafin.app.ledger.*
 import java.io.OutputStream
 import java.time.ZoneId
+import java.time.LocalDate
 
 object Reports {
-    fun csv(snapshot: Snapshot, stream: OutputStream,range:DateRange?=null,zone:ZoneId=ZoneId.systemDefault()) {
-        stream.bufferedWriter(Charsets.UTF_8).apply { ReportRows.scopedCsv(snapshot,this,range,zone); flush() }
+    fun csv(snapshot: Snapshot, stream: OutputStream,range:DateRange?=null,zone:ZoneId=ZoneId.systemDefault(),asOf:LocalDate=LocalDate.now(zone)) {
+        stream.bufferedWriter(Charsets.UTF_8).apply { ReportRows.scopedCsv(snapshot,this,range,zone,asOf); flush() }
     }
 
-    fun pdf(snapshot: Snapshot, stream: OutputStream,range:DateRange?=null,zone:ZoneId=ZoneId.systemDefault()) {
-        val scoped=ReportRows.scoped(snapshot,range,zone)
+    fun pdf(snapshot: Snapshot, stream: OutputStream,range:DateRange?=null,zone:ZoneId=ZoneId.systemDefault(),asOf:LocalDate=LocalDate.now(zone)) {
+        val observed=Ledger.observedThrough(snapshot,asOf,zone)
+        val scoped=ReportRows.scoped(observed,range,zone)
         val document = PdfDocument()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val width = 595; val height = 842
@@ -32,7 +34,8 @@ object Reports {
             text("LumaFIN  /  Expense report",42f,49f,22f,true)
             text("Normalized ledger • page $number",42f,70f,10f)
             text(range?.let{"${it.start} through ${it.end} (${zone.id})"}?:"All recorded dates",42f,83f,9f)
-            y=100f
+            text("Recorded through $asOf · excludes future-dated entries",42f,96f,9f)
+            y=116f
         }
         fun room(lines: Float) {
             if (y+lines>800f) {
@@ -45,7 +48,7 @@ object Reports {
             text("Confirmed totals (separate currencies)",42f,y,14f,true); y+=24f
             for(code in scoped.map { it.entry.canonical.currency }.distinct().sorted()) {
                 room(50f)
-                val t=Ledger.totals(snapshot,code,from=range?.start,through=range?.end,zone=zone)
+                val t=Ledger.totals(observed,code,from=range?.start,through=range?.end,zone=zone)
                 text("$code   Net: ${ReportRows.decimal(t.net,code)}   Purchases: ${ReportRows.decimal(t.gross,code)}",42f,y,12f,true)
                 y+=17f
                 text("Adjustments: ${ReportRows.decimal(t.adjustments,code)}   Income: ${ReportRows.decimal(t.income,code)}   Movement: ${ReportRows.decimal(t.movement,code)}",42f,y,10f)

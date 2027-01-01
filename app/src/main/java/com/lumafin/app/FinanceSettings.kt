@@ -137,7 +137,7 @@ import java.time.LocalDate
         var exportCustom by remember{mutableStateOf(selectedRange)}
         val range=ReportPeriods.range(exportPeriod,LocalDate.now(),activity.salaryDay,exportCustom)
         ReportPeriodControls(exportPeriod,exportCustom,activity.salaryDay,{exportPeriod=it},{exportCustom=it})
-        Text("Export normalized transactions across all currencies for the selected dates. Linked refunds follow their original purchase; later refunds are labelled separately. Files are unencrypted and exclude receipt images, account references and locations.",color=muted,style=MaterialTheme.typography.bodySmall)
+        Text("Export normalized transactions across all currencies for the selected dates. Records through today only. Confirmed linked refunds follow their original purchase; returns outside the selected dates are labelled separately. Files are unencrypted and exclude receipt images, account references and locations.",color=muted,style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick={activity.chooseReport(false,range)},modifier=Modifier.weight(1f)) { Text("Export CSV") }
             Button(onClick={activity.chooseReport(true,range)},modifier=Modifier.weight(1f)) { Text("Export PDF") }

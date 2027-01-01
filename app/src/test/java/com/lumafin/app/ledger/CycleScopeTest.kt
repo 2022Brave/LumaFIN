@@ -28,18 +28,25 @@ class CycleScopeTest {
         val s=budget.copy(entries=purchases)
         val period=cycle.elapsed(today)
         assertEquals(DateRange(start,today),period)
-        assertEquals(40000L,MonthlyBudgets.progress(s,"INR",today,zone,cycle).single().spent)
-        assertEquals(80,MonthlyBudgets.crossings(budget,s,today,zone,cycle).single().level)
+        assertEquals(50000L,MonthlyBudgets.progress(s,"INR",today,zone,cycle).single().spent)
+        assertEquals(100,MonthlyBudgets.crossings(budget,s,today,zone,cycle).single().level)
         assertEquals(0L,MonthlyBudgets.progress(s,"INR",start.plusMonths(1),zone,cycle).single().spent)
         assertNotEquals(cycle.key(start),cycle.key(start.plusMonths(1)))
-        val rows=ReportRows.scoped(s,period,zone).filter{it.entry.canonical.currency=="INR"}
-        assertEquals(Ledger.totals(s,"INR",from=period.start,through=period.end,zone=zone).net,rows.sumOf{it.netExpenseMinor})
+        val observed=Ledger.observedThrough(s,today,zone)
+        val nowRows=ReportRows.scoped(s,period,zone,today).filter{it.entry.canonical.currency=="INR"}
+        assertEquals(Ledger.totals(observed,"INR",from=period.start,through=period.end,zone=zone).net,nowRows.sumOf{it.netExpenseMinor})
+        assertFalse(nowRows.any{it.entry.id=="late-refund"})
+        // When the late return actually occurs, the historical purchase is
+        // reduced even though the refund date lies outside the selected range.
+        val asOf=start.plusMonths(1)
+        val rows=ReportRows.scoped(s,period,zone,asOf).filter{it.entry.canonical.currency=="INR"}
+        assertEquals(40000L,rows.sumOf{it.netExpenseMinor})
         assertEquals(-10000L,rows.single{it.entry.id=="late-refund"}.netExpenseMinor)
         assertFalse(rows.single{it.entry.id=="late-refund"}.inDateRange)
         assertEquals(0L,rows.single{it.entry.id=="old-refund"}.netExpenseMinor)
         assertEquals(0L,rows.single{it.entry.id=="bill"}.netExpenseMinor)
         assertFalse(rows.any{it.entry.id=="nov"||it.entry.id=="future"})
-        val csv=StringBuilder().also{ReportRows.scopedCsv(s,it,period,zone)}.toString()
+        val csv=StringBuilder().also{ReportRows.scopedCsv(s,it,period,zone,asOf)}.toString()
         assertTrue(csv.contains("Net expense contribution"))
         assertTrue(csv.contains("No - linked adjustment"))
         assertTrue(csv.contains(",-100.00"))

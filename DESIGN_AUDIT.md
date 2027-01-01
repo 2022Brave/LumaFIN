@@ -290,3 +290,15 @@ search and transaction filters are independent, large font/long INR values
 wrap without clipping, accessible merchant/amount/status/disclosure, reduced
 motion, and frame pacing on both target phones. Rendered screenshot evidence
 and actual glass/device performance are still pending; do not mark UI complete.
+
+### After build #80 — observed reporting and identity clarity
+Source review: “recorded through today” conflicted with applying a future
+refund to a prior purchase; the day drill-down and exports could also diverge
+from observed reporting. Keep current exact values and layout; use one
+read-only date cutoff, explain it in existing report settings and PDF header.
+Later confirmed returns still adjust the original purchase. Do not create a
+forecast from future records, nor silently delete them. No new decorative
+surface, theme, motion or dependency. A conflicting explicit merchant label
+now requires review in the existing capture workflow. Screenshot review of
+the export text/long PDF header, physical capture accuracy and hardware
+validation remain pending; CI cannot establish visual quality.

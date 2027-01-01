@@ -52,7 +52,7 @@ object BankSms {
         if (draft.amount.isBlank()) return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         // Ambiguous masked identifiers must not disappear into an otherwise
         // classifiable purchase. Own-account transfers can name both legs.
-        if(PaymentDetails.conflictingCards(primary)||(draft.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(primary)))
+        if(PaymentDetails.conflictingCards(primary)||ReceiptDetails.conflictingMerchants(primary)||(draft.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(primary)))
             return AlertAssessment(AlertReason.IDENTITY_CONFLICT)
         val lower = primary.lowercase(Locale.ROOT)
         val metadata=PaymentDetails.parse(primary,TimeOrigin.SMS)

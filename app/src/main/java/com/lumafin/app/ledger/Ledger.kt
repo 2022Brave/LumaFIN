@@ -622,6 +622,13 @@ object Ledger {
         return attach(base, target, r.evidence).let{it.copy(snapshot=reconcileOutgoing(it.snapshot))}
     }
 
+    /** Read-only reporting projection. Future-dated records stay in the ledger
+     * but cannot change observed spending or linked adjustments before that day. */
+    fun observedThrough(s:Snapshot,day:LocalDate,zone:ZoneId=ZoneId.systemDefault()):Snapshot {
+        val entries=s.entries.filter{Instant.ofEpochMilli(it.canonical.epochMillis).atZone(zone).toLocalDate()<=day}
+        return if(entries.size==s.entries.size)s else s.copy(entries=entries)
+    }
+
     // Adjustments reduce the original expense's category, trip and date. Income/movement
     // remain separate. Different currencies are never combined.
     fun totals(s: Snapshot, currency: String, trip: String? = null, from: LocalDate? = null,

@@ -50,7 +50,7 @@ object SpendingForecast {
         var prior=range
         val historical=(1..3).map {
             prior=cycle.previous(prior)
-            val r=Insights.report(s,currency,null,Period.CUSTOM,prior.end,zone,custom=prior)
+            val r=Insights.report(s,currency,null,Period.CUSTOM,today,zone,custom=prior)
             // Require observed purchases across the previous period; cannot
             // infer missing bank data or that an empty day was a zero-spend day.
             if(r.totals.count<8||r.spendingDays<6||r.totals.net<=0||
@@ -61,7 +61,7 @@ object SpendingForecast {
             val priorDays=prior.days.toInt()
             val aligned=(elapsed*priorDays/length).coerceIn(1,priorDays-1)
             val tail=DateRange(prior.start.plusDays(aligned.toLong()),prior.end)
-            History(r,Insights.report(s,currency,null,Period.CUSTOM,prior.end,zone,custom=tail),tail.days.toInt())
+            History(r,Insights.report(s,currency,null,Period.CUSTOM,today,zone,custom=tail),tail.days.toInt())
         }
         val weight=BigDecimal.valueOf(elapsed.toLong()).divide(BigDecimal.valueOf(length.toLong()),12,RoundingMode.HALF_UP)
         fun project(recorded:Long,past:List<Pair<Int,Long>>):Forecast{

@@ -13,6 +13,13 @@ object ReceiptDetails {
     private val merchantLabel = Regex("(?i)^\\s*(?:merchant|seller|vendor|store name|outlet|station name|paid to|payee|merchant name|beneficiary name|recipient name)\\s*[:=]\\s*(.{2,100})$")
     fun explicitMerchant(text:String):Boolean =
         Regex("""(?im)^\s*(?:merchant(?: name)?|seller|vendor|store name|outlet|station name)\s*[:=]\s*\S""").containsMatchIn(text)
+    private val explicitMerchantValue=Regex("""(?im)\b(?:merchant(?: name)?|seller|vendor|store name|outlet|station name)[ \t]*[:=][ \t]*([^;\r\n]{2,100}?)(?=[ \t]+(?:merchant(?: name)?|seller|vendor|store name|outlet|station name)[ \t]*[:=]|[ \t]+(?:on|dated|ref(?:erence)?|UPI|VPA|avl|available)\b|[;\r\n]|$)""")
+    internal fun conflictingMerchants(raw:String):Boolean {
+        val values=explicitMerchantValue.findAll(SmsIntelligence.normalize(raw))
+            .map{MerchantLearning.merchantKey(it.groupValues[1].trim())}
+            .filter{it.isNotBlank()}.distinct().take(2).toList()
+        return values.size>1
+    }
     private val dateLabel = Regex("(?i)^\\s*(?:invoice date|transaction date|payment date|sale date|date)\\s*[:=]?\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})(?:\\s.*)?$")
     private val privateValue = Regex("(?i)\\b(?:otp|pin|password|account|card number|cvv)\\b|\\d{8,}|@|https?://")
     private val categoryRules = listOf(
@@ -58,7 +65,7 @@ object ReceiptDetails {
         val volumes = if (category == "Fuel") lines.mapNotNull { volume.matchEntire(it)?.groupValues?.get(1) }
             .mapNotNull { runCatching { BigDecimal(it).stripTrailingZeros().toPlainString() }.getOrNull() }
             .filter { runCatching { millilitres(it) }.isSuccess }.distinct() else emptyList()
-        return ReceiptHints(merchants.singleOrNull().orEmpty(), dates.singleOrNull()?.toString().orEmpty(), category, volumes.singleOrNull().orEmpty())
+        return ReceiptHints(if(conflictingMerchants(text))"" else merchants.singleOrNull().orEmpty(), dates.singleOrNull()?.toString().orEmpty(), category, volumes.singleOrNull().orEmpty())
     }
     fun millilitres(litres: String): Long = BigDecimal(litres.trim()).movePointRight(3).longValueExact().also { require(it in 1L..10_000_000L) }
 }

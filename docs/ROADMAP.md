@@ -226,3 +226,20 @@ supported. Seven synthetic regression scenarios; Android CI required.
 No production merge, release, scheduled automation, or new device claim.
 Physical SMS/receipt replay, visual review, secure backup/restore, glass
 performance and LumaOS/OBD-II remain outstanding.
+
+### Build #80 follow-up — observed reporting and source identity
+Build #80 verified green, isolated PR #22. Apply a read-only local-date
+cutoff to observed reporting: upcoming-dated purchases and refunds remain
+in Activity and the encrypted ledger, but cannot change spending before
+their date. Once a late refund occurs, attribute it to its original
+purchase, even outside the selected range. Keep dashboard, drill-down,
+six-month history, recurring hints, salary budgets, forecasts and user
+CSV/PDF exports consistent; freeze date/zone at export selection. This
+is date-based reporting, not historical reconstruction of edit/ingest time.
+Vehicle trip financial exports and complete account-journal work remain
+separate. Reject conflicting explicitly labelled merchant identities within
+an SMS, notification or OCR pass; preserve receipt original and review
+marker rather than guessing. Same normalized merchant repeats remain valid.
+Five new regression tests plus correction of prior future-refund fixtures.
+No package, crypto, schema, signing, external OCR or permission changes.
+Android CI and physical review required; no scheduled automation/release.

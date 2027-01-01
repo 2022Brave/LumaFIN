@@ -212,13 +212,14 @@ class MainActivity : ComponentActivity() {
     fun dismissReceiptStatus() { if (!receiptUi.value.busy) receiptUi.value=ReceiptUi() }
     private val reportMessage = mutableStateOf("")
     val exportStatus: String get() = reportMessage.value
-    private data class PendingExport(val range:DateRange?,val zone:ZoneId)
+    private data class PendingExport(val range:DateRange?,val zone:ZoneId,val asOf:LocalDate)
     private var pendingExport:PendingExport?=null
     private val csvPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> finishExport(uri,false) }
     private val pdfPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri -> finishExport(uri,true) }
     fun chooseReport(pdf:Boolean,range:DateRange?) {
         if(pendingExport!=null)return
-        pendingExport=PendingExport(range,ZoneId.systemDefault())
+        val zone=ZoneId.systemDefault()
+        pendingExport=PendingExport(range,zone,LocalDate.now(zone))
         val label=range?.let{"${it.start}-to-${it.end}"}?:"all-dates"
         try{if(pdf) pdfPicker.launch("LumaFIN-$label.pdf") else csvPicker.launch("LumaFIN-$label.csv")}
         catch(_:Exception){pendingExport=null;reportMessage.value="File picker unavailable."}
@@ -235,7 +236,7 @@ class MainActivity : ComponentActivity() {
             try {
                 withContext(Dispatchers.IO) {
                     val ledger=store.load()
-                    contentResolver.openOutputStream(uri,"w")?.use { if(pdf) Reports.pdf(ledger,it,request.range,request.zone) else Reports.csv(ledger,it,request.range,request.zone) } ?: error("File unavailable")
+                    contentResolver.openOutputStream(uri,"w")?.use { if(pdf) Reports.pdf(ledger,it,request.range,request.zone,request.asOf) else Reports.csv(ledger,it,request.range,request.zone,request.asOf) } ?: error("File unavailable")
                 }
                 reportMessage.value="Report saved to your chosen location."
             } catch(e:CancellationException) { throw e }
@@ -1535,7 +1536,8 @@ private fun DailyHeatmap(report: InsightReport, currency: String,snapshot:Snapsh
             FinChevron(details)
         }
         AnimatedVisibility(details,enter=fadeIn()+expandVertically(FinMotion.panel()),exit=fadeOut()+shrinkVertically(FinMotion.panel())){
-            val dayDetails=remember(snapshot,currency,trip,selected.day){Insights.dayDetails(snapshot,currency,trip,selected.day)}
+            val cutoff=report.observedThrough?:LocalDate.now()
+            val dayDetails=remember(snapshot,currency,trip,selected.day,cutoff){Insights.dayDetails(snapshot,currency,trip,selected.day,asOf=cutoff)}
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                 HorizontalDivider(color=outline)
                 Text("${dayDetails.totals.count} settled purchase(s)",style=MaterialTheme.typography.titleMedium)

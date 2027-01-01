@@ -10,19 +10,22 @@ import java.util.Locale
 data class MonthSpend(val month: YearMonth, val net: Long, val count: Int)
 data class RecurringHint(val merchant: String, val amount: Long, val lastDate: LocalDate, val times: Int)
 object AdvancedInsights {
-    fun months(s: Snapshot, currency: String, trip: String?, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<MonthSpend> =
-        (5L downTo 0L).map { offset ->
+    fun months(s: Snapshot, currency: String, trip: String?, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<MonthSpend> {
+        val observed=Ledger.observedThrough(s,today,zone)
+        return (5L downTo 0L).map { offset ->
             val month = YearMonth.from(today).minusMonths(offset)
-            val totals = Ledger.totals(s, currency, trip, month.atDay(1), minOf(month.atEndOfMonth(), today), zone)
+            val totals = Ledger.totals(observed, currency, trip, month.atDay(1), minOf(month.atEndOfMonth(), today), zone)
             MonthSpend(month, totals.net, totals.count)
         }
+    }
 
     /** A pattern, not a subscription contract or a prediction of a future charge.
      * Require 3 consecutive monthly payments at the same merchant and amount. */
     fun recurring(s: Snapshot, currency: String, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<RecurringHint> {
-        val adjusted = s.entries.filter { it.canonical.kind.adjustment && it.canonical.status == Status.SETTLED }
+        val observed=Ledger.observedThrough(s,today,zone)
+        val adjusted = observed.entries.filter { it.canonical.kind.adjustment && it.canonical.status == Status.SETTLED }
             .mapNotNull { it.canonical.originalId }.toSet()
-        return s.entries.filter { e -> val a = e.canonical
+        return observed.entries.filter { e -> val a = e.canonical
             a.kind == Kind.PURCHASE && a.status == Status.SETTLED && a.currency == currency &&
                 a.category == "Subscriptions" && !MerchantLearning.generic(a.party) && e.id !in adjusted
         }.groupBy { it.canonical.party.trim().lowercase(Locale.ROOT) to it.canonical.minor }

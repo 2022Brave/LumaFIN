@@ -25,7 +25,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
             // Unlabelled shared text is not trusted when it has balance/due/secret terms.
             if(Regex("(?i)\\b(?:balance|limit|due|otp|statement|cashback|offer)\\b").containsMatchIn(text)) ranked else general
         } else ranked
-        if(PaymentDetails.conflictingCards(text)||parsed.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(text))return null
+        if(PaymentDetails.conflictingCards(text)||ReceiptDetails.conflictingMerchants(text)||parsed.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(text))return null
         val hint = ReceiptDetails.suggest(text)
         val minor = runCatching { SharedText.minor(parsed.amount, parsed.currency) }.getOrNull() ?: return null
         val payment = ReceiptParser.successfulMerchant(text)

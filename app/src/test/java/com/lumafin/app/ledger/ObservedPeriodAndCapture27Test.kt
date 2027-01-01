@@ -73,7 +73,7 @@ class ObservedPeriodAndCapture27Test {
         assertEquals(DateRange(start,today),r.range)
         assertEquals(DateRange(start,LocalDate.of(2027,1,6)),r.requestedRange)
         assertEquals(DateRange(start.minusDays(26),start.minusDays(1)),r.comparisonRange)
-        assertEquals(40000L,r.totals.net)
+        assertEquals(50000L,r.totals.net)
         assertEquals(30000L,r.previousNet)
         assertEquals(today,r.recentDays.last().day)
         assertEquals(today,r.trend.last().through)
