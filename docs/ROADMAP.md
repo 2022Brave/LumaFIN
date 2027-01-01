@@ -133,3 +133,19 @@ journal and reversal lifecycle, receipt confidence, broader format fixtures,
 larger design/motion pass, actual app-content refraction, physical device
 upgrade/backup, OBD CarLink, performance and visual verification. No scheduled
 automation and no new dependency.
+
+### v0.28 candidate — reconciliation and original purchase selection
+v0.27.0 production #68 passed; main e93c69d7, signed APK and update.json
+published. Add typed pending-to-settled review evidence linking only for
+unique compatible UPI reference; retain canonical confirmed timestamp, category
+and totals. Contradictory same-reference merchant/account/card fields block
+batch auto-post; explicit own-account transfer legs remain movement. Reversal
+with explicit returned-credit evidence is a refund review, not automatic
+deletion or spending. Search eligible original purchases by date or merchant,
+show exact remaining refundable value, exclude exhausted and foreign currency
+rows, restore own allocation when editing. Same original-reference collision
+must be explicitly corrected rather than reused as refund ID. Regression tests
+for pending lifecycle, conflict ordering, refunds and transfers. Remaining:
+original/refund dual-reference metadata, account journal, robust refund
+lifecycle, receipt confidence, wider premium UI and motion, app-wide backdrop
+research, physical encrypted upgrade/backup, CarLink and device performance.

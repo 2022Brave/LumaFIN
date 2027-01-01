@@ -125,3 +125,23 @@ No existing data, signing or permission changes. Rendered source not available
 in this environment; visual review, device frame timing, contrast, TalkBack
 and actual receipt/SMS/OBD tests remain pending. This is a functional and small
 UI correctness batch, not a redesign signoff.
+
+## 1 January 2027 — v0.28 reconciliation and review candidate
+
+Baseline main e93c69d7, production #68 success, signed v0.27.0 and OTA
+manifest verified; installation not independently verified. Review source
+inspection: a single long original-purchase dropdown offered exhausted
+purchases and lacked date/remaining amount; review mixed party and monetary
+value in one line and hid source and time. Adopt a native searchable sheet
+(like the existing type picker, not another web component) with date,
+category, exact original and remaining amounts, explicit selection,
+48dp+ targets, and no global styling changes. Only eligible same-currency
+settled purchases appear; editing an adjustment restores its own allocation.
+The editor explains original-reference reuse versus the refund's own ID.
+Review shows distinct exact amount, source, date, status and canonical
+counterpart; no tweened money or decorative extra cards. Existing FinMotion,
+native sheet and reduced-motion platform policy retained. No new SDK, external
+dependency, permissions or persisted schema. No actual rendered screenshots
+or hardware available, so layout/large text/TalkBack, sheet transitions,
+refresh timing and glass are unvalidated; this is a targeted functional
+UI improvement, not visual signoff or wholesale redesign.
