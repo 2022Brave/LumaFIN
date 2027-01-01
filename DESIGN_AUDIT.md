@@ -145,3 +145,15 @@ dependency, permissions or persisted schema. No actual rendered screenshots
 or hardware available, so layout/large text/TalkBack, sheet transitions,
 refresh timing and glass are unvalidated; this is a targeted functional
 UI improvement, not visual signoff or wholesale redesign.
+
+
+## 1 January 2027 — receipt evidence status, v0.28.1 functional candidate
+Source inspection found a generic missing-amount label when different OCR
+passes disagree on status or timestamp. Keep existing native receipt log
+and diagnostic rows. Add concise plain-language evidence quality and a
+time-conflict diagnostics count; avoid numerical confidence, pills or
+decorative effects. Existing encrypted originals stay available for
+manual correction. No new material treatment, animation or layout.
+CI verifies source and synthetic tests; rendered screenshots and actual
+receipt ingestion latency still need verification on both phones. This
+functional correction is independent of draft Silk redesign PR #22.

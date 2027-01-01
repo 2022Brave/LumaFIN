@@ -76,16 +76,18 @@ object ReceiptReader {
 
     private fun recognizeFile(file:File,mime:String,caption:String,enhanced:Boolean):String {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            val note=caption.take(2000).trim()
-            fun withCaption(text:String)=listOf(text,note).filter{it.isNotBlank()}.distinct().joinToString("\n").take(12000)
             fun recognize(bitmap: Bitmap): String = try {
                 fun scan(image:Bitmap)=runCatching{
                     Tasks.await(recognizer.process(InputImage.fromBitmap(image,0)),10,TimeUnit.SECONDS).text
                 }.getOrDefault("")
                 val first=scan(bitmap)
-                val combined=withCaption(first)
-                if(!enhanced && ReceiptParser.parse(combined).amount.isNotBlank() && ReceiptDetails.suggest(combined).merchant.isNotBlank() &&
-                    (PaymentReference.extract(combined).isNotBlank() || !combined.contains("UPI",true))) first
+                // A clear non-payment invoice need not be rescanned. A
+                // plausible settled receipt always gets a contrast pass;
+                // user captions cannot qualify the original for fast-path.
+                if(!enhanced && !ReceiptParser.explicitSuccess(first) &&
+                    ReceiptParser.parse(first).amount.isNotBlank() &&
+                    ReceiptDetails.suggest(first).merchant.isNotBlank() &&
+                    (PaymentReference.extract(first).isNotBlank() || !first.contains("UPI",true))) ReceiptRecognition.choose(listOf(first))
                 else {
                     // Dark-on-dark and low-resolution receipts fail the default pass.
                     // Invert dark backgrounds and stretch grayscale contrast with a bounded upsample.
@@ -108,7 +110,7 @@ object ReceiptReader {
                         scan(retry)
                     }finally{retry.recycle()}
                     val passes=mutableListOf(first,second)
-                    if(enhanced&&ReceiptParser.parse(ReceiptRecognition.choose(passes,note)).amount.isBlank()){
+                    if(enhanced&&ReceiptParser.parse(ReceiptRecognition.choose(passes)).amount.isBlank()){
                         // Explicit retry may fix sideways scans. Recheck both orientations;
                         // competing readable amounts/references must remain in review.
                         for(angle in listOf(90f,270f)){
@@ -127,7 +129,7 @@ object ReceiptReader {
                     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                         PdfRenderer(descriptor).use { pdf ->
                             require(pdf.pageCount in 1..3) { "Use a receipt PDF of at most three pages." }
-                            (0 until pdf.pageCount).joinToString("\n") { i ->
+                            (0 until pdf.pageCount).map { i ->
                                 pdf.openPage(i).use { page ->
                                     val scale = minOf(2f, MAX_DIMENSION.toFloat() / maxOf(page.width, page.height))
                                     val bitmap = Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
@@ -145,9 +147,9 @@ object ReceiptReader {
                     var sample = 1
                     while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_DIMENSION) sample *= 2
                     val bitmap = requireNotNull(BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }))
-                    recognize(bitmap)
+                    listOf(recognize(bitmap))
                 }
-            } catch (_: Exception) { "" } finally { recognizer.close() }
-            return if(result.contains(ReceiptRecognition.CONFLICT)) ReceiptRecognition.CONFLICT else withCaption(result)
+            } catch (_: Exception) { emptyList() } finally { recognizer.close() }
+            return ReceiptRecognition.document(result,caption)
     }
 }

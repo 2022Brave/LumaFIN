@@ -149,3 +149,21 @@ for pending lifecycle, conflict ordering, refunds and transfers. Remaining:
 original/refund dual-reference metadata, account journal, robust refund
 lifecycle, receipt confidence, wider premium UI and motion, app-wide backdrop
 research, physical encrypted upgrade/backup, CarLink and device performance.
+
+
+### v0.28.1 candidate — receipt and printed-time integrity
+Production v0.28 build #70 passed. Silk redesign PR #22 build #71 passed;
+visual/device validation remains pending and its changes are isolated.
+This functional candidate requires independent CI and signed-release
+verification. Compare bounded on-device OCR passes for explicit status,
+purpose, amount, reference, merchant, card/account and timestamp conflicts.
+Do not collapse multiple financial PDF pages or use a share caption to
+supply missing settlement proof or change financial identity. Store the
+encrypted original and a review reason; unresolved conflict markers
+survive automatic retry. Receipt quality describes evidence completeness
+rather than a guessed OCR confidence percentage. SMS/notification time
+conflicts retain a minimal review marker, not a fabricated payment date.
+Absent time still retains source-labelled capture time. No data migration,
+permission, dependency, signing or remote OCR changes. Synthetic tests
+cover these guardrails. Physical receipt layouts, large PDF timing,
+device time zones and upgrade/restore remain pending.

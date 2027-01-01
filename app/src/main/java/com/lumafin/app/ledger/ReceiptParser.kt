@@ -104,10 +104,13 @@ object ReceiptParser {
     // A complete INR amount and explicit success on the same line. Never infer
     // payment from generic "paid", an invoice total, or status-bar numbers.
     private val successWithAmount=Regex("""(?im)^[ \t]*(?:(?:payment successful(?:ly)?|paid successfully|transaction successful(?:ly)?|payment completed|transaction completed|payment done successfully)[ \t]*[:–-]?[ \t]*(?:₹|INR|Rs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?|(?:₹|INR|Rs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?[ \t]+paid successfully)[ \t]*[✅✔✓]?[ \t]*$""")
+    internal fun settlementHeading(raw:String):Boolean {
+        val text=SmsIntelligence.normalize(raw)
+        return successLine.containsMatchIn(text)||successWithAmount.containsMatchIn(text)
+    }
     fun explicitSuccess(raw: String): Boolean {
         val text=SmsIntelligence.normalize(raw)
-        return (successLine.containsMatchIn(text)||successWithAmount.containsMatchIn(text)) &&
-        !SharedText.blocksSettlement(text)
+        return settlementHeading(text) && !SharedText.blocksSettlement(text)
     }
     fun successfulMerchant(text: String): Boolean = explicitSuccess(text) &&
         !Regex("(?i)\\b(?:money transfer|own.account|self transfer|credit card bill|repayment|recharge|cash withdrawal|refund|payment received|received from|credited to|collect request)\\b").containsMatchIn(SmsIntelligence.normalize(text))

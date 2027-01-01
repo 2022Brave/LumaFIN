@@ -31,7 +31,8 @@ class Automation19Test {
         assertEquals(Kind.PURCHASE,e.kind)
         assertEquals(Status.SETTLED,e.status)
         assertEquals(50000L,e.minor)
-        assertNotEquals(Status.SETTLED,receipt(text+"\nPayment failed")!!.status)
+        // Contradictory success/failure must remain unresolved, not a posted payment.
+        assertNull(receipt(text+"\nPayment failed"))
         assertNull(receipt(text+"\nTotal paid: INR 600"))
     }
     @Test fun historicalRescanRefinesOnlyUntouchedUnknownAlert(){
