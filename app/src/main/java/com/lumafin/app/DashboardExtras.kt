@@ -94,32 +94,46 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
     }
 }
 
-@Composable internal fun MonthlyInsights(s: Snapshot, currency:String, trip:String?, today:LocalDate) {
-    val months=remember(s,currency,trip,today) { AdvancedInsights.months(s,currency,trip,today) }
+@Composable internal fun MonthlyInsights(s: Snapshot, currency:String, trip:String?, today:LocalDate,
+                                          cycle:RecurringCycle=RecurringCycle(), previousSalary:Boolean=false) {
+    val cycles=remember(s,currency,trip,today,cycle) { AdvancedInsights.cycles(s,currency,trip,today,cycle) }
     val recurring=remember(s,currency,today,trip) { if(trip==null) AdvancedInsights.recurring(s,currency,today) else emptyList() }
-    if(months.all { it.count==0 }) return
-    val max=months.maxOf { it.net }.coerceAtLeast(1L)
-    var selected by remember(months) { mutableIntStateOf(months.lastIndex) }
+    if(cycles.all { it.count==0 }) return
+    val max=cycles.maxOf { it.net }.coerceAtLeast(1L)
+    var selected by remember(cycle,cycles.last().range,previousSalary,currency,trip) {
+        mutableIntStateOf(if(previousSalary) cycles.lastIndex-1 else cycles.lastIndex)
+    }
+    val dateFormat=DateTimeFormatter.ofPattern("d MMM yy")
+    fun label(c:CycleSpend) = if(cycle.isSalary)
+        "${c.range.start.format(dateFormat)} – ${c.observedThrough.format(dateFormat)}"
+    else c.range.start.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
     Panel {
-        Text("Six-month trend",style=MaterialTheme.typography.titleLarge)
-        val current=months[selected]
-        FinAmount(money(current.net,currency),MaterialTheme.typography.headlineMedium,lime)
-        Text(current.month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))+if(selected==months.lastIndex) " · month to date" else "",color=muted)
+        Text(if(cycle.isSalary) "Six salary cycles" else "Six-month trend",style=MaterialTheme.typography.titleLarge)
+        val current=cycles[selected]
+        if(current.count==0) Text("No recorded purchases",style=MaterialTheme.typography.titleMedium,color=ivory)
+        else FinAmount(money(current.net,currency),MaterialTheme.typography.headlineMedium,lime)
+        Text(label(current)+if(current.partial) " · to date" else "",color=muted)
         Row(Modifier.fillMaxWidth().height(126.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            months.forEachIndexed { i,m ->
-                val fraction=rememberUpdatedState((m.net.toDouble()/max).toFloat().coerceIn(0f,1f))
-                val tint=androidx.compose.animation.animateColorAsState(if(i==selected) lime else raised,FinMotion.change(),label="Month selection")
-                Column(Modifier.weight(1f).fillMaxHeight().clickable { selected=i }.semantics { contentDescription=m.month.toString()+": "+money(m.net,currency); this.selected=i==selected },
-                    horizontalAlignment=Alignment.CenterHorizontally) {
+            cycles.forEachIndexed { i,c ->
+                val fraction=rememberUpdatedState((c.net.toDouble()/max).toFloat().coerceIn(0f,1f))
+                val tint=androidx.compose.animation.animateColorAsState(if(i==selected) lime else raised,FinMotion.change(),label="Cycle selection")
+                Column(Modifier.weight(1f).fillMaxHeight().clickable { selected=i }.semantics {
+                    contentDescription=label(c)+(if(c.partial) ", to date" else "")+": "+
+                        (if(c.count==0) "No recorded purchases" else money(c.net,currency))
+                    this.selected=i==selected
+                },horizontalAlignment=Alignment.CenterHorizontally) {
                     Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.BottomCenter) {
                         PrecisionBar(fraction,tint,Modifier.fillMaxWidth(.68f).fillMaxHeight())
                     }
                     Spacer(Modifier.height(5.dp))
-                    Text(m.month.format(DateTimeFormatter.ofPattern("MMM")),color=if(i==selected) lime else muted,style=MaterialTheme.typography.labelSmall)
+                    Text(c.range.start.format(DateTimeFormatter.ofPattern("MMM")),color=if(i==selected) lime else muted,style=MaterialTheme.typography.labelSmall)
                 }
             }
         }
-        Text("Tap a month. Returns reduce the original purchase month.",color=muted,style=MaterialTheme.typography.bodySmall)
+        Text(if(cycle.isSalary) "Labels show cycle start months. Returns reduce the original purchase cycle."
+            else "Tap a month. Returns reduce the original purchase month.",color=muted,style=MaterialTheme.typography.bodySmall)
+        if(cycles.last().partial) Text("Latest bar covers only the elapsed days; an empty bar need not mean no spending.",
+            color=muted,style=MaterialTheme.typography.bodySmall)
     }
     if(recurring.isNotEmpty()) Panel {
         Text("Possible recurring payments",style=MaterialTheme.typography.titleLarge)

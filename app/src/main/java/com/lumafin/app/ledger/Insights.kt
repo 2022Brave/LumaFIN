@@ -105,8 +105,15 @@ object Insights {
         // Keep the selected range for context, but use the observed range for
         // totals, heatmap, charts and the exact comparison dates.
         val range=requested?.let{if(it.start>today)null else DateRange(it.start,minOf(it.end,today))}
-        val prior = if (period != Period.ALL && range != null)
-            DateRange(range.start.minusDays(range.days), range.start.minusDays(1)) else null
+        val prior = if (period != Period.ALL && range != null) {
+            if (period == Period.SALARY || period == Period.PREVIOUS_SALARY) {
+                // Compare the same elapsed days from the preceding salary boundary,
+                // not the tail of that cycle. Never spill into an earlier cycle.
+                val preceding = RecurringCycle(salaryDay).previous(range)
+                val through = preceding.start.plusDays(range.days - 1)
+                if (through <= preceding.end) DateRange(preceding.start,through) else null
+            } else DateRange(range.start.minusDays(range.days), range.start.minusDays(1))
+        } else null
         var hasPriorEvidence=false
         val width = if (range == null) 1L else ((range.days + 11L) / 12L).coerceAtLeast(1L)
         val bins = if (range == null) LongArray(0) else LongArray(((range.days + width - 1) / width).toInt())

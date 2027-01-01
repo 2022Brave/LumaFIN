@@ -794,7 +794,9 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                 AnalyticsTab.TRENDS->{
                                     PeriodComparison(report,selectedCurrency)
                                     SpendingDashboard(report,selectedCurrency,snapshot,selectedTrip,tab)
-                                    MonthlyInsights(snapshot,selectedCurrency,selectedTrip,day)
+                                    MonthlyInsights(snapshot,selectedCurrency,selectedTrip,day,
+                                        RecurringCycle(if(period==Period.SALARY||period==Period.PREVIOUS_SALARY) activity.salaryDay else null),
+                                        previousSalary=period==Period.PREVIOUS_SALARY)
                                 }
                                 AnalyticsTab.BREAKDOWN->SpendingDashboard(report,selectedCurrency,snapshot,selectedTrip,tab)
                                 AnalyticsTab.BUDGETS->{

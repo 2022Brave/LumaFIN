@@ -335,3 +335,15 @@ label; generic UPI recipients remain unclassified. No permission, sender
 allowlist, schema, crypto, scoring or UI changes. Nine synthetic tests;
 CI and physical SMS/notification validation pending. Some combined
 notifications need manual review rather than false automation.
+
+### Build #87 follow-up — salary-cycle trends and comparison integrity
+Build #87 verified green. Trends now use six consecutive salary windows
+when Current/Previous salary is selected, retain calendar months otherwise,
+and identify partial windows and periods with no recorded purchases.
+Prior salary comparisons align to the same elapsed day from the preceding
+salary boundary; suppress comparisons if that preceding cycle is shorter
+than the selected elapsed period rather than borrowing dates across cycles.
+All amounts use the existing observed ledger, currency/trip filters and
+linked original-purchase return attribution. Six synthetic tests added.
+No ledger/storage/migrations or permission changes. CI and physical
+large-font/chart/date-filter validation pending.

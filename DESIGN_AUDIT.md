@@ -380,3 +380,18 @@ balance/limit suffix currency improves financial clarity without making
 an incidental balance a payment. Nine synthetic tests; Android CI and
 physical approved-source/review replay testing pending. No screenshots or
 device performance claims.
+
+### After build #87 — salary-cycle reporting
+Source audit identified a calendar-only trend under salary filtering and a
+comparison aligned to the previous period's tail rather than its start.
+Retain the native six-bar chart and precision-motion primitives. When a
+salary filter is selected, bars represent salary windows with an exact
+selected date range, start-month labels and an explicit partial-period
+note. Distinguish a fully refunded purchase from missing recorded activity;
+do not present missing data as confirmed zero spending. Keep the existing
+currency formatting, scope controls, selection semantics and no new
+decorative surfaces. No invented intermediate financial amounts. Suppress
+unequal-length comparison rather than imply equivalence. Source review
+only; actual rendered screenshots, TalkBack, large-font layout and device
+frame measurements pending. Six synthetic regression tests; Android CI
+pending.

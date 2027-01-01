@@ -74,4 +74,94 @@ class CycleScopeTest {
         assertNull(SpendingForecast.estimate(s,"INR",start.plusDays(5),zone,cycle))
         assertEquals(LocalDate.of(2027,2,28),RecurringCycle(31).containing(LocalDate.of(2027,3,1)).start)
     }
+
+    @Test fun sixSalaryCyclesAreContiguousAndUseObservedNetSpending(){
+        val date=LocalDate.of(2027,1,8)
+        val e=listOf(
+            event("before",start.minusDays(1),90000),
+            event("dec",start,50000),
+            event("dec-last",date.minusDays(2),20000),
+            event("jan",date.minusDays(1),30000),
+            event("refund",date,10000,Kind.REFUND,"dec"),
+            event("future-refund",date.plusDays(1),10000,Kind.REFUND,"jan"),
+            event("future",date.plusDays(1),90000),
+            event("settlement",date,50000,Kind.CARD_SETTLEMENT),
+            event("foreign",date,77000,currency="USD"),
+            event("pending",date,65000,status=Status.PENDING)
+        ).map(::entry)
+        val series=AdvancedInsights.cycles(Snapshot(entries=e),"INR",null,date,cycle,zone)
+        assertEquals(6,series.size)
+        assertTrue(series.zipWithNext().all{(a,b)->a.range.end.plusDays(1)==b.range.start})
+        assertEquals(DateRange(start,date.minusDays(2)),series[4].range)
+        assertEquals(60000L,series[4].net)
+        assertEquals(2,series[4].count)
+        assertFalse(series[4].partial)
+        assertEquals(DateRange(date.minusDays(1),LocalDate.of(2027,2,6)),series.last().range)
+        assertEquals(30000L,series.last().net)
+        assertEquals(date,series.last().observedThrough)
+        assertTrue(series.last().partial)
+        assertEquals(1,series.last().count)
+    }
+
+    @Test fun day31SalaryHistoryClampsLeapAndNonLeapBoundaries(){
+        for(year in listOf(2027,2028)){
+            val febEnd=YearMonth.of(year,2).atEndOfMonth()
+            val rows=AdvancedInsights.cycles(Snapshot(),"INR",null,LocalDate.of(year,3,1),RecurringCycle(31),zone)
+            assertEquals(febEnd,rows.last().range.start)
+            assertEquals(LocalDate.of(year,3,30),rows.last().range.end)
+            assertEquals(febEnd.minusDays(1),rows[4].range.end)
+            assertTrue(rows.zipWithNext().all{(a,b)->a.range.end.plusDays(1)==b.range.start})
+            assertTrue(rows.all{it.count==0&&it.net==0L})
+        }
+    }
+
+    @Test fun calendarHistoryAgreesWithExistingCalendarTotals(){
+        val s=Snapshot(entries=listOf(entry(event("month",today,50000)),
+            entry(event("last",today.minusMonths(1),30000))))
+        val original=AdvancedInsights.months(s,"INR",null,today,zone)
+        val cycles=AdvancedInsights.cycles(s,"INR",null,today,RecurringCycle(),zone)
+        assertEquals(original.map{it.net to it.count},cycles.map{it.net to it.count})
+        assertEquals(original.map{it.month},cycles.map{YearMonth.from(it.range.start)})
+    }
+
+    @Test fun salaryComparisonsUseSameElapsedDaysFromPreviousSalaryBoundary(){
+        val date=start.plusDays(4)
+        val prior=start.minusMonths(1)
+        val s=Snapshot(entries=listOf(
+            entry(event("now",date,40000)),
+            entry(event("prior-early",prior,30000)),
+            entry(event("prior-late",start.minusDays(1),90000)),
+            entry(event("return",date,10000,Kind.REFUND,"prior-early")),
+            entry(event("future-return",date.plusDays(1),5000,Kind.REFUND,"prior-early"))
+        ))
+        val report=Insights.report(s,"INR",null,Period.SALARY,date,zone,salaryDay=7)
+        assertEquals(DateRange(start,date),report.range)
+        assertEquals(DateRange(prior,prior.plusDays(4)),report.comparisonRange)
+        assertEquals(20000L,report.previousNet)
+        assertEquals(40000L,report.totals.net)
+    }
+
+    @Test fun comparisonDoesNotSpillIntoAnotherCycleWhenPrecedingCycleIsShorter(){
+        val salary=RecurringCycle(31)
+        val day=LocalDate.of(2027,3,30)
+        val start=salary.containing(day).start
+        val s=Snapshot(entries=listOf(entry(event("now",day,60000)),
+            entry(event("preceding",salary.previous(salary.containing(day)).start,30000))))
+        val report=Insights.report(s,"INR",null,Period.SALARY,day,zone,salaryDay=31)
+        assertEquals(DateRange(start,day),report.range)
+        assertNull(report.comparisonRange)
+        assertNull(report.previousNet)
+        val previous=Insights.report(s,"INR",null,Period.PREVIOUS_SALARY,day.plusDays(1),zone,salaryDay=31)
+        assertNull(previous.previousNet)
+    }
+
+    @Test fun historicalCycleTripScopeKeepsLinkedRefundAndDistinguishesNoRecordedPurchases(){
+        val purchase=event("trip",start,30000).copy(trip="Road")
+        val s=Snapshot(entries=listOf(entry(purchase),entry(event("other",start,40000)),
+            entry(event("refund",today,30000,Kind.REFUND,purchase.sourceId))))
+        val rows=AdvancedInsights.cycles(s,"INR","Road",today,cycle,zone)
+        assertEquals(0L,rows.last().net)
+        assertEquals(1,rows.last().count)
+        assertTrue(rows.dropLast(1).all{it.count==0})
+    }
 }
