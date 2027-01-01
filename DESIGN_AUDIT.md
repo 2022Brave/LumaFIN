@@ -395,3 +395,10 @@ unequal-length comparison rather than imply equivalence. Source review
 only; actual rendered screenshots, TalkBack, large-font layout and device
 frame measurements pending. Six synthetic regression tests; Android CI
 pending.
+
+### After build #89 — linked merchant categorization
+No UI changes. Reuse existing category provenance and review/sorting controls.
+Only a compatible settled attachment that supplies new merchant/status context
+can refine a previously uncategorized, automatically captured purchase.
+No new payment inference, visual changes or external dependency. Eight
+synthetic tests; CI and physical capture replay pending.

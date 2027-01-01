@@ -355,3 +355,15 @@ Update the fixture to verify both inclusive start-aligned boundaries and
 exclude activity immediately outside them, while retaining future-entry,
 refund, settlement, total and chart checks. No application code or release
 identity changes. Replacement CI pending.
+
+### Build #89 follow-up — category enrichment after linking
+Build #89 verified green. Compatible settled automatic evidence that adds a
+merchant identity or confirms a previously pending, uncategorized purchase
+can now trigger local category inference from the merged canonical identity.
+Preserve explicit user categories, edits, existing classified purchases,
+original evidence, measured fuel volumes, status and payment reference rules.
+An always-ask merchant preference still suppresses category inference.
+Recognize additional explicit Indian merchant descriptions and reject exact
+payment-processor labels and normalized handles as category-learning keys.
+Eight synthetic tests added. No new permissions, UI or schema modifications.
+Android CI and physical SMS/receipt replay validation pending.

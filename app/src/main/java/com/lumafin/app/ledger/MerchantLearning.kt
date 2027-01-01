@@ -25,14 +25,16 @@ object MerchantLearning {
     // Never merge different businesses by fuzzy spelling, UPI handles, order
     // IDs, or prefixes. Only normalize typography for learned category hints;
     // exact persisted preference keys and transaction matching stay unchanged.
-    private val processorNames=setOf("paytm","phonepe","google pay","gpay","bhim","cred","amazon pay","upi payment")
-    fun learnable(party:String)=canRemember(party)&&merchantKey(party) !in processorNames
+    private val processorNames=setOf("paytm","paytm payments bank","phonepe","phonepe payments","google pay","gpay",
+        "bhim","cred","cred pay","amazon pay","upi payment","razorpay","cashfree","cashfree payments","billdesk")
+    private fun validAlias(party:String)=canRemember(party)&&merchantKey(party) !in processorNames
+    fun learnable(party:String)=alias(party)!=null
     internal fun alias(party:String):String?{
-        if(!learnable(party))return null
+        if(!validAlias(party))return null
         val normalized=Normalizer.normalize(party,Normalizer.Form.NFKC)
             .replace(Regex("[‐‑‒–—−]"),"-").replace('’','\'').replace('‘','\'')
         val result=merchantKey(normalized)
-        return result.takeIf{learnable(it)}
+        return result.takeIf{validAlias(it)}
     }
     /** Do not use approximate matching when the user has already taught this alias,
      * including an explicit always-ask preference or conflicting choices. */
@@ -55,16 +57,16 @@ object MerchantLearning {
         return Result(s.copy(merchantPreferences=s.merchantPreferences.filterNot{it.merchant==p.merchant&&it.currency==p.currency}),Outcome.ADDED,"Merchant preference removed; past logs unchanged")
     }
     private val rules=listOf(
-        "Chai" to "\\b(?:chai|tea stall|tea shop)\\b",
+        "Chai" to "\\b(?:chai|tea stall|tea shop|tea house)\\b",
         "Coffee" to "\\b(?:coffee|espresso|cafe|café)\\b",
         "Parking" to "\\b(?:parking|car park)\\b",
-        "Fuel" to "\\b(?:petrol pump|fuel station|filling station|diesel pump|fuel outlet)\\b",
-        "Tolls" to "\\b(?:toll plaza)\\b",
-        "Groceries" to "\\b(?:supermarket|grocery|groceries|dmart|d-mart|bigbasket)\\b",
-        "Health" to "\\b(?:pharmacy|chemist shop|medical store|diagnostic centre|diagnostic center)\\b",
-        "Transport" to "\\b(?:taxi|cab service)\\b",
+        "Fuel" to "\\b(?:petrol pump|fuel station|filling station|diesel pump|fuel outlet|petrol bunk)\\b",
+        "Tolls" to "\\b(?:toll plaza|toll gate)\\b",
+        "Groceries" to "\\b(?:supermarket|grocery|groceries|dmart|d-mart|bigbasket|kirana)\\b",
+        "Health" to "\\b(?:pharmacy|chemist shop|medical store|diagnostic centre|diagnostic center|dental clinic|eye clinic)\\b",
+        "Transport" to "\\b(?:taxi|cab service|metro rail|bus service)\\b",
         "Stay" to "\\b(?:hotel|guest house)\\b",
-        "Food" to "\\b(?:restaurant|dhaba|canteen|bakery)\\b"
+        "Food" to "\\b(?:restaurant|dhaba|canteen|bakery|sweet shop|mithai)\\b"
     ).map{(c,p)->c to Regex(p)}
     fun suggest(s:Snapshot,e:Evidence):CategorySuggestion? {
         if(e.status!=Status.SETTLED || (!e.kind.expense && !(e.kind==Kind.UNKNOWN&&e.payment.outgoing)))return null

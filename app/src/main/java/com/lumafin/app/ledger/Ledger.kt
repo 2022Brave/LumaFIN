@@ -660,7 +660,18 @@ object Ledger {
             categoryOrigin = if(takeCategory) e.categoryOrigin else a.categoryOrigin,
             fuelPurchasedMillilitres = mergedVolume
         )
-        val updated = entry.copy(canonical = merged, evidence = entry.evidence + e)
+        // A previously uncategorized automatic purchase may acquire its
+        // actual merchant or settled status from compatible supporting evidence.
+        // Use the merged identity only for a category hint; never learn from
+        // a pending confirmation, manual edit, or already categorized record.
+        val automaticSources = setOf(Source.SMS,Source.NOTIFICATION,Source.RECEIPT,Source.SHARED_TEXT)
+        val categorized = if(a.category=="Other" && a.categoryOrigin!=CategoryOrigin.USER &&
+            entry.revisions.isEmpty() && a.source in automaticSources && e.source in automaticSources &&
+            e.status==Status.SETTLED && merged.status==Status.SETTLED && merged.kind==Kind.PURCHASE &&
+            (a.status!=Status.SETTLED || a.party!=merged.party) &&
+            merged.categoryOrigin!=CategoryOrigin.USER && merged.fuelPurchasedMillilitres==null)
+            MerchantLearning.applyIncoming(s,merged) else merged
+        val updated = entry.copy(canonical = categorized, evidence = entry.evidence + e)
         return Result(s.copy(entries = s.entries.map { if (it.id == entry.id) updated else it }), Outcome.ATTACHED, "Linked as supporting evidence; counted once")
     }
 

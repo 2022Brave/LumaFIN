@@ -149,3 +149,14 @@ message or guessed money is stored for ambiguous digests. Conflicting
 explicit single-payment card identities also remain in review. Explicit
 owner-facing outgoing confirmation with a merchant label may classify a
 purchase; a generic recipient alone is still not purchase evidence.
+
+## Linked category enrichment (build #89 follow-up)
+After an already permitted attachment, a previously uncategorized automatic
+purchase with newly identified merchant or confirmed settlement may receive
+a category suggestion using its merged canonical identity. This is not a
+new payment, merchant match, or authorization to bypass a conflict.
+Incoming pending alerts, manual or revised records, explicit user category
+choices, measured fuel receipts and existing categorized purchases do not
+receive this additional automatic refinement. Attach original observations
+unchanged; preserve reference and amounts. No learning from exact processor
+names or normalized UPI handles/long digit sequences.
