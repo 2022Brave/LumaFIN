@@ -255,3 +255,20 @@ Android CI and installed visual review required. No production release,
 new dependencies, storage format or permission changes. Complete immutable
 review-correction provenance, physical capture/backup/sync, chart and glass
 device validation remain pending. No scheduled automation.
+
+### Build #82 follow-up — portable backup and receipt integrity
+Build #82 verified green; keep production unchanged. Validate portable
+snapshots before backup and before restore staging: record ownership,
+canonical source, unique receipt/review/trip identities, linked returns
+and exact currency totals. Reject coercion of fractional/string integer
+fields in portable archive decoding. Preserve existing installed-ledger
+decoder compatibility, encrypted formats, aliases and signing. Refuse to
+interpret interrupted ledger-write artifacts as an empty ledger. Authenticate
+and verify receipt identity before reuse, export or restore; bound ciphertext
+reads before allocating and allow exact-original reimport to repair damaged
+receipt ciphertext. Eight synthetic tests added; Android CI pending.
+Physical upgrade, biometric access, wrong-passphrase/tampered archive,
+interrupted restore and cross-device restore tests remain pending. Existing
+encrypted receipts may survive a failed metadata commit as unreferenced
+originals; do not delete originals automatically, and allow validated reuse
+on retry. No UI changes, production release or scheduled automation.

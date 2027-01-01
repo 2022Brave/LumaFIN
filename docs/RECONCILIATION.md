@@ -88,3 +88,14 @@ target for link/dismiss actions. A stale editor must be reopened, not silently
 rebased. No bulk dismiss. This preserves stable source identity and original
 receipt attachments; immutable review-correction provenance beyond the existing
 ledger edit history is pending a dedicated schema-compatible design.
+
+## Portable archive integrity
+Validate snapshots before export or restoration: a recorded source belongs
+to one transaction, but may have a contradictory observation quarantined
+in review; canonical evidence must retain its original source key. Reject
+duplicate identities, invalid linked-return allocations and overflow in
+currency totals. Decode portable integer amounts without JSON numeric
+coercion. Preserve the archive format and installed ledger compatibility;
+an inconsistent archive is rejected, not silently repaired. Restoration
+still requires an empty ledger. An authenticated receipt must also match
+its SHA-256 content identity before it can be reused.

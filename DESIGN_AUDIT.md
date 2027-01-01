@@ -320,3 +320,12 @@ separate data-model task (this checkpoint does not claim to implement it).
 Six synthetic tests; no rendered screenshots available in this environment.
 Check large font, TalkBack, original receipt access, source comparison,
 dialog cancellation, editor state and physical animation in preview.
+
+### After build #82 — backup and original-receipt integrity
+No visual components changed. Financial and privacy gate: reject inconsistent
+portable archives rather than silently modifying data; preserve duplicate
+observations legitimately quarantined in review, installed ledger decoding
+compatibility, Keystore aliases and portable encryption format. Re-authenticate
+existing receipts before reuse and bound encrypted receipt reads. Eight
+synthetic regression tests added; CI and physical restore/upgrade validation
+pending. No rendered screenshots or device performance claims for this batch.
