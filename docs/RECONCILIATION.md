@@ -137,3 +137,15 @@ receipt as supporting evidence and retain the review decision; do not
 replace canonical amount, date, category or reference. Contradictory or
 unreadable OCR, unconfirmed status, stale candidates and existing strong
 reference conflicts use normal review. Capture time is not payment time.
+
+## SMS amount roles and combined alerts (build #86 follow-up)
+A labelled remaining balance/credit limit can use INR before or after
+the value. Exclude only incidental labelled values from payment parsing,
+not a balance that is explicitly the subject of a debit/credit action.
+A separately stated payment event with its own amount is not equivalent
+to a repeated amount label; multiple independently stated events in one
+SMS/notification are quarantined rather than collapsed by amount. No raw
+message or guessed money is stored for ambiguous digests. Conflicting
+explicit single-payment card identities also remain in review. Explicit
+owner-facing outgoing confirmation with a merchant label may classify a
+purchase; a generic recipient alone is still not purchase evidence.

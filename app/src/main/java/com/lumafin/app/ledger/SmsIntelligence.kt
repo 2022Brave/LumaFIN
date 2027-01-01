@@ -49,9 +49,16 @@ object SmsIntelligence {
         return if(negative.containsMatchIn(translated)) translated+"\nprocessing" else translated
     }
     private const val amount="(?:₹|INR\\b|Rs\\.?(?![A-Za-z])|रु\\.?|रुपये)\\s*[:=]?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?![0-9A-Za-z]|[,.][0-9])"
-    private const val balance="(?:(?:av[al]?l?\\.?|available|closing|remaining|ledger|current|updated)\\s+(?:account\\s+)?(?:bal(?:ance)?))"
-    private const val limit="(?:av[al]?l?\\.?|available|remaining)\\s+(?:credit\\s+)?limit"
-    private val balanceField=Regex("(?i)\\b($balance|$limit|balance)\\s*(?:is|of|[:=])?\\s*$amount")
+    private const val availability="(?:av[al]?l?\\.?|avbl\\.?|avail\\.?|available|closing|remaining|ledger|current|updated)"
+    private const val balance="(?:$availability\\s+(?:account\\s+)?(?:bal(?:ance)?\\.?))"
+    private const val limit="(?:av[al]?l?\\.?|avbl\\.?|avail\\.?|available|remaining)\\s+(?:credit\\s+)?limit"
+    private const val suffixAmount="([0-9][0-9,]*(?:\\.[0-9]{1,2})?)[ \\t]*(?:₹|INR\\b|Rs\\.?(?![A-Za-z])|रु\\.?|रुपये)(?![A-Za-z])"
+    private val balanceField=Regex("(?i)\\b($balance|$limit|balance)\\s*(?:is|of|[:=])?\\s*(?:$amount|$suffixAmount)")
+    private val balanceWasPayment=Regex("""(?i)^[ \t]*(?:(?:was|has been|had been|is being)[ \t]+)?(?:debited|credited|spent|deducted|transferred|used|charged|withdrawn|paid)\b""")
+    // A balance can be the subject of a real transaction, not an incidental
+    // balance observation. Never strip a value followed by a payment verb.
+    private fun incidentalBalance(text:String,match:MatchResult):Boolean =
+        !balanceWasPayment.containsMatchIn(text.substring(match.range.last+1))
     private val marker=Regex("(?i)₹|\\b(?:INR|Rs\\.?)\\b|रुपये|रु")
     private val dueField=Regex("(?i)\\b(?:total (?:amount )?due|amount due|total payable|outstanding amount|bill amount|amount payable|(?:your )?(?:electricity|water|gas|mobile|postpaid|broadband|credit card) bill|(?:insurance )?premium due|EMI due)\\s*(?:is|of|[:=])?\\s*$amount")
     private val billDate=Regex("(?i)\\b(?:due date|pay (?:on or )?before|pay by|payable by|due on|last date)\\s*[:=]?\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4}|\\d{1,2}[ -][A-Za-z]{3,9}[ -]\\d{4})(?![0-9A-Za-z])")
@@ -69,7 +76,7 @@ object SmsIntelligence {
         // Only remove exactly labelled balance/limit values, not the rest of the SMS.
         // If the balance label itself is the target of a transaction ("balance debited"),
         // the pattern cannot match and the existing ambiguity guard remains in effect.
-        val clean=balanceField.replace(normalized){" "}
+        val clean=balanceField.replace(normalized){if(incidentalBalance(normalized,it))" " else it.value}
         val clauses=clean.split(Regex("[;\\n]|[.!?]\\s+(?=[A-Za-z])"))
         val confirms=clauses.filter{actionWithDate.containsMatchIn(it)&&SharedText.parse(it).status==Status.SETTLED&&SharedText.parse(it).amount.isNotBlank()}
         // Do not drop other notices on inference alone. Only an explicitly
@@ -116,9 +123,9 @@ object SmsIntelligence {
         val settlingForeignCard=assessment.evidence?.kind==Kind.CARD_SETTLEMENT && !Regex("""(?i)\byour\s+(?:credit\s+)?card\b""").containsMatchIn(text)
         if(!counterparty && !debitToBank && !creditFromBank && !settlingForeignCard && (card!=null&&bank==null || bank!=null&&card==null) && (assessment.reason==AlertReason.NO_ACTION || assessment.evidence?.status==Status.SETTLED)){
             val id=AccountIdentity(issuer,card?:bank!!,if(card!=null)AccountType.CARD else AccountType.BANK)
-            val matches=balanceField.findAll(text).mapNotNull{m->
+            val matches=balanceField.findAll(text).filter{incidentalBalance(text,it)}.mapNotNull{m->
                 val type=if(m.groupValues[1].contains("limit",true))ReportedValue.AVAILABLE_LIMIT else ReportedValue.BALANCE
-                val value=reportedMinor(m.groupValues[2])?:return@mapNotNull null
+                val value=reportedMinor(m.groupValues[2].ifBlank{m.groupValues[3]})?:return@mapNotNull null
                 if(type==ReportedValue.AVAILABLE_LIMIT&&id.type!=AccountType.CARD || type==ReportedValue.BALANCE&&id.type==AccountType.CARD)return@mapNotNull null
                 type to value
             }.groupBy({it.first},{it.second})

@@ -371,3 +371,12 @@ follows the documented Impeccable/Taste/ThinkUI information hierarchy;
 no new external assets or code. Source audit only; no rendered screenshots.
 Nine synthetic tests, Android CI and physical large-font/TalkBack, receipt
 OCR and link verification pending. No actual device recognition claim.
+
+### After build #86 — SMS amount roles and alert grouping
+No UI components changed. Preserve existing verification and unread-alert
+paths; detect combined payment events and contradictory single-payment
+card identity rather than showing a guessed amount or card. Explicit
+balance/limit suffix currency improves financial clarity without making
+an incidental balance a payment. Nine synthetic tests; Android CI and
+physical approved-source/review replay testing pending. No screenshots or
+device performance claims.

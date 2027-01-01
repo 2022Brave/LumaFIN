@@ -30,6 +30,21 @@ object PaymentDetails {
     private fun suffixes(pattern:Regex,text:String)=pattern.findAll(text).map{it.groupValues[1]}.distinct().toList()
     private fun consistentSuffix(values:List<String>):String? =
         values.maxByOrNull{it.length}?.takeIf{longest->values.all{longest.endsWith(it)}}
+    /** Do not silently drop contradictory explicit issuer or card-kind
+     * labels on a single purchase. A settlement/transfer may name two legs;
+     * its caller applies the distinct account and suffix safeguards. */
+    internal fun conflictingCardIdentity(text:String):Boolean {
+        val issuers=cardIssuer.findAll(text).map{m->
+            when(val name=m.groupValues[1].lowercase(java.util.Locale.ROOT)){
+                "punjab national bank"->"pnb"
+                "idfc first"->"idfc"
+                else->name
+            }
+        }.distinct().take(2).toList()
+        val credit=Regex("""(?i)\b(?:credit card|rupay credit)\b""").containsMatchIn(text)
+        val debit=Regex("""(?i)\bdebit card\b""").containsMatchIn(text)
+        return issuers.size>1||credit&&debit
+    }
     internal fun conflictingCards(text:String):Boolean {
         val values=suffixes(cardSuffix,text)
         return values.isNotEmpty()&&consistentSuffix(values)==null
@@ -40,6 +55,7 @@ object PaymentDetails {
     }
     fun accountSuffix(text:String):String=consistentSuffix(suffixes(maskedAccount,text))?.let{"••••$it"}.orEmpty()
     private val outgoing = Regex("""(?i)\b(?:debited|spent|paid|deducted|charged|(?:was|has been) used|card[^.\n]{0,24}used|money sent|sent successfully|payment successful|transaction successful|txn successful|payment completed|transaction completed|purchased)\b""")
+    private val explicitOutgoingSuccess=Regex("""(?i)\byour\s+(?:UPI|wallet|card)\s+(?:payment|transaction)\b[^\n]{0,100}\b(?:to|at)\b[^\n]{0,100}\b(?:successful(?:ly)?|completed)\b""")
     private val incomingOrUncertain = Regex("""(?i)\b(?:credited|received from|payment received|money received|refund(?:ed)?|revers(?:ed|al)|self transfer|own.account|cash withdrawal|repayment|recharge|top.?up|card bill|loan|deposit|failed|pending|processing|declined|cancelled|canceled|otp|amount due|collect request|request money)\b""")
     fun parse(text:String, origin:TimeOrigin, sourcePackage:String?=null):PaymentMetadata {
         val appCandidates = listOf("Paytm" to Regex("""(?im)^\s*pay\s*tm\s*$|\b(?:via|using|on)\s+Paytm\b"""),
@@ -61,6 +77,6 @@ object PaymentDetails {
         }
         val card=cardIssuer.findAll(text).map{it.value.replace(Regex("\\s+")," ").trim().take(80)}.distinct().toList().singleOrNull().orEmpty()
         val suffix=consistentSuffix(suffixes(cardSuffix,text)).orEmpty()
-        return PaymentMetadata(app,mode,card,suffix,origin,outgoing.containsMatchIn(text)&&!incomingOrUncertain.containsMatchIn(text))
+        return PaymentMetadata(app,mode,card,suffix,origin,(outgoing.containsMatchIn(text)||explicitOutgoingSuccess.containsMatchIn(text))&&!incomingOrUncertain.containsMatchIn(text))
     }
 }

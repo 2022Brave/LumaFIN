@@ -319,3 +319,19 @@ New link buttons include actual merchant, time provenance, amount, kind,
 status and known payment metadata. Nine synthetic tests added. CI and
 physical OCR/share/review testing pending; no cloud, dependency, encryption,
 schema or signed-release changes.
+
+### Build #86 follow-up — SMS payment roles and combined-alert safety
+Build #86 verified green. Understand explicit balance/available-limit fields
+with currency before or after the value, including Avbl/Avail variants.
+Keep transaction-subject balances when directly followed by a payment verb;
+never use them as a remaining-balance observation. Detect independently
+stated amount-bearing payment clauses (even equal amounts or merchants);
+retain an unread review marker, not a guessed single payment. Standalone
+labelled duplicate amount is not another event. Reject conflicting explicit
+card issuer/card class labels on single purchase/unknown-type alerts;
+settlements and transfers keep their separate identity safeguards. Recognize
+bounded owner-facing outward success with an explicit recipient and merchant
+label; generic UPI recipients remain unclassified. No permission, sender
+allowlist, schema, crypto, scoring or UI changes. Nine synthetic tests;
+CI and physical SMS/notification validation pending. Some combined
+notifications need manual review rather than false automation.

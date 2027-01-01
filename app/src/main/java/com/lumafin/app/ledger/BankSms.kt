@@ -33,6 +33,17 @@ object BankSms {
     // Some banks/apps place the amount between the event and its outcome.
     private val explicitEvent = Regex("""(?i)\b(?:payment|transaction|txn)\b[^\n]{0,100}\b(?:successful(?:ly)?|completed|received|failed|declined)\b|\b(?:successful|completed)\s+(?:payment|transaction|txn)\b""")
 
+    // A digest or combined alert may include two independent payments of
+    // identical value. Distinct numeric tokens alone cannot distinguish them.
+    // Do not treat a standalone labelled amount as another payment event.
+    private val eventSeparator=Regex("""(?i)[;\n]|(?<!rs)[.!?]\s+(?=[A-Za-z₹0-9])|\s+and\s+(?=(?:₹|INR\b|Rs\.?|[0-9]|your\b|another\b|payment\b|transaction\b|txn\b|card\b))""")
+    private val amountOnly=Regex("""(?i)^\s*(?:amount paid|paid amount|total paid|payment amount|transaction amount)\s*[:=]?\s*(?:₹|INR|Rs\.?)?\s*[0-9][0-9,.]*\s*(?:₹|INR|Rs\.?)?\s*\.?\s*$""")
+    private fun multiplePaymentEvents(text:String):Boolean =
+        eventSeparator.split(text).asSequence().filter{clause->
+            !amountOnly.matches(clause)&&(action.containsMatchIn(clause)||explicitEvent.containsMatchIn(clause))&&
+                SharedText.parse(clause).amount.isNotBlank()
+        }.take(2).count()>1
+
     fun candidate(sender:String,body:String,sourceId:String,receivedAt:Long,approved:Set<String>):Evidence? =
         assess(sender,body,sourceId,receivedAt,approved).evidence
 
@@ -52,8 +63,10 @@ object BankSms {
         if (draft.amount.isBlank()) return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         // Ambiguous masked identifiers must not disappear into an otherwise
         // classifiable purchase. Own-account transfers can name both legs.
-        if(PaymentDetails.conflictingCards(primary)||ReceiptDetails.conflictingMerchants(primary)||(draft.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(primary)))
+        if(PaymentDetails.conflictingCards(primary)||ReceiptDetails.conflictingMerchants(primary)||(draft.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(primary))||
+            (draft.kind !in setOf(Kind.CARD_SETTLEMENT,Kind.TRANSFER)&&PaymentDetails.conflictingCardIdentity(primary)))
             return AlertAssessment(AlertReason.IDENTITY_CONFLICT)
+        if(multiplePaymentEvents(primary))return AlertAssessment(AlertReason.AMOUNT_UNCLEAR)
         val lower = primary.lowercase(Locale.ROOT)
         val metadata=PaymentDetails.parse(primary,TimeOrigin.SMS)
         val explicitCardPurchase=metadata.cardSuffix.isNotBlank() && Regex("""(?i)\bcard[^.\n]{0,35}\b(?:used|charged|spent)\b""").containsMatchIn(primary) &&
