@@ -47,6 +47,7 @@ class ObservedPeriodAndCapture27Test {
             assertNotEquals(text,Status.SETTLED,e.status)
             assertEquals(0L,Ledger.totals(Ledger.captureAlerts(Snapshot(),listOf(e)).snapshot,"INR").net)
         }
+        assertEquals(Status.PENDING,sms("INR 500 not yet debited").evidence!!.status)
         assertFalse(ReceiptParser.explicitSuccess("Payment successful\nAmount paid: ₹500\nPayment awaiting confirmation"))
     }
 

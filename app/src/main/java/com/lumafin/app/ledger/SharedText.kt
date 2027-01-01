@@ -43,9 +43,9 @@ object SharedText {
         val amount=BigDecimal(digits.replace(",","")).stripTrailingZeros().toPlainString()
         minor(amount,"INR");amount
     }.getOrNull()
-    private val failedStatus = Regex("\\b(failed|declined|unsuccessful|not (?:a )?success|cancelled|canceled|reversed|not (?:yet |been |yet been )?(?:paid|successful|completed|debited|credited|received|deducted|refunded|transferred|spent|charged|used))\\b")
-    private val pendingStatus = Regex("\\b(pending|processing|initiated|due|otp|will be (?:charged|debited|credited|used|paid|deducted|refunded|reversed|transferred|processed|completed)|to be (?:debited|credited|paid|charged|deducted|refunded)|awaiting (?:payment|confirmation|approval)|(?:payment|collect) request|request(?:ed)? (?:money|payment)|authori[sz]ation hold|scheduled)\\b")
-    private val settledStatus = Regex("\\b(successful(?:ly)?|payment completed|transaction completed|charged|purchased|(?:was|has been) used|card[^.\\n]{0,24}used|debited|credited|paid|spent|deducted|received|transferred|withdrawn|recharged|refunded|money sent|sent successfully)\\b")
+    private val failedStatus = Regex("\\b(failed|declined|unsuccessful|not (?:a )?success|cancelled|canceled|reversed|not (?:been )?(?:paid|successful|completed|debited|credited|received|deducted|refunded|transferred|spent|charged|used))\\b")
+    private val pendingStatus = Regex("\\b(pending|processing|initiated|due|otp|not yet (?:been )?(?:paid|successful|completed|debited|credited|received|deducted|refunded|transferred|spent|charged|used)|will be (?:charged|debited|credited|used|paid|deducted|refunded|reversed|transferred|processed|completed)|to be (?:debited|credited|paid|charged|deducted|refunded)|awaiting (?:payment|confirmation|approval)|(?:payment|collect) request|request(?:ed)? (?:money|payment)|authori[sz]ation hold|scheduled)\\b")
+    private val settledStatus = Regex("\\b(successful(?:ly)?|payment completed|transaction completed|charged|purchased|(?:was|has been) used|card[^.\\n]{0,24}used|debited|credited|paid|spent|deducted|received|transferred|withdrawn|recharged|topped up|refunded|money sent|sent successfully)\\b")
     internal fun blocksSettlement(text:String)=failedStatus.containsMatchIn(text.lowercase(Locale.ROOT))||pendingStatus.containsMatchIn(text.lowercase(Locale.ROOT))
     fun parse(text: String): Draft {
         val t = text.lowercase(Locale.ROOT)
@@ -64,10 +64,10 @@ object SharedText {
             Regex("\\b(refund|refunded|reversal)\\b").containsMatchIn(t) -> Kind.REFUND
             Regex("credit card bill|credit card payment received|payment towards (?:your )?credit card|payment received (?:for|towards|on) (?:your )?(?:[a-z]+ )?credit card|credit card (?:repayment|settlement)|payment (?:of|to) (?:your )?(?:[a-z]+ )?credit card|credit card[^.\\n]{0,50}payment (?:received|successful)|payment[^.\\n]{0,50}(?:received|credited)[^.\\n]{0,50}credit card").containsMatchIn(t) -> Kind.CARD_SETTLEMENT
             Regex("\\b(?:own[ -]account transfer|transfer(?:red)? (?:to|from) (?:your )?own account|self transfer)\\b").containsMatchIn(t) -> Kind.TRANSFER
-            "fastag" in t && Regex("\\b(recharge|top.?up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP
+            "fastag" in t && Regex("\\b(recharged?|top.?up|topped up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP
             "fastag" in t && Regex("\\b(toll|deducted)\\b").containsMatchIn(t) -> Kind.TOLL
             "atm" in t && ("withdraw" in t || "cash withdrawn" in t) -> Kind.CASH_WITHDRAWAL
-            "wallet" in t && Regex("\\b(recharge|top.?up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP
+            "wallet" in t && Regex("\\b(recharged?|top.?up|topped up)\\b").containsMatchIn(t) -> Kind.WALLET_TOPUP
             Regex("\\b(?:salary (?:credited|received)|credited[^.]{0,40}salary|salary credit)\\b").containsMatchIn(t) && status==Status.SETTLED -> Kind.INCOME
             // Debits might be own-account transfers; credits might be refunds or transfers.
             else -> Kind.UNKNOWN
