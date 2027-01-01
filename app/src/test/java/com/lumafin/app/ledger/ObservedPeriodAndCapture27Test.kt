@@ -66,15 +66,21 @@ class ObservedPeriodAndCapture27Test {
         return Entry(id,e,listOf(e))
     }
     @Test fun salaryComparisonAndChartsStopAtToday(){
+        val priorStart=LocalDate.of(2026,11,7)
+        val priorEnd=LocalDate.of(2026,12,2)
         val s=Snapshot(entries=listOf(row("now",start,50000),row("future",today.plusDays(1),90000),
-            row("prior",start.minusDays(1),30000),row("too-old",start.minusDays(27),80000),
+            row("prior-first",priorStart,30000),row("prior-last",priorEnd,10000),
+            row("before-prior",priorStart.minusDays(1),80000),
+            row("after-matched-days",priorEnd.plusDays(1),60000),
+            row("prior-tail",start.minusDays(1),90000),
             row("settlement",today,50000,Kind.CARD_SETTLEMENT),row("refund",today.plusDays(2),10000,Kind.REFUND,"now")))
         val r=Insights.report(s,"INR",null,Period.SALARY,today,zone,7)
         assertEquals(DateRange(start,today),r.range)
         assertEquals(DateRange(start,LocalDate.of(2027,1,6)),r.requestedRange)
-        assertEquals(DateRange(start.minusDays(26),start.minusDays(1)),r.comparisonRange)
+        assertEquals(DateRange(priorStart,priorEnd),r.comparisonRange)
+        assertEquals(r.range!!.days,r.comparisonRange!!.days)
         assertEquals(50000L,r.totals.net)
-        assertEquals(30000L,r.previousNet)
+        assertEquals(40000L,r.previousNet)
         assertEquals(today,r.recentDays.last().day)
         assertEquals(today,r.trend.last().through)
         assertEquals(r.totals.net,r.trend.sumOf{it.minor})

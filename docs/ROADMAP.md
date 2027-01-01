@@ -347,3 +347,11 @@ All amounts use the existing observed ledger, currency/trip filters and
 linked original-purchase return attribution. Six synthetic tests added.
 No ledger/storage/migrations or permission changes. CI and physical
 large-font/chart/date-filter validation pending.
+
+### Build #88 CI correction
+Android CI compiled and ran 304 tests; only the older salary comparison
+fixture failed because it still asserted the previous cycle's trailing days.
+Update the fixture to verify both inclusive start-aligned boundaries and
+exclude activity immediately outside them, while retaining future-entry,
+refund, settlement, total and chart checks. No application code or release
+identity changes. Replacement CI pending.
