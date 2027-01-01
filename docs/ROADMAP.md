@@ -213,3 +213,16 @@ automatically sequenced flat/glass validation, stricter comparison coverage
 and actual version reporting. Physical receipt review from #77, A/B
 measurement, real SMS formats and device performance still pending.
 No production merge/release or scheduled automation.
+
+### Build #79 follow-up — reference-group quarantine
+Build #79 verified green on the isolated draft. P0: when two unresolved
+observations disagree on a shared explicit UPI reference, a third alert or
+receipt with missing identity fields must not win by being compatible with
+each separately. Quarantine all unresolved observations in that group before
+automatic posting/linking, even across scans and internal pending/outgoing
+reconciliation; retain previously confirmed entries and encrypted originals.
+Manual correction/dismissal and compatible pending-to-settled evidence remain
+supported. Seven synthetic regression scenarios; Android CI required.
+No production merge, release, scheduled automation, or new device claim.
+Physical SMS/receipt replay, visual review, secure backup/restore, glass
+performance and LumaOS/OBD-II remain outstanding.

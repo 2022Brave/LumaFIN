@@ -49,3 +49,18 @@ A purchase is an expense when a settled economic consumption event occurs. A tra
 
 ## Release limitation
 49 JVM tests passed against synthetic events; storage, ledger and SMS sources typechecked with Android SDK. Full Compose APK requires Android CI. UI, encrypted storage runtime, permission grant, live SMS arrival, real bank formats, receipt OCR and sync need physical verification. Review-first SMS intentionally does not auto-post spending; unsupported/ambiguous alerts are skipped or reviewed rather than guessed.
+
+## Reference-group conflict checkpoint (after build #79)
+A strong labelled UPI reference is an identity hint, not proof that all its
+observations agree. Check unresolved same-reference observations together, and
+all incoming observations for that reference in a batch before choosing a
+winner. Missing fields cannot arbitrate contradictory card, account, merchant,
+amount, currency, purpose, printed settled timestamp or settled/failed evidence.
+Two unclassified outgoing observations may veto on incompatible identities but
+are never classified by that veto. Quarantine the entire unresolved group;
+do not auto-link, sort or create a second expense for it while a conflict
+review remains. Preserve existing recorded transactions unchanged; later
+legitimate evidence may be captured for review until the owner resolves the
+conflict. Compatible pending-to-settled observations still reconcile normally.
+A dismissed source is not reopened on replay. This gate does not reconcile
+account balances or prove a refund/reversal; it protects automatic ingestion.

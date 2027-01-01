@@ -150,6 +150,12 @@ object Ledger {
         // incompatible merchants/accounts/card suffixes. Preserve explicitly
         // classified own-account transfer legs with different accounts.
         if(a.kind!=Kind.UNKNOWN && a.kind==b.kind)return !compatible(a,b)
+        // Two outgoing but not-yet-classified alerts can still disagree on
+        // identity. Do not let a later classified alert with missing fields
+        // hide that disagreement. Use purchase compatibility only as a veto,
+        // not as a classification or proof of settlement.
+        if(a.kind==Kind.UNKNOWN && b.kind==Kind.UNKNOWN && a.payment.outgoing && b.payment.outgoing)
+            return !compatible(a.copy(kind=Kind.PURCHASE),b.copy(kind=Kind.PURCHASE))
         val known=listOf(a,b).singleOrNull{it.kind!=Kind.UNKNOWN}
         val unknown=listOf(a,b).firstOrNull{it.kind==Kind.UNKNOWN}
         return known!=null && unknown!=null && unknown.payment.outgoing &&
@@ -164,8 +170,10 @@ object Ledger {
         var next=s
         for(r in s.reviews.filter{it.evidence.status==Status.PENDING &&
             (it.reason.startsWith("Payment alert:")||it.reason.startsWith("Receipt stored"))}){
-            val e=r.evidence
+            val e=next.reviews.firstOrNull{it.id==r.id}?.evidence?:continue
             if(!PaymentReference.isUpi(e.reference))continue
+            val conflict=automaticReferenceConflict(next,e)
+            if(conflict!=null){next=conflict.snapshot;continue}
             val owners=referenceOwners(next,e)
             if(owners.isEmpty())continue
             val target=owners.singleOrNull()
@@ -204,15 +212,23 @@ object Ledger {
     private fun automaticReferenceConflict(s:Snapshot,e:Evidence,peers:List<Evidence> = emptyList()):Result? {
         if(!PaymentReference.isUpi(e.reference))return null
         val owners=referenceOwners(s,e)
-        val conflictingOwners=owners.filter{entry->contradictory(entry.canonical,e) ||
-            entry.evidence.any{contradictory(it,e)}}
-        val conflictingReviews=s.reviews.filter{contradictory(it.evidence,e)}
-        if(conflictingOwners.isEmpty() && conflictingReviews.isEmpty() && peers.none{contradictory(it,e)})return null
-        // Mark the earlier queued side as non-sortable as well. Keep any existing
-        // confirmed entries and all source evidence rather than guessing a reversal.
+        val related=s.reviews.filter{key(it.evidence.reference)==key(e.reference)}
+        // Quarantine the whole unresolved reference, not only contradictory
+        // pairs involving the newest evidence. A third alert with omitted
+        // merchant/card/account could otherwise be compatible with BOTH
+        // conflicting sides and become the arbitrary winner in a batch.
+        val group=(related.map{it.evidence}+peers+e).distinct()
+        val groupConflict=related.any{it.reason==referenceConflictReason} ||
+            group.indices.any{i->(i+1 until group.size).any{j->contradictory(group[i],group[j])}} ||
+            owners.any{entry->group.any{incoming->contradictory(entry.canonical,incoming) ||
+                entry.evidence.any{contradictory(it,incoming)}}}
+        if(!groupConflict)return null
+        // Preserve previously confirmed entries and original evidence. The
+        // quarantine is sticky while any flagged review remains unresolved;
+        // deliberate correction/dismissal, not another sparse alert, clears it.
         val candidates=owners.map{it.id}
         val marked=s.copy(reviews=s.reviews.map{r->
-            if(r in conflictingReviews || r.evidence.key==e.key)r.copy(reason=referenceConflictReason,canKeepSeparate=false,candidates=candidates)else r
+            if(r in related || r.evidence.key==e.key)r.copy(reason=referenceConflictReason,canKeepSeparate=false,candidates=candidates)else r
         })
         return if(s.reviews.any{it.evidence.key==e.key})
             Result(marked,if(marked==s)Outcome.DUPLICATE else Outcome.REVIEW,referenceConflictReason)
@@ -242,6 +258,9 @@ object Ledger {
     private fun reconcileOutgoing(s:Snapshot):Snapshot {
         var next=s
         for(r in s.reviews.filter { it.evidence.kind==Kind.UNKNOWN && it.reason!=referenceConflictReason && (it.candidates.isEmpty() || it.reason.startsWith("Possible card settlement")) }) {
+            if(next.reviews.none{it.id==r.id})continue
+            val conflict=automaticReferenceConflict(next,r.evidence)
+            if(conflict!=null){next=conflict.snapshot;continue}
             val target=matchingPurchase(next,r.evidence)
             if(target!=null) {
                 val base=next.copy(reviews=next.reviews.filterNot{it.id==r.id})
@@ -393,8 +412,9 @@ object Ledger {
         var changed = 0
         // Group exact references once so a batch is not order-dependent when
         // contradictory alerts are delivered in the same inbox scan.
-        val dismissedKeys=s.dismissed.map{it.key}.toHashSet()
-        val byReference=rows.filter{PaymentReference.isUpi(it.reference)&&it.key !in dismissedKeys}.groupBy{key(it.reference)}
+        val handledKeys=s.dismissed.map{it.key}.toHashSet()
+        s.entries.forEach{entry->entry.evidence.forEach{handledKeys.add(it.key)}}
+        val byReference=rows.filter{PaymentReference.isUpi(it.reference)&&it.key !in handledKeys}.groupBy{key(it.reference)}
         for(e in rows) {
             require(e.source == Source.SMS || e.source == Source.NOTIFICATION)
             if(next.entries.any { it.evidence.any { old -> old.key == e.key } } || next.dismissed.any { it.key == e.key }) continue
