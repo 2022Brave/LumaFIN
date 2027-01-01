@@ -40,7 +40,7 @@ import java.time.format.DateTimeFormatter
                     listOf(AlertReason.RECOGNIZED to "Recognized payments",AlertReason.UNAPPROVED to "Unapproved senders",
                         AlertReason.SENSITIVE to "Sensitive / OTP filtered",AlertReason.NOTICE to "Notices / promotions",
                         AlertReason.NO_ACTION to "No payment action",AlertReason.AMOUNT_UNCLEAR to "Amount ambiguous / unsupported",
-                        AlertReason.REFERENCE_CONFLICT to "Conflicting UPI references", AlertReason.SUSPICIOUS to "Suspicious APK links", AlertReason.INVALID to "Invalid alerts").forEach{(reason,name)->
+                        AlertReason.REFERENCE_CONFLICT to "Conflicting UPI references", AlertReason.TIME_CONFLICT to "Conflicting payment times", AlertReason.SUSPICIOUS to "Suspicious APK links", AlertReason.INVALID to "Invalid alerts").forEach{(reason,name)->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                             Text(name,color=muted,style=MaterialTheme.typography.bodyMedium)
                             Text((sms.reasons[reason]?:0).toString(),color=if(reason==AlertReason.RECOGNIZED)lime else ivory)

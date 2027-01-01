@@ -2,7 +2,7 @@ package com.lumafin.app.ledger
 
 import java.util.Locale
 
-enum class AlertReason { UNAPPROVED, INVALID, SENSITIVE, NOTICE, NO_ACTION, AMOUNT_UNCLEAR, REFERENCE_CONFLICT, SUSPICIOUS, RECOGNIZED }
+enum class AlertReason { UNAPPROVED, INVALID, SENSITIVE, NOTICE, NO_ACTION, AMOUNT_UNCLEAR, REFERENCE_CONFLICT, TIME_CONFLICT, SUSPICIOUS, RECOGNIZED }
 data class AlertAssessment(val reason:AlertReason,val evidence:Evidence?=null)
 
 /** Untrusted bank alert, converted to a review candidate, never an authorization. */
@@ -88,7 +88,11 @@ object BankSms {
             else null
         // A reference or labelled transaction timestamp may appear after an available-balance
         // suffix. Amount parsing stays restricted to primary; metadata/reference uses full text.
-        val printed=ReceiptTimes.paymentTime(body,receivedAt) ?: if(!Regex("""(?i)\b(?:payment|transaction) (?:date|time)|\bpaid (?:on|at)\b""").containsMatchIn(body))ReceiptTimes.bankAlertTime(primary,receivedAt) else null
+        val timeEvidence=ReceiptTimes.assess(body,receivedAt)
+        if(timeEvidence.conflict)return AlertAssessment(AlertReason.TIME_CONFLICT)
+        val inlineTime=if(!Regex("""(?i)\b(?:payment|transaction) (?:date|time)|\bpaid (?:on|at)\b""").containsMatchIn(body))ReceiptTimes.bankAlertAssessment(primary,receivedAt) else PaymentTimeAssessment()
+        if(inlineTime.conflict)return AlertAssessment(AlertReason.TIME_CONFLICT)
+        val printed=timeEvidence.epochMillis ?: inlineTime.epochMillis
         val payment=metadata.copy(timeOrigin=if(printed!=null)TimeOrigin.PAYMENT else TimeOrigin.SMS)
         return AlertAssessment(AlertReason.RECOGNIZED,Evidence(Source.SMS, sourceId, type, minor, draft.currency,
             party = merchant ?: recipient ?: "Alert from $normalizedSender", epochMillis = printed ?: receivedAt, status = draft.status, reference = PaymentReference.extract(body),

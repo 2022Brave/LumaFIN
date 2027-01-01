@@ -18,6 +18,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
     fun evidence(): Evidence? {
         val text=SmsIntelligence.normalize(this.text)
         if(text.contains(ReceiptRecognition.CONFLICT)||text.contains("OCR amount conflict",true)||ReceiptParser.hasAmbiguousSignedAmount(text)||ReceiptParser.malformedPaymentAmount(text)||ReceiptParser.competingLabelledAmounts(text)||ReceiptParser.writtenAmountConflict(text)||PaymentReference.candidates(text).size>1)return null
+        if(ReceiptTimes.assess(text,capturedAt).conflict||ReceiptParser.settlementHeading(text)&&SharedText.blocksSettlement(text))return null
         val ranked = ReceiptParser.parse(text)
         val parsed = if(source == Source.SHARED_TEXT && ranked.amount.isBlank()) {
             val general=SharedText.parse(text)
@@ -40,21 +41,28 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
             fuelPurchasedMillilitres = if(kind.expense && hint.category == "Fuel") runCatching { ReceiptDetails.millilitres(hint.fuelLitres) }.getOrNull() else null, payment=metadata)
     }
 }
+data class PaymentTimeAssessment(val epochMillis:Long?=null,val conflict:Boolean=false)
 object ReceiptTimes {
     private const val label = "(?:paid at|payment time|transaction time|paid on|payment date (?:and|&) time|transaction date (?:and|&) time|payment date|transaction date)"
     private const val time = "(\\d{1,2}:\\d{2}(?::\\d{2})?[ \\t]*(?:AM|PM)?)"
     private const val date = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[ -][A-Za-z]{3,9}[ -]\\d{4}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4})"
     private val timeFirst = Regex("(?i)\\b$label[ \\t]*:?[ \\t]*$time[ \\t]*[,–-]?[ \\t]*$date(?![0-9])")
     private val dateFirst = Regex("(?i)\\b$label[ \\t]*:?[ \\t]*$date[ \\t]*(?:[,–]|at)?[ \\t]*$time(?![0-9:])")
-    fun bankAlertTime(text:String,capturedAt:Long,zone:ZoneId=ZoneId.systemDefault()):Long? {
-        if(!Regex("""(?i)\b(?:debited|credited|spent|paid|used|charged|withdrawn)\b""").containsMatchIn(text))return null
+    fun bankAlertTime(text:String,capturedAt:Long,zone:ZoneId=ZoneId.systemDefault()):Long? =
+        bankAlertAssessment(text,capturedAt,zone).epochMillis
+    fun bankAlertAssessment(text:String,capturedAt:Long,zone:ZoneId=ZoneId.systemDefault()):PaymentTimeAssessment {
+        if(!Regex("""(?i)\b(?:debited|credited|spent|paid|used|charged|withdrawn)\b""").containsMatchIn(text))return PaymentTimeAssessment()
         val pair=Regex("(?i)\\bon[ \\t]+$date[ \\t]+(?:at[ \\t]+)?$time(?![0-9:])")
         val pairs=pair.findAll(text).map{"Transaction date: ${it.groupValues[1]} ${it.groupValues[2]}"}.distinct().toList()
-        if(pairs.size!=1)return null
+        if(pairs.isEmpty())return PaymentTimeAssessment()
+        if(pairs.size!=1)return PaymentTimeAssessment(conflict=true)
         // Preserve explicit currency for ambiguous numeric date interpretation.
-        return paymentTime(pairs.single()+"\n"+if(Regex("""(?i)₹|\bINR\b|\bRs\.?""").containsMatchIn(text))"INR" else "",capturedAt,zone)
+        return assess(pairs.single()+"\n"+if(Regex("""(?i)₹|\bINR\b|\bRs\.?""").containsMatchIn(text))"INR" else "",capturedAt,zone)
     }
-    fun paymentTime(raw: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
+    fun paymentTime(raw:String,capturedAt:Long,zone:ZoneId=ZoneId.systemDefault()):Long? =
+        assess(raw,capturedAt,zone).epochMillis
+    /** Distinguish absent timestamps from contradictory/invalid printed timestamps. */
+    fun assess(raw: String, capturedAt: Long, zone: ZoneId = ZoneId.systemDefault()): PaymentTimeAssessment {
         val text=SmsIntelligence.normalize(raw)
         fun parse(rawDate:String,rawTime:String):Long?=runCatching{
             val cleanDate=rawDate.replace(Regex("\\s+")," ").let{if(it.any(Char::isLetter))it.replace('-',' ') else if(it.matches(Regex("\\d{1,2}-.*")))it.replace('-','/') else it}
@@ -105,6 +113,8 @@ object ReceiptTimes {
             if(dates.size==1&&times.size==1)listOf(parse(dates.single(),times.single()))else listOf(null)
         }else emptyList()
         val values=labelled+printed+separate
-        return if(values.any{it==null})null else values.filterNotNull().distinct().singleOrNull()
+        val distinct=values.filterNotNull().distinct()
+        return if(values.any{it==null}||distinct.size>1)PaymentTimeAssessment(conflict=true)
+            else PaymentTimeAssessment(distinct.singleOrNull())
     }
 }
