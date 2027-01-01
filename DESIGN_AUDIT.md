@@ -105,3 +105,23 @@ committed. Synthetic fixtures cover the failure class.
   glass fallback, review queues, large text, TalkBack, IME, animation scale and frame
   timing. No new rendered screenshots available. Keep release gate open until critical
   visual/financial defects are verified.
+
+## 1 January 2027 — recorded-period and capture integrity candidate v0.27
+
+Source-only review against v0.26.0 main b53f8954 (production build #65
+passed; signed release and OTA manifest published). Salary-cycle labels
+previously used the full selected cycle even when the comparison was
+calculated for elapsed days, and chart/calendar zeros appeared on future
+dates. This candidate clips recorded analytics to today, retains the requested
+cycle, carries the actual comparison dates, avoids treating movement-only
+history as spending evidence, and resets calendar selection with its range.
+Exact canonical money and existing native motion remain; selected values are
+not tweened. No additional graphical decoration or library dependency.
+Malformed currency tokens, negative/future wording, and malformed receipt
+labels now veto automatic posting; OCR passes with such conflict require
+review. Explicit outgoing wallet or inline merchant payments may classify as
+purchase only with settled evidence and exclusion of movement/uncertain terms.
+No existing data, signing or permission changes. Rendered source not available
+in this environment; visual review, device frame timing, contrast, TalkBack
+and actual receipt/SMS/OBD tests remain pending. This is a functional and small
+UI correctness batch, not a redesign signoff.

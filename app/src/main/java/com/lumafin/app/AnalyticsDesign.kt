@@ -84,8 +84,9 @@ internal fun Modifier.finHeroGradient(base:Color,card:Color,accent:Color,seconda
     val range=report.range?:return
     val maximum=maxOf(report.totals.net,previous,1L)
     val fmt=DateTimeFormatter.ofPattern("d MMM yy")
-    val prevStart=range.start.minusDays(range.days)
-    val prevEnd=range.start.minusDays(1)
+    val prior=report.comparisonRange?:return
+    val prevStart=prior.start
+    val prevEnd=prior.end
     Panel {
         Text("Period comparison",style=MaterialTheme.typography.titleLarge)
         ExactBar("${range.start.format(fmt)} – ${range.end.format(fmt)}",report.totals.net,maximum,currency,lime)
