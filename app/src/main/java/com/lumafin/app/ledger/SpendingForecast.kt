@@ -8,6 +8,7 @@ import java.time.ZoneId
 data class Forecast(val recorded:Long,val expected:Long,val low:Long,val high:Long,val remainingDays:Int,val historicalMonths:Int)
 data class CategoryForecast(val category:String,val forecast:Forecast,val budgetMinor:Long?)
 data class ForecastBreakdown(val overall:Forecast,val categories:List<CategoryForecast>,val missingBudgetHistory:List<String>)
+data class ForecastReplay(val cycles:Int,val meanAbsoluteError:Long,val withinScenarioRange:Int)
 data class PacePreview(val recorded:Long,val currentPace:Long,val recentPace:Long,val remainingDays:Int,val observedDays:Int)
 
 /** Forecasts use confirmed net spending, same-currency and selected recurring
@@ -85,6 +86,39 @@ object SpendingForecast {
         }.sortedWith(compareByDescending<CategoryForecast>{it.budgetMinor?.let{limit->it.forecast.expected>limit}==true}
             .thenByDescending{it.forecast.expected}.thenBy{it.category})
         ForecastBreakdown(overall,categories,budgets.keys.filter{category->categories.none{it.category==category}}.sorted())
+    }.getOrNull()
+
+    /** Retrospective replay using today's ledger and transaction-date cutoffs,
+     * not historical ledger snapshots. Later dated transactions/returns cannot
+     * enter the replay. Corrections made since then may still affect results.
+     * At most two completed cycles, at matching elapsed fractions. */
+    fun replay(s:Snapshot,currency:String,today:LocalDate,zone:ZoneId=ZoneId.systemDefault(),
+               cycle:RecurringCycle=RecurringCycle()):ForecastReplay?=runCatching {
+        val current=cycle.containing(today)
+        val elapsed=cycle.elapsed(today).days
+        if(elapsed<7||elapsed>=current.days)return null
+        var target=current
+        var count=0
+        var covered=0
+        var absoluteError=java.math.BigInteger.ZERO
+        repeat(2){
+            target=cycle.previous(target)
+            val days=(elapsed*target.days/current.days).coerceAtMost(target.days-1)
+            if(days<7)return@repeat
+            val cutoff=target.start.plusDays(days-1)
+            val estimate=estimate(s,currency,cutoff,zone,cycle)?:return@repeat
+            val actual=Insights.report(s,currency,null,Period.CUSTOM,target.end,zone,custom=target)
+            if(actual.totals.count<8||actual.spendingDays<6||
+                actual.recentDays.none{it.day<=target.start.plusDays(9)&&it.minor>0}||
+                actual.recentDays.none{it.day>=target.start.plusDays(20)&&it.minor>0})return@repeat
+            val observed=actual.totals.net
+            absoluteError=absoluteError.add(java.math.BigInteger.valueOf(estimate.expected)
+                .subtract(java.math.BigInteger.valueOf(observed)).abs())
+            if(observed in estimate.low..estimate.high)covered++
+            count++
+        }
+        if(count==0)null else ForecastReplay(count,BigDecimal(absoluteError)
+            .divide(BigDecimal.valueOf(count.toLong()),0,RoundingMode.HALF_UP).longValueExact(),covered)
     }.getOrNull()
 
     /** Available headroom per remaining calendar day; never a guarantee or a recommendation to spend. */

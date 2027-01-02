@@ -150,6 +150,10 @@ private sealed interface PreviewState {
         Text("Verify the printed amount against the original.",color=warm,style=MaterialTheme.typography.bodyMedium)
     ReceiptCaptureMetadata(capture)
     ReceiptAttachment(context,capture)
+    var copiedReport by remember(capture.fingerprint,capture.text,linked!=null,queued){mutableStateOf(false)}
+    TextButton(onClick={
+        copiedReport=copyDiagnostic(context,"LumaFIN receipt diagnostic",ReceiptFieldReport.summarize(capture,linked!=null,queued))
+    }){Text(if(copiedReport)"Diagnostic copied" else "Copy recognition diagnostic")}
     if(queued&&!dismissed) FinAction(onClick=openReview,modifier=Modifier.fillMaxWidth()){Text("Open sort & review")}
     if(retry!=null)OutlinedButton(onClick=retry,modifier=Modifier.fillMaxWidth()){Text("Retry recognition")}
     if(!dismissed) OutlinedButton(onClick=edit,modifier=Modifier.fillMaxWidth()) { Text(if(linked!=null) "Edit log" else "Complete details") }

@@ -15,6 +15,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumafin.app.ledger.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -75,15 +77,34 @@ import java.time.format.DateTimeFormatter
 }
 
 @Composable internal fun ForecastPanel(s:Snapshot,currency:String,today:LocalDate,cycle:RecurringCycle=RecurringCycle()){
-    val breakdown=remember(s,currency,today,cycle){SpendingForecast.breakdown(s,currency,today,cycle=cycle)}
+    // Key the async calculation itself so a range or currency change cannot
+    // display stale numbers while background work completes.
+    val modeled=key(s,currency,today,cycle){
+        produceState<Pair<ForecastBreakdown?,PacePreview?>?>(null){
+            value=withContext(Dispatchers.Default){
+                val b=SpendingForecast.breakdown(s,currency,today,cycle=cycle)
+                b to if(b==null)SpendingForecast.pacePreview(s,currency,today,cycle=cycle) else null
+            }
+        }
+    }.value
+    val breakdown=modeled?.first
     val forecast=breakdown?.overall
-    val preview=remember(s,currency,today,cycle,forecast){if(forecast==null)SpendingForecast.pacePreview(s,currency,today,cycle=cycle) else null}
-    var expanded by remember(currency){mutableStateOf(false)}
+    val preview=modeled?.second
+    var expanded by remember(currency,cycle){mutableStateOf(false)}
+    var modelDetails by remember(currency,cycle){mutableStateOf(false)}
+    val replayState=key(s,currency,today,cycle,modelDetails,forecast){
+        produceState<Pair<Boolean,ForecastReplay?>?>(null){
+            if(modelDetails&&forecast!=null)value=withContext(Dispatchers.Default){true to SpendingForecast.replay(s,currency,today,cycle=cycle)}
+        }
+    }.value
     Panel{
         Text(if(cycle.isSalary)"Salary-cycle projection" else "Month-end projection",style=MaterialTheme.typography.titleLarge)
         Text(cycle.containing(today).displayRange(),color=muted,style=MaterialTheme.typography.labelMedium)
-        if(forecast==null){
-            Text("Historical projection needs three observed complete cycles and at least seven elapsed days.",color=muted,style=MaterialTheme.typography.bodySmall)
+        if(modeled==null){
+            Text("Calculating recorded spending scenarios…",color=muted,style=MaterialTheme.typography.bodyMedium)
+        }else if(forecast==null){
+            Text(if(today==cycle.containing(today).end)"Cycle ends today; see recorded totals instead."
+                else "Historical projection needs three observed complete cycles and at least seven elapsed days.",color=muted,style=MaterialTheme.typography.bodySmall)
             if(preview!=null){
                 HorizontalDivider()
                 Text("Current-pace scenarios · provisional",style=MaterialTheme.typography.titleMedium)
@@ -107,13 +128,26 @@ import java.time.format.DateTimeFormatter
                 Text(money(forecast.high,currency),style=MaterialTheme.typography.titleSmall)
             }
             val range=(forecast.high-forecast.low).coerceAtLeast(1L)
-            val marker by animateFloatAsState(((forecast.expected-forecast.low).toDouble()/range).toFloat().coerceIn(0f,1f),tween(500,easing=LumaEase),label="Forecast position")
+            val marker=((forecast.expected-forecast.low).toDouble()/range).toFloat().coerceIn(0f,1f)
             BoxWithConstraints(Modifier.fillMaxWidth().height(18.dp),contentAlignment=Alignment.CenterStart){
                 Box(Modifier.fillMaxWidth().height(8.dp).background(raised,RoundedCornerShape(8.dp)))
                 Box(Modifier.offset(x=(maxWidth-14.dp)*marker).size(14.dp).background(lime,RoundedCornerShape(5.dp)))
             }
             Text("So far: "+money(forecast.recorded,currency)+" · ${forecast.remainingDays} days remaining.",color=muted,style=MaterialTheme.typography.bodySmall)
-            Text("Estimate combines spending in the equivalent remaining part of three prior cycles with this cycle’s daily pace. The range shows scenarios, not a confidence interval. Missing payments can change the result.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Text("Scenario range, not a confidence interval. Missing payments can change it.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress(scaleOnPress=false){modelDetails=!modelDetails},verticalAlignment=Alignment.CenterVertically){
+                Text("Model details & what-if",modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                FinChevron(modelDetails)
+            }
+            AnimatedVisibility(modelDetails,enter=fadeIn()+expandVertically(FinMotion.panel()),exit=fadeOut()+shrinkVertically(FinMotion.panel())){
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Combines equivalent remaining days of three prior cycles with the current recorded daily pace.",color=muted,style=MaterialTheme.typography.bodySmall)
+            replayState?.second?.let{r->
+                Text("Historical replay · ${r.cycles} completed cycle(s)",style=MaterialTheme.typography.titleSmall)
+                Text("Mean absolute difference: "+money(r.meanAbsoluteError,currency),style=MaterialTheme.typography.bodyMedium)
+                Text("${r.withinScenarioRange}/${r.cycles} recorded end totals fell within their scenario ranges.",color=muted,style=MaterialTheme.typography.bodySmall)
+            }?:Text(if(replayState==null)"Calculating historical replay…" else "Not enough recorded history for a replay.",color=muted,style=MaterialTheme.typography.bodySmall)
+            Text("Replay uses today's corrected ledger at past transaction-date cutoffs, not archived predictions. It does not measure real-time forecast accuracy.",color=muted,style=MaterialTheme.typography.bodySmall)
             if(forecast.expected>=forecast.recorded&&forecast.recorded>=0&&forecast.remainingDays>0){
                 var change by remember(currency,cycle,today){mutableIntStateOf(0)}
                 HorizontalDivider()
@@ -126,6 +160,8 @@ import java.time.format.DateTimeFormatter
                 }?:Text("Scenario exceeds supported amount.",color=warm)
                 Text("Illustration only: recorded transactions remain unchanged. Assumes the selected change applies to all remaining estimated spending.",color=muted,style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={change=0}){Text("Reset scenario")}
+            }
+            }
             }
             if(breakdown!=null&&(breakdown.categories.isNotEmpty()||breakdown.missingBudgetHistory.isNotEmpty())){
                 HorizontalDivider()
@@ -146,8 +182,12 @@ import java.time.format.DateTimeFormatter
                             Text("Recorded "+money(row.forecast.recorded,currency)+" · Range "+money(row.forecast.low,currency)+"–"+money(row.forecast.high,currency),color=muted,style=MaterialTheme.typography.bodySmall)
                             if(limit!=null){
                                 FinProgress((projected.toDouble()/limit).toFloat(),tint)
-                                Text(if(projected>limit)"Projected over limit by "+money(projected-limit,currency)
-                                    else "Projected within "+money(limit,currency)+" limit",color=tint,style=MaterialTheme.typography.bodySmall)
+                                Text(when{
+                                    row.forecast.low>limit->"All modeled scenarios exceed the limit"
+                                    projected>limit->"Expected over limit by "+money(projected-limit,currency)
+                                    row.forecast.high>limit->"Higher-spend scenario exceeds limit"
+                                    else->"Modeled range within limit"
+                                },color=if(row.forecast.high>limit)warm else tint,style=MaterialTheme.typography.bodySmall)
                                 SpendingForecast.budgetHeadroomPerDay(limit,row.forecast.recorded,row.forecast.remainingDays)?.let{headroom->
                                     Text("Remaining limit per day: "+money(headroom,currency),color=muted,style=MaterialTheme.typography.bodySmall)
                                 }

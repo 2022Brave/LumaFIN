@@ -22,7 +22,7 @@ data class ClientCarState(val running:Boolean=false,val connected:Boolean=false,
     val obd:ObdSnapshot?=null,val receivedAt:Long=0,val roundTripMs:Long=0,val fuelSent:Int?=null,val fuelTotal:Int?=null,
     val recording:Boolean=false,val trip:TripTotals?=null,val priceMinor:Long?=null,val savedRevision:Long=0,
     val validReplies:Long=0,val authenticatedConnections:Int=0,val connectionFailures:Int=0,val sessionEvidence:CarSessionEvidence=CarSessionEvidence(),
-    val fuelSharingRequested:Boolean=false,val fuelStatus:String?=null)
+    val fuelSharingRequested:Boolean=false,val fuelStatus:String?=null,val fuelDelivery:FuelDeliveryEvidence=FuelDeliveryEvidence())
 internal sealed interface TripCommand{
     data class Start(val priceMinor:Long?,val label:String):TripCommand
     data object Finish:TripCommand
@@ -132,6 +132,7 @@ class CarSyncService:Service(){
                                 delivery.refresh(next)
                                 val confirmed=delivery.confirmed
                                 update(current.copy(fuelSent=confirmed?.payments?.size,fuelTotal=confirmed?.totalCount,
+                                    fuelDelivery=if(next==null)current.fuelDelivery.failedRead() else current.fuelDelivery,
                                     fuelStatus=when{
                                         next==null->"Fuel snapshot unavailable · previous head-unit copy unchanged"
                                         confirmed==null->"Fuel snapshot awaiting confirmation"
@@ -140,6 +141,7 @@ class CarSyncService:Service(){
                                 nextLoad=now+30000
                             }
                             val sent=delivery.pending(now)
+                            if(sent!=null)update(current.copy(fuelDelivery=current.fuelDelivery.attempt()))
                             val began=SystemClock.elapsedRealtime()
                             val reply=link.deadline(12000){
                                 CarLinkProtocol.write(output,CarLinkProtocol.Request(sent))
@@ -150,6 +152,7 @@ class CarSyncService:Service(){
                                 delivery.reply(sent,reply.saved,received)
                                 val confirmed=delivery.confirmed
                                 update(current.copy(fuelSent=confirmed?.payments?.size,fuelTotal=confirmed?.totalCount,
+                                    fuelDelivery=current.fuelDelivery.reply(reply.saved),
                                     fuelStatus=if(reply.saved)"Fuel snapshot saved on head unit" else "Fuel snapshot not saved · retrying"))
                             }
                             when(val command=if(CarSync.owner===this)CarSync.commands.getAndSet(null)else null){

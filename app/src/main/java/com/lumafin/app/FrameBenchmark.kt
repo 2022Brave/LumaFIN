@@ -8,17 +8,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
-internal data class FrameSample(val duration:Long,val budget:Long)
+internal data class FrameSample(val duration:Long,val budget:Long,val intendedVsyncNs:Long?=null)
 internal data class FrameReport(val frames:Int,val p50:Double,val p95:Double,val p99:Double,val missed:Int,val dropped:Int,val startHz:Float,val endHz:Float,val estimated:Boolean,
     val within120:Int=0,val within144:Int=0,val observedRates:List<Float> = emptyList(),val maxSupported:Float=0f,val truncated:Boolean=false,
     val elapsedMs:Long=0,val powerSaverObserved:Boolean=false,val severeThermalObserved:Boolean=false,
-    val workload:FrameWorkload=FrameWorkload.MANUAL,val cadence:CadenceReport?=null,val requestedSeconds:Int=0,val fixtureWidth:Int=0,val fixtureHeight:Int=0,val pairId:Long?=null)
+    val workload:FrameWorkload=FrameWorkload.MANUAL,val cadence:CadenceReport?=null,val requestedSeconds:Int=0,val fixtureWidth:Int=0,val fixtureHeight:Int=0,val pairId:Long?=null,val windowCadence:CadenceReport?=null,
+    val batteryStartPercent:Int?=null,val batteryEndPercent:Int?=null,val peakThermalStatus:Int?=null)
 internal object FrameAnalysis {
     fun report(samples:List<FrameSample>,dropped:Int,start:Float,end:Float,estimated:Boolean,rates:List<Float> = emptyList(),maxSupported:Float=0f,truncated:Boolean=false,elapsedMs:Long=0,powerSaverObserved:Boolean=false,severeThermalObserved:Boolean=false):FrameReport?{
         if(samples.isEmpty())return null
         val ordered=samples.map{it.duration}.sorted()
         fun percentile(p:Double)=ordered[(kotlin.math.ceil(p*ordered.size).toInt()-1).coerceIn(0,ordered.lastIndex)]/1_000_000.0
-        return FrameReport(samples.size,percentile(.5),percentile(.95),percentile(.99),samples.count{it.duration>it.budget},dropped,start,end,estimated,samples.count{it.duration<=8_333_333L},samples.count{it.duration<=6_944_444L},rates,maxSupported,truncated,elapsedMs,powerSaverObserved,severeThermalObserved)
+        val timestamps=FrameCadence()
+        samples.mapNotNull{it.intendedVsyncNs?.takeIf{ns->ns>0}}.distinct().sorted().forEach(timestamps::record)
+        return FrameReport(samples.size,percentile(.5),percentile(.95),percentile(.99),samples.count{it.duration>it.budget},dropped,start,end,estimated,samples.count{it.duration<=8_333_333L},samples.count{it.duration<=6_944_444L},rates,maxSupported,truncated,elapsedMs,powerSaverObserved,severeThermalObserved,
+            windowCadence=timestamps.report())
     }
 }
 
@@ -88,14 +92,23 @@ internal class FrameBenchmark(private val activity:MainActivity){
     private var powerSaverObserved=false
     private var severeThermalObserved=false
     private val power=activity.getSystemService(PowerManager::class.java)
+    private val battery=activity.getSystemService(BatteryManager::class.java)
+    private var batteryStartPercent:Int?=null
+    private var peakThermalStatus:Int?=null
+    private fun batteryPercent():Int?=runCatching{battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf{it in 0..100}}.getOrNull()
     @Volatile private var latestBudgetNs=16_666_667L
     private fun observeDisplay(){
         val current=hz()
         rates.add(current)
         latestBudgetNs=(1_000_000_000.0/current).toLong()
         powerSaverObserved=powerSaverObserved||power?.isPowerSaveMode==true
-        if(Build.VERSION.SDK_INT>=29)severeThermalObserved=severeThermalObserved||
-            runCatching{(power?.currentThermalStatus?:0)>=PowerManager.THERMAL_STATUS_SEVERE}.getOrDefault(false)
+        if(Build.VERSION.SDK_INT>=29){
+            val thermal=runCatching{power?.currentThermalStatus}.getOrNull()
+            if(thermal!=null){
+                peakThermalStatus=maxOf(peakThermalStatus?:thermal,thermal)
+                severeThermalObserved=severeThermalObserved||thermal>=PowerManager.THERMAL_STATUS_SEVERE
+            }
+        }
     }
     private val poll=object:Runnable{
         override fun run(){
@@ -133,7 +146,7 @@ internal class FrameBenchmark(private val activity:MainActivity){
         val mode=d.mode
         maxSupported=d.supportedModes.filter{it.physicalWidth==mode.physicalWidth&&it.physicalHeight==mode.physicalHeight}.maxOfOrNull{it.refreshRate}?:startHz
         rates.clear();beganAt=SystemClock.elapsedRealtime()
-        powerSaverObserved=false;severeThermalObserved=false;observeDisplay()
+        powerSaverObserved=false;severeThermalObserved=false;peakThermalStatus=null;batteryStartPercent=batteryPercent();observeDisplay()
         synchronized(samples){samples.clear();dropped=0;estimated=false;truncated=false}
         val thread=HandlerThread("LumaFIN-frame-metrics").apply{start()}
         worker=thread
@@ -147,7 +160,8 @@ internal class FrameBenchmark(private val activity:MainActivity){
                         val deadline=if(Build.VERSION.SDK_INT>=31)metrics.getMetric(FrameMetrics.DEADLINE) else -1L
                         if(total>0){
                             if(deadline<=0)estimated=true
-                            samples.add(FrameSample(total,if(deadline>0)deadline else latestBudgetNs))
+                            val intended=metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP).takeIf{it>0}
+                            samples.add(FrameSample(total,if(deadline>0)deadline else latestBudgetNs,intended))
                         }
                     }
                 }
@@ -172,7 +186,8 @@ internal class FrameBenchmark(private val activity:MainActivity){
                 result=FrameAnalysis.report(samples.toList(),dropped,startHz,hz(),estimated,rates.toList(),maxSupported,truncated,
                     (SystemClock.elapsedRealtime()-beganAt).coerceAtLeast(0),powerSaverObserved,severeThermalObserved)
                     ?.copy(workload=workload,cadence=if(workload==FrameWorkload.MANUAL)null else cadence.report(),
-                        requestedSeconds=requestedSeconds,fixtureWidth=fixtureWidth,fixtureHeight=fixtureHeight,pairId=if(wasPair)pairId else null)
+                        requestedSeconds=requestedSeconds,fixtureWidth=fixtureWidth,fixtureHeight=fixtureHeight,pairId=if(wasPair)pairId else null,
+                        batteryStartPercent=batteryStartPercent,batteryEndPercent=batteryPercent(),peakThermalStatus=peakThermalStatus)
                 if(workload==FrameWorkload.MANUAL)manualResult=result
                 if(workload==FrameWorkload.FLAT)flatResult=result
                 if(workload==FrameWorkload.GLASS)glassResult=result
@@ -214,8 +229,13 @@ internal fun diagnosticVersion(activity:MainActivity):String=runCatching{
             Text(String.format(Locale.US,"%.0f → %.0f Hz · %d frames",r.startHz,r.endHz,r.frames),style=MaterialTheme.typography.titleMedium)
             Text(String.format(Locale.US,"Frame duration p50 %.2f ms · p95 %.2f ms · p99 %.2f ms",r.p50,r.p95,r.p99))
             Text("${r.missed} over deadline · ${r.dropped} missed metrics callbacks",color=muted)
+            r.windowCadence?.let{c->
+                Text(String.format(Locale.US,"Window intended-vsync cadence %.1f/s · p95 interval %.2f ms",c.callbacksPerSecond,c.p95Ms),style=MaterialTheme.typography.bodySmall,color=muted)
+                Text("Includes idle gaps; not physical present timestamps.",style=MaterialTheme.typography.bodySmall,color=muted)
+            }
             Text(String.format(Locale.US,"Observed %.1f seconds · power saver %s · severe thermal status %s",r.elapsedMs/1000.0,
                 if(r.powerSaverObserved)"yes" else "no",if(r.severeThermalObserved)"yes" else "no"),style=MaterialTheme.typography.bodySmall,color=muted)
+            Text("Battery level: "+(r.batteryStartPercent?.let{"$it%"}?:"unknown")+" → "+(r.batteryEndPercent?.let{"$it%"}?:"unknown")+" · peak Android thermal status "+(r.peakThermalStatus?.toString()?:"unknown"),style=MaterialTheme.typography.bodySmall,color=muted)
             Text("Within 120 Hz budget: ${r.within120}/${r.frames} (8.33 ms)",style=MaterialTheme.typography.bodySmall)
             FinProgress(r.within120.toFloat()/r.frames.coerceAtLeast(1),lime)
             Text("Within 144 Hz budget: ${r.within144}/${r.frames} (6.94 ms)",style=MaterialTheme.typography.bodySmall)
@@ -228,10 +248,12 @@ internal fun diagnosticVersion(activity:MainActivity):String=runCatching{
                     appendLine("LumaFIN ${diagnosticVersion(activity)} motion report — ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
                     appendLine("Workload: ${r.workload.label}; requested ${r.requestedSeconds} s; scene ${r.fixtureWidth} × ${r.fixtureHeight} px")
                     appendLine("Observed ${r.elapsedMs} ms; power saver ${r.powerSaverObserved}; severe thermal status ${r.severeThermalObserved}")
+                    appendLine("Battery level start/end: ${r.batteryStartPercent?: "unknown"}/${r.batteryEndPercent?: "unknown"}%; peak Android thermal status: ${r.peakThermalStatus?: "unknown"}; battery level is coarse, not energy use.")
                     appendLine("Frames ${r.frames}; over deadline ${r.missed}; callback drops ${r.dropped}; cap reached ${r.truncated}")
                     appendLine(String.format(Locale.US,"p50 %.2f ms; p95 %.2f ms; p99 %.2f ms",r.p50,r.p95,r.p99))
                     appendLine("Within 120Hz ${r.within120}/${r.frames}; within 144Hz ${r.within144}/${r.frames}")
                     appendLine("OS refresh samples: "+r.observedRates.joinToString(","){String.format(Locale.US,"%.1f",it)}+" Hz; max supported ${r.maxSupported}")
+                    r.windowCadence?.let{c->appendLine(String.format(Locale.US,"Window intended-vsync timestamp cadence: %.1f/s; p95 interval %.2f ms; %d intervals; includes idle gaps",c.callbacksPerSecond,c.p95Ms,c.intervals))}
                     r.cadence?.let{c->appendLine(String.format(Locale.US,"Scene frame-clock: %.1f callbacks/s; p50 %.2f ms; p95 %.2f ms; intervals %d; cap %s",c.callbacksPerSecond,c.p50Ms,c.p95Ms,c.intervals,c.capped))}
                     appendLine("Deadline estimated: ${r.estimated}. Not proof of sustained panel FPS.")
                 })

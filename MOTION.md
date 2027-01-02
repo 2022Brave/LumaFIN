@@ -31,3 +31,6 @@ or prior values. The six-month inspector also replaces the selected amount
 atomically. Chart geometry uses actual elapsed bucket duration and a zero
 baseline. Continue respecting platform reduced motion. These tokens are
 a proposal until validated on actual devices.
+
+
+Forecast scenario marker now directly represents the current estimate rather than animating a previous position against new labels. Model explanation and replay use the existing disclosure timing. Window intended-vsync timestamp cadence is a separate diagnostic from Compose frame-clock cadence, render duration, OS mode and actual display presentation. Manual interaction timestamps include idle gaps; coarse battery levels are not energy measurements.
