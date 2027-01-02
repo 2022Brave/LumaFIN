@@ -8,21 +8,40 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 data class MonthSpend(val month: YearMonth, val net: Long, val count: Int)
+data class CycleSpend(val range: DateRange, val observedThrough: LocalDate, val net: Long, val count: Int) {
+    val partial get() = observedThrough < range.end
+}
 data class RecurringHint(val merchant: String, val amount: Long, val lastDate: LocalDate, val times: Int)
 object AdvancedInsights {
-    fun months(s: Snapshot, currency: String, trip: String?, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<MonthSpend> =
-        (5L downTo 0L).map { offset ->
+    fun months(s: Snapshot, currency: String, trip: String?, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<MonthSpend> {
+        val observed=Ledger.observedThrough(s,today,zone)
+        return (5L downTo 0L).map { offset ->
             val month = YearMonth.from(today).minusMonths(offset)
-            val totals = Ledger.totals(s, currency, trip, month.atDay(1), minOf(month.atEndOfMonth(), today), zone)
+            val totals = Ledger.totals(observed, currency, trip, month.atDay(1), minOf(month.atEndOfMonth(), today), zone)
             MonthSpend(month, totals.net, totals.count)
         }
+    }
+
+    /** Six consecutive recurring windows, oldest first. Historical net spending
+     * reflects returns observed by today, attributed to the original purchase. */
+    fun cycles(s: Snapshot, currency: String, trip: String?, today: LocalDate,
+               cycle: RecurringCycle, zone: ZoneId = ZoneId.systemDefault()): List<CycleSpend> {
+        val observed = Ledger.observedThrough(s,today,zone)
+        var range = cycle.containing(today)
+        return List(6) {
+            val through = minOf(range.end,today)
+            val totals = Ledger.totals(observed,currency,trip,range.start,through,zone)
+            CycleSpend(range,through,totals.net,totals.count).also { range = cycle.previous(range) }
+        }.reversed()
+    }
 
     /** A pattern, not a subscription contract or a prediction of a future charge.
      * Require 3 consecutive monthly payments at the same merchant and amount. */
     fun recurring(s: Snapshot, currency: String, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<RecurringHint> {
-        val adjusted = s.entries.filter { it.canonical.kind.adjustment && it.canonical.status == Status.SETTLED }
+        val observed=Ledger.observedThrough(s,today,zone)
+        val adjusted = observed.entries.filter { it.canonical.kind.adjustment && it.canonical.status == Status.SETTLED }
             .mapNotNull { it.canonical.originalId }.toSet()
-        return s.entries.filter { e -> val a = e.canonical
+        return observed.entries.filter { e -> val a = e.canonical
             a.kind == Kind.PURCHASE && a.status == Status.SETTLED && a.currency == currency &&
                 a.category == "Subscriptions" && !MerchantLearning.generic(a.party) && e.id !in adjusted
         }.groupBy { it.canonical.party.trim().lowercase(Locale.ROOT) to it.canonical.minor }

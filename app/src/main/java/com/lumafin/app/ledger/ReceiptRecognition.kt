@@ -26,10 +26,15 @@ object ReceiptRecognition {
         val claimsSettlement=drafts.any{it.status==Status.SETTLED}||normalized.any(ReceiptParser::settlementHeading)
         val claimsUnsettled=normalized.any(SharedText::blocksSettlement)
         val purposes=drafts.map{it.kind}.filter{it!=Kind.UNKNOWN}.distinct()
+        if(normalized.zip(drafts).any{(text,draft)->PaymentDetails.conflictingCards(text)||ReceiptDetails.conflictingMerchants(text)||
+                draft.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(text)})return CONFLICT
         if(claimsSettlement&&claimsUnsettled||purposes.size>1 ||
             (amounts.isNotEmpty()&&normalized.any(SharedText::hasForeignCurrency)))return CONFLICT
         val merchants=combined.map{MerchantLearning.merchantKey(ReceiptDetails.suggest(it).merchant)}.filter{it.isNotBlank()}.distinct()
         val metadata=combined.map{PaymentDetails.parse(it,TimeOrigin.UNKNOWN)}
+        val apps=metadata.map{it.app}.filter{it.isNotBlank()}.distinct()
+        val modes=metadata.map{it.mode}.distinct()
+        if(apps.size>1||modes.any{a->modes.any{b->!PaymentDetails.compatibleModes(a,b)}})return CONFLICT
         val timeEvidence=combined.map{ReceiptTimes.assess(it,at)}
         if(timeEvidence.any{it.conflict})return CONFLICT
         val times=timeEvidence.mapNotNull{it.epochMillis}.distinct()
@@ -41,6 +46,41 @@ object ReceiptRecognition {
         return combined.maxByOrNull{grade(it,at)}?:note
     }
 
+    // Persist bounded OCR alternatives in the existing encrypted receipt text.
+    // The leading marker is sticky and prevents ALL automatic settlement.
+    private const val PASS = "\n--- OCR pass (unverified) ---\n"
+    private const val REVIEW_HEADER = "$CONFLICT. OCR alternatives retained for manual review."
+    fun conflictText(passes:List<String>):String {
+        val raw=passes.flatMap { pass ->
+            if(pass.startsWith(REVIEW_HEADER)) reviewPasses(pass) else if(pass.contains(CONFLICT)) emptyList() else listOf(pass)
+        }.map{it.trim()}.filter{it.isNotBlank()}.distinct()
+        val result=REVIEW_HEADER+raw.joinToString(""){PASS+it}
+        // Never infer agreement from a truncated subset of contradictory passes.
+        return if(result.length<=12000)result else "$CONFLICT. OCR alternatives exceed review storage limit."
+    }
+    private fun reviewPasses(text:String):List<String> =
+        if(text.startsWith(REVIEW_HEADER)) text.split(PASS).drop(1).filter{it.isNotBlank()} else emptyList()
+
+    /** The strict selector remains unchanged; only the persisted review representation changes. */
+    fun chooseForCapture(passes:List<String>,at:Long):String =
+        choose(passes,at=at).let{if(it.contains(CONFLICT))conflictText(passes) else it}
+
+    data class ReviewFields(val amount:String="",val merchant:String="",val printedAt:Long?=null,
+                            val writtenAmounts:List<String> = emptyList(),val passes:Int=0)
+    /** Review-only suggestions. Never feed these into ReceiptCapture.evidence or dedup.
+     * Nonempty passes must all agree; missing or conflicting fields are left blank. */
+    fun reviewFields(text:String,at:Long):ReviewFields {
+        val passes=reviewPasses(text)
+        if(passes.isEmpty())return ReviewFields()
+        fun <T> agreement(values:List<T?>):T?=values.distinct().singleOrNull()
+        val amounts=passes.map{ReceiptParser.parse(it).amount.takeIf(String::isNotBlank)}
+        val merchants=passes.map{ReceiptDetails.suggest(it).merchant.takeIf(String::isNotBlank)}
+        val times=passes.map{ReceiptTimes.assess(it,at).let{t->if(t.conflict)null else t.epochMillis}}
+        val written=passes.flatMap{ReceiptWords.declarations(SmsIntelligence.normalize(it))}.filterNotNull().distinct()
+            .map{java.math.BigDecimal.valueOf(it,2).stripTrailingZeros().toPlainString()}
+        return ReviewFields(agreement(amounts).orEmpty(),agreement(merchants).orEmpty(),agreement(times),written,passes.size)
+    }
+
     /** A document is not a collection of payment legs. Never create a single
      * automatic payment by joining multiple independently financial pages or
      * by letting a share caption supply missing proof of amount/settlement. */
@@ -49,7 +89,12 @@ object ReceiptRecognition {
         fun conflict(reason:String)="$CONFLICT. $reason"
         if(pages.any{it.length>12000}||caption.length>2000)return conflict("Document text exceeds the recognition limit.")
         val bounded=pages
-        if(bounded.any{it.contains(CONFLICT)})return conflict("OCR passes disagree about payment details.")
+        if(bounded.any{it.contains(CONFLICT)}) {
+            // Only a single-image review may preserve independent alternatives.
+            // Never pool competing payment evidence across PDF pages or captions.
+            return if(bounded.size==1 && bounded.single().startsWith(REVIEW_HEADER)) bounded.single()
+                else conflict("OCR passes disagree about payment details.")
+        }
         val text=bounded.filter{it.isNotBlank()}.joinToString("\n")
         val withCaption=listOf(text,note).filter{it.isNotBlank()}.distinct().joinToString("\n")
         // Don't discard a later conflict via truncation; incomplete documents
@@ -70,6 +115,18 @@ object ReceiptRecognition {
         if(bounded.size>1&&ReceiptParser.explicitSuccess(withCaption)&&
             financial.none{ReceiptParser.explicitSuccess(it)&&ReceiptParser.parse(it).amount.isNotBlank()})
             return conflict("Payment amount and success were not found together on one page.")
+        if(bounded.size>1&&ReceiptParser.explicitSuccess(withCaption)){
+            val paymentPage=financial.singleOrNull()?:return conflict("A complete payment page is required.")
+            // Supporting/nonfinancial pages cannot manufacture a new payment
+            // identity, even if the main page contains a valid amount/status.
+            if(ReceiptDetails.suggest(paymentPage)!=ReceiptDetails.suggest(text)||
+                PaymentDetails.parse(paymentPage,TimeOrigin.UNKNOWN)!=PaymentDetails.parse(text,TimeOrigin.UNKNOWN)||
+                ReceiptTimes.assess(paymentPage,at)!=ReceiptTimes.assess(text,at)||
+                PaymentReference.extract(paymentPage)!=PaymentReference.extract(text)||
+                PaymentDetails.accountSuffix(paymentPage)!=PaymentDetails.accountSuffix(text)||
+                SharedText.parse(SmsIntelligence.normalize(paymentPage)).kind!=SharedText.parse(SmsIntelligence.normalize(text)).kind)
+                return conflict("Another document page changes payment identity; verify the original.")
+        }
         if(note.isNotBlank()&&ReceiptParser.explicitSuccess(withCaption)){
             val originalMetadata=PaymentDetails.parse(text,TimeOrigin.UNKNOWN)
             val captionMetadata=PaymentDetails.parse(withCaption,TimeOrigin.UNKNOWN)
@@ -95,3 +152,4 @@ object ReceiptRecognition {
         else->"Amount and payment status read · check source"
     }
 }
+

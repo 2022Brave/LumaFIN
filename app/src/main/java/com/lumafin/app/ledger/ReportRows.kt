@@ -2,6 +2,7 @@ package com.lumafin.app.ledger
 
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Currency
 
@@ -17,11 +18,12 @@ object ReportRows {
     // A date-bounded export preserves actual cash events and separately identifies
     // late refunds attributed to an in-range purchase. It never fabricates a new expense.
     data class ScopedRow(val entry:Entry,val inDateRange:Boolean,val netExpenseMinor:Long,val attributionDate:String)
-    fun scoped(s:Snapshot,range:DateRange?,zone:ZoneId=ZoneId.systemDefault()):List<ScopedRow>{
+    fun scoped(s:Snapshot,range:DateRange?,zone:ZoneId=ZoneId.systemDefault(),asOf:LocalDate?=null):List<ScopedRow>{
+        val entries=if(asOf==null)s.entries else Ledger.observedThrough(s,asOf,zone).entries
         fun date(e:Evidence)=Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()
         fun within(e:Evidence)=range==null||date(e) in range
-        val purchases=s.entries.filter{it.canonical.kind.expense&&it.canonical.status==Status.SETTLED}.associateBy{it.id}
-        return s.entries.mapNotNull{entry->
+        val purchases=entries.filter{it.canonical.kind.expense&&it.canonical.status==Status.SETTLED}.associateBy{it.id}
+        return entries.mapNotNull{entry->
             val e=entry.canonical
             val original=e.originalId?.let{purchases[it]?.canonical}?.takeIf{it.currency==e.currency}
             val attributed=if(e.kind.adjustment)original else e.takeIf{it.kind.expense}
@@ -39,9 +41,9 @@ object ReportRows {
         return listOf(Instant.ofEpochMilli(e.epochMillis).toString(),e.party,e.kind.label,e.status.name,e.category,e.currency,
             decimal(e.minor,e.currency),e.trip,if(row.inDateRange)"Yes" else "No - linked adjustment",row.attributionDate,decimal(row.netExpenseMinor,e.currency))
     }
-    fun scopedCsv(s:Snapshot,out:Appendable,range:DateRange?,zone:ZoneId=ZoneId.systemDefault()){
+    fun scopedCsv(s:Snapshot,out:Appendable,range:DateRange?,zone:ZoneId=ZoneId.systemDefault(),asOf:LocalDate?=null){
         out.append(scopedHeader.joinToString(","){csvCell(it)}).append("\r\n")
-        scoped(s,range,zone).forEach{row->
+        scoped(s,range,zone,asOf).forEach{row->
             val values=scopedValues(row)
             // Monetary contribution is a validated numeric value, not arbitrary formula text.
             out.append(values.dropLast(1).joinToString(","){csvCell(it)}).append(",").append(values.last()).append("\r\n")

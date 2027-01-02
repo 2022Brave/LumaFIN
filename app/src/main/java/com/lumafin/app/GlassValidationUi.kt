@@ -3,6 +3,8 @@ package com.lumafin.app
 import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -27,6 +29,18 @@ import java.util.Locale
  * Same scene workload for both runs. All per-frame state is read only in drawing. */
 @Composable internal fun GlassValidationPanel(activity:MainActivity){
     val benchmark=activity.frameBenchmark
+    Panel{
+        Text("Glass & refresh validation",style=MaterialTheme.typography.titleLarge)
+        Text("Run a matched flat/refraction comparison in a dedicated synthetic scene. No financial data is sampled.",color=muted,style=MaterialTheme.typography.bodyMedium)
+        FinAction(onClick={activity.glassLabOpen=true},enabled=!benchmark.running&&!benchmark.pairActive,modifier=Modifier.fillMaxWidth()){Text("Open glass test")}
+        if(benchmark.flatResult!=null||benchmark.glassResult!=null)Text("Completed measurements available in the test screen.",color=muted,style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Same activity window, not a Dialog (which would measure the wrong window).
+ * Results remain in the activity when leaving; no automatic/background restart. */
+@Composable internal fun GlassValidationScreen(activity:MainActivity){
+    val benchmark=activity.frameBenchmark
     val view=LocalView.current
     var size by remember{mutableStateOf(IntSize.Zero)}
     var sceneVisible by remember{mutableStateOf(false)}
@@ -34,7 +48,8 @@ import java.util.Locale
     var glassPreview by remember{mutableStateOf(true)}
     var sustained by remember{mutableStateOf(false)}
     var copied by remember{mutableStateOf(false)}
-    val labRunning=benchmark.running&&benchmark.workload!=FrameWorkload.MANUAL
+    val labRunning=(benchmark.running||benchmark.pairActive)&&benchmark.workload!=FrameWorkload.MANUAL
+    val busy=benchmark.running||benchmark.pairActive
     val phase=remember{mutableFloatStateOf(.35f)}
     LaunchedEffect(view){
         while(true){support=glassSupport(activity,view.isHardwareAccelerated);delay(1000)}
@@ -50,12 +65,12 @@ import java.util.Locale
         else->GlassSupport.READY
     }
     val usingGlass=if(labRunning)benchmark.workload==FrameWorkload.GLASS else glassPreview
-    LaunchedEffect(labRunning,actualSupport,size,sceneVisible){
+    LaunchedEffect(labRunning,benchmark.workload,actualSupport,size,sceneVisible){
         if(labRunning&&(!sceneVisible||!benchmark.matchesScene(size.width,size.height)||benchmark.workload==FrameWorkload.GLASS&&actualSupport!=GlassSupport.READY)){
             benchmark.stop(false)
         }
     }
-    LaunchedEffect(labRunning){
+    LaunchedEffect(labRunning,benchmark.workload){
         if(labRunning){
             var first:Long?=null
             while(true){
@@ -68,14 +83,18 @@ import java.util.Locale
         }else phase.floatValue=.35f
     }
     DisposableEffect(benchmark){
-        onDispose{if(benchmark.running&&benchmark.workload!=FrameWorkload.MANUAL)benchmark.stop(false)}
+        onDispose{if((benchmark.running||benchmark.pairActive)&&benchmark.workload!=FrameWorkload.MANUAL)benchmark.stop(false)}
     }
-    Panel{
-        Text("Glass & refresh validation",style=MaterialTheme.typography.titleLarge)
-        Text("Synthetic scene. Compare the same moving grid with and without a refractive pane, without touching financial data.",color=muted,style=MaterialTheme.typography.bodySmall)
+    Surface(Modifier.fillMaxSize(),color=background){
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text("Glass test",style=MaterialTheme.typography.headlineSmall,modifier=Modifier.weight(1f))
+            TextButton(onClick={benchmark.stop(false);activity.glassLabOpen=false}){Text("Close")}
+        }
+        Text("Compare the same synthetic grid with and without refraction. Stay on this screen until the test finishes.",color=muted,style=MaterialTheme.typography.bodyMedium)
         Row(verticalAlignment=Alignment.CenterVertically){
             Text("Preview refraction",Modifier.weight(1f))
-            Switch(checked=glassPreview,onCheckedChange={glassPreview=it},enabled=!benchmark.running)
+            Switch(checked=glassPreview,onCheckedChange={glassPreview=it},enabled=!busy)
         }
         Text("Shader: ${actualSupport.label}"+if(usingGlass&&effect!=null)" · attached to reference scene" else "",color=if(usingGlass&&effect!=null)lime else muted,style=MaterialTheme.typography.bodySmall)
         BoxWithConstraints(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(18.dp)).onSizeChanged{size=it}
@@ -108,18 +127,22 @@ import java.util.Locale
         }
         Row(verticalAlignment=Alignment.CenterVertically){
             Text(if(sustained)"45-second sustained run" else "15-second quick run",Modifier.weight(1f))
-            Switch(checked=sustained,onCheckedChange={sustained=it},enabled=!benchmark.running)
+            Switch(checked=sustained,onCheckedChange={sustained=it},enabled=!busy)
+        }
+        Button(onClick={copied=false;benchmark.startPair(if(sustained)45 else 15,size.width,size.height)},
+            enabled=!busy&&sceneVisible&&effect!=null&&actualSupport==GlassSupport.READY,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){
+            Text(if(sustained)"Compare flat + glass · 94 s" else "Compare flat + glass · 34 s")
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             OutlinedButton(onClick={copied=false;glassPreview=false;benchmark.start(if(sustained)45 else 15,FrameWorkload.FLAT,size.width,size.height)},
-                enabled=!benchmark.running&&sceneVisible&&size.width>0&&size.height>0,modifier=Modifier.weight(1f)){Text("Test flat")}
+                enabled=!busy&&sceneVisible&&size.width>0&&size.height>0,modifier=Modifier.weight(1f)){Text("Test flat")}
             Button(onClick={copied=false;glassPreview=true;benchmark.start(if(sustained)45 else 15,FrameWorkload.GLASS,size.width,size.height)},
-                enabled=!benchmark.running&&sceneVisible&&effect!=null&&actualSupport==GlassSupport.READY,modifier=Modifier.weight(1f)){Text("Test glass")}
+                enabled=!busy&&sceneVisible&&effect!=null&&actualSupport==GlassSupport.READY,modifier=Modifier.weight(1f)){Text("Test glass")}
         }
         if(!sceneVisible)Text("Scroll until the reference scene is visible to start a test.",color=muted,style=MaterialTheme.typography.bodySmall)
         if(benchmark.workload!=FrameWorkload.MANUAL&&benchmark.status.isNotBlank())Text(benchmark.status,color=cyan)
         if(labRunning){
-            TextButton(onClick={benchmark.stop(false)}){Text("Cancel run")}
+            TextButton(onClick={benchmark.stop(false)}){Text(if(benchmark.pairActive)"Cancel comparison" else "Cancel run")}
         }
         listOfNotNull(benchmark.flatResult,benchmark.glassResult).forEach{r->
             HorizontalDivider()
@@ -130,31 +153,29 @@ import java.util.Locale
         }
         val flat=benchmark.flatResult;val glass=benchmark.glassResult
         if(flat!=null&&glass!=null){
-            val comparable=flat.requestedSeconds==glass.requestedSeconds&&flat.fixtureWidth==glass.fixtureWidth&&flat.fixtureHeight==glass.fixtureHeight&&
-                !flat.powerSaverObserved&&!glass.powerSaverObserved&&!flat.severeThermalObserved&&!glass.severeThermalObserved&&
-                !flat.truncated&&!glass.truncated&&flat.dropped==0&&glass.dropped==0&&
-                flat.cadence?.let{!it.capped&&it.intervals>=120}==true&&glass.cadence?.let{!it.capped&&it.intervals>=120}==true&&
-                flat.observedRates.isNotEmpty()&&glass.observedRates.isNotEmpty()&&
-                kotlin.math.abs((flat.observedRates.maxOrNull()?:0f)-(glass.observedRates.maxOrNull()?:0f))<=2f&&
-                kotlin.math.abs((flat.observedRates.minOrNull()?:0f)-(glass.observedRates.minOrNull()?:0f))<=2f
+            val comparable=FrameComparison.comparable(flat,glass)
             Text(if(comparable)String.format(Locale.US,"Observed glass minus flat p95 render: %+.2f ms",glass.p95-flat.p95)
-                else "Conditions differ or sample coverage is limited. Repeat both under matching conditions.",color=if(comparable)lime else warm,style=MaterialTheme.typography.bodySmall)
+                else "Only a completed, adequately sampled comparison under matching conditions can report a delta.",color=if(comparable)lime else warm,style=MaterialTheme.typography.bodySmall)
         }
         if(flat!=null||glass!=null){
             TextButton(onClick={
                 copied=copyDiagnostic(activity,"LumaFIN glass validation",buildString{
-                    appendLine("LumaFIN v0.26.0 · ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
+                    appendLine("LumaFIN ${diagnosticVersion(activity)} · ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
                     listOfNotNull(flat,glass).forEach{r->
-                        appendLine("${r.workload.label}: ${r.requestedSeconds}s, ${r.elapsedMs}ms, scene ${r.fixtureWidth}x${r.fixtureHeight}px")
+                        appendLine("${r.workload.label}: ${r.requestedSeconds}s, ${r.elapsedMs}ms, scene ${r.fixtureWidth}x${r.fixtureHeight}px; comparison ${r.pairId?.toString()?:"standalone"}")
                         appendLine("frames ${r.frames}, missed ${r.missed}, drops ${r.dropped}, capped ${r.truncated}")
                         appendLine(String.format(Locale.US,"Render p50 %.2f p95 %.2f p99 %.2f ms; 120 budget %d/%d, 144 budget %d/%d",r.p50,r.p95,r.p99,r.within120,r.frames,r.within144,r.frames))
                         appendLine("OS refresh ${r.observedRates.joinToString(",")} · max supported ${r.maxSupported}; power saver ${r.powerSaverObserved}; thermal ${r.severeThermalObserved}; deadline estimated ${r.estimated}")
                         r.cadence?.let{c->appendLine(String.format(Locale.US,"Frame-clock %.2f callbacks/s, p50 %.2f p95 %.2f ms, near 120/144 intervals %d/%d of %d; capped %s",c.callbacksPerSecond,c.p50Ms,c.p95Ms,c.near120,c.near144,c.intervals,c.capped))}
                     }
+                    if(flat!=null&&glass!=null)appendLine(if(FrameComparison.comparable(flat,glass))
+                        String.format(Locale.US,"Matched conditions; glass minus flat p95 %+.2f ms",glass.p95-flat.p95)
+                        else "Conditions/sample coverage not comparable; no performance delta reported.")
                     appendLine("Frame-clock callbacks and window metrics are not proof of physically presented FPS. No financial data included.")
                 })
             }){Text(if(copied)"Report copied" else "Copy both test reports")}
         }
         Text("Check the grid and diagonal line bend at pane edges. Foreground text should stay sharp. Frame-clock cadence, render duration and OS display mode are separate measurements.",color=muted,style=MaterialTheme.typography.bodySmall)
     }
+}
 }

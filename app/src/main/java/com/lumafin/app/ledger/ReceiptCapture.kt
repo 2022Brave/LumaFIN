@@ -25,6 +25,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
             // Unlabelled shared text is not trusted when it has balance/due/secret terms.
             if(Regex("(?i)\\b(?:balance|limit|due|otp|statement|cashback|offer)\\b").containsMatchIn(text)) ranked else general
         } else ranked
+        if(PaymentDetails.conflictingCards(text)||ReceiptDetails.conflictingMerchants(text)||parsed.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(text))return null
         val hint = ReceiptDetails.suggest(text)
         val minor = runCatching { SharedText.minor(parsed.amount, parsed.currency) }.getOrNull() ?: return null
         val payment = ReceiptParser.successfulMerchant(text)
@@ -116,12 +117,16 @@ object ReceiptTimes {
         // directly after a labelled reference. Never use a phone status-bar clock.
         val printed = if(ReceiptParser.explicitSuccess(text) && PaymentReference.extract(text).isNotBlank()) {
             val lines=text.lines().map{it.trim()}.filter{it.isNotBlank()}
-            val refLine=Regex("""(?i)\b(?:UPI\s+ref(?:erence)?(?:\s+(?:id|number|no))?|UPI\s+transaction\s+(?:id|number|no)|RRN|UTR)\b""")
+            val refLine=Regex("""(?i)\b(?:UPI\s+ref(?:erence)?(?:\s+(?:id|number|no))?|UPI\s+(?:transaction|txn)\s+(?:id|number|no|ref(?:erence)?)|RRN|UTR)\b""")
             val tf=Regex("(?i)^$time\\s*[,–-]?\\s*$date$")
             val df=Regex("(?i)^$date\\s*(?:[,–]|at)?\\s*$time$")
             lines.mapIndexedNotNull { index,line ->
                 if(!refLine.containsMatchIn(line)) return@mapIndexedNotNull null
-                val following=lines.getOrNull(index+1).orEmpty()
+                val next=lines.getOrNull(index+1).orEmpty()
+                // OCR frequently wraps the labelled reference onto its own line.
+                // Skip only the exact extracted reference, never arbitrary digits.
+                val reference=PaymentReference.extract(text).removePrefix("upi:")
+                val following=if(next==reference && !line.contains(reference))lines.getOrNull(index+2).orEmpty() else next
                 val a=tf.matchEntire(following);val b=df.matchEntire(following)
                 when { a!=null -> a.groupValues[2] to a.groupValues[1]; b!=null -> b.groupValues[1] to b.groupValues[2]; else -> null }
             }.map{parse(it.first,it.second)}
@@ -141,3 +146,4 @@ object ReceiptTimes {
             else PaymentTimeAssessment(distinct.singleOrNull())
     }
 }
+

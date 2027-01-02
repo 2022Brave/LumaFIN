@@ -2,10 +2,10 @@ package com.lumafin.app
 
 /** Motion math is independent of rendering and ledger state. */
 internal object PrecisionMotion {
-    const val PAGE_ENTER_MS=285
+    const val PAGE_ENTER_MS=280
     const val PAGE_EXIT_MS=180
-    const val SELECTION_MS=200
-    const val CHART_MS=440
+    const val SELECTION_MS=180
+    const val CHART_MS=360
     const val DIGIT_MS=255
     const val MAX_STAGGER_MS=96
     fun stagger(index:Int,step:Int=18):Int=(index.coerceIn(0,24)*step.coerceIn(0,MAX_STAGGER_MS)).coerceAtMost(MAX_STAGGER_MS)

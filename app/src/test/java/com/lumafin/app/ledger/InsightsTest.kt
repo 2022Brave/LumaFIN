@@ -46,9 +46,9 @@ class InsightsTest {
         val day=Insights.dayDetails(s,"INR","Road trip",today,zone)
         val heat=Insights.report(s,"INR","Road trip",Period.WEEK,today,zone).recentDays.last()
         assertEquals(listOf("fuel"),day.purchases.map{it.id})
-        assertEquals(40000L,day.totals.net)
+        assertEquals(50000L,day.totals.net)
         assertEquals(heat.minor,day.totals.net)
-        assertEquals(10000L,day.totals.adjustments)
+        assertEquals(0L,day.totals.adjustments)
     }
     @Test fun dateBoundaryAndMixedCurrencies() {
         val s = Snapshot(listOf(entry("a", 100, today.minusDays(6)), entry("b", 300, today.minusDays(7)),

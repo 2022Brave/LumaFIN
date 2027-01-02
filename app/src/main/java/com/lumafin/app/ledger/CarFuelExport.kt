@@ -6,22 +6,26 @@ import java.util.UUID
 
 /** Exact category and settled purchase only. Never export SMS, merchant, account,
  * reference, unrelated spending or payment-card settlement. */
-fun exportCarFuel(snapshot:Snapshot):FuelBatch{
+fun exportCarFuel(snapshot:Snapshot,asOfMs:Long=System.currentTimeMillis()):FuelBatch{
+    require(asOfMs>0)
     val adjustments=mutableMapOf<String,Long>()
     for(entry in snapshot.entries){
         val e=entry.canonical;val id=e.originalId?:continue
-        if(e.status==Status.SETTLED&&e.currency=="INR"&&e.kind.adjustment){
+        if(e.status==Status.SETTLED&&e.currency=="INR"&&e.kind.adjustment&&e.epochMillis<=asOfMs){
             val previous=adjustments[id]?:0L
-            adjustments[id]=if(Long.MAX_VALUE-previous<e.minor)Long.MAX_VALUE else previous+e.minor
+            adjustments[id]=Math.addExact(previous,e.minor)
         }
     }
     val all=snapshot.entries.mapNotNull{entry->
         val e=entry.canonical
         if(e.status!=Status.SETTLED||e.currency!="INR"||e.kind !in setOf(Kind.PURCHASE,Kind.CASH_PURCHASE)||
-            e.category.trim().lowercase(Locale.ROOT)!="fuel")return@mapNotNull null
-        FuelPayment(entry.id,e.epochMillis,e.minor,e.minor-(adjustments[entry.id]?:0L).coerceAtMost(e.minor)).takeIf{it.valid()}
-    }.distinctBy{it.id}.sortedWith(compareByDescending<FuelPayment>{it.atMs}.thenBy{it.id})
-    return FuelBatch(all.size,all.take(CarLinkProtocol.MAX_PAYMENTS))
+            e.category.trim().lowercase(Locale.ROOT)!="fuel"||e.epochMillis>asOfMs)return@mapNotNull null
+        val returned=adjustments[entry.id]?:0L
+        require(returned in 0..e.minor){"Invalid linked fuel adjustment"}
+        FuelPayment(entry.id,e.epochMillis,e.minor,e.minor-returned).also{require(it.valid()){"Fuel purchase outside CarLink limits"}}
+    }.sortedWith(compareByDescending<FuelPayment>{it.atMs}.thenBy{it.id})
+    require(all.distinctBy{it.id}.size==all.size){"Duplicate fuel payment identity"}
+    return FuelBatch(all.size,all.take(CarLinkProtocol.MAX_PAYMENTS)).also{require(it.valid())}
 }
 
 data class RecordedCarTrip(val id:String=UUID.randomUUID().toString(),val startedMs:Long,val endedMs:Long,

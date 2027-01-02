@@ -22,4 +22,23 @@ class CarFuelExportTest {
         assertEquals(7000L,result.payments.first{it.id=="fuel"}.netMinor)
         assertEquals(10000L,result.payments.first{it.id=="fuel"}.grossMinor)
     }
+    @Test fun futurePurchasesAndRefundsDoNotChangeCurrentHeadUnitSnapshot(){
+        val cutoff=1760000000000L
+        fun dated(e:Entry,at:Long):Entry {
+            val evidence=e.canonical.copy(epochMillis=at)
+            return e.copy(canonical=evidence,evidence=listOf(evidence))
+        }
+        val s=Snapshot(entries=listOf(entry("now"),dated(entry("future"),cutoff+1000),
+            dated(entry("refund",Kind.REFUND,minor=3000,original="now"),cutoff+1000)))
+        assertEquals(10000L,exportCarFuel(s,cutoff).payments.single().netMinor)
+        assertEquals(2,exportCarFuel(s,cutoff+1000).totalCount)
+        assertEquals(7000L,exportCarFuel(s,cutoff+1000).payments.first{it.id=="now"}.netMinor)
+    }
+    @Test fun invalidSnapshotCannotSilentlyReplacePreviouslySavedFuel(){
+        val over=Snapshot(entries=listOf(entry("fuel"),entry("refund",Kind.REFUND,minor=11000,original="fuel")))
+        assertTrue(runCatching{exportCarFuel(over)}.isFailure)
+        assertTrue(runCatching{exportCarFuel(Snapshot(entries=listOf(entry("same"),entry("same"))))}.isFailure)
+        assertTrue(runCatching{exportCarFuel(Snapshot(entries=listOf(entry("bad:id"))))}.isFailure)
+        assertEquals(0,exportCarFuel(Snapshot()).totalCount)
+    }
 }

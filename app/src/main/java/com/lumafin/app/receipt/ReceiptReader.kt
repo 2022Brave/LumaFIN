@@ -60,7 +60,7 @@ object ReceiptReader {
             val fingerprint=try{
                 ReceiptParser.fingerprint(original).also{ReceiptVault.put(context,it,original)}
             }finally{original.fill(0)}
-            SharedReceipt(recognizeFile(file,mime,caption,false),fingerprint,true,mime)
+            SharedReceipt(recognizeFile(file,mime,caption,false,System.currentTimeMillis()),fingerprint,true,mime)
         } finally { file.delete() }
     }
     suspend fun retry(context:Context,capture:ReceiptCapture):SharedReceipt=withContext(Dispatchers.IO){
@@ -70,11 +70,11 @@ object ReceiptReader {
         try{
             require(ReceiptParser.fingerprint(bytes)==capture.fingerprint){"Original fingerprint mismatch"}
             file.writeBytes(bytes)
-            SharedReceipt(recognizeFile(file,capture.mime,"",true),capture.fingerprint,true,capture.mime)
+            SharedReceipt(recognizeFile(file,capture.mime,"",true,capture.capturedAt),capture.fingerprint,true,capture.mime)
         }finally{bytes.fill(0);file.delete()}
     }
 
-    private fun recognizeFile(file:File,mime:String,caption:String,enhanced:Boolean):String {
+    private fun recognizeFile(file:File,mime:String,caption:String,enhanced:Boolean,at:Long):String {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             fun recognize(bitmap: Bitmap): String = try {
                 fun scan(image:Bitmap)=runCatching{
@@ -87,7 +87,7 @@ object ReceiptReader {
                 if(!enhanced && !ReceiptParser.explicitSuccess(first) &&
                     ReceiptParser.parse(first).amount.isNotBlank() &&
                     ReceiptDetails.suggest(first).merchant.isNotBlank() &&
-                    (PaymentReference.extract(first).isNotBlank() || !first.contains("UPI",true))) ReceiptRecognition.choose(listOf(first))
+                    (PaymentReference.extract(first).isNotBlank() || !first.contains("UPI",true))) ReceiptRecognition.chooseForCapture(listOf(first),at)
                 else {
                     // Dark-on-dark and low-resolution receipts fail the default pass.
                     // Invert dark backgrounds and stretch grayscale contrast with a bounded upsample.
@@ -110,7 +110,7 @@ object ReceiptReader {
                         scan(retry)
                     }finally{retry.recycle()}
                     val passes=mutableListOf(first,second)
-                    if(enhanced&&ReceiptParser.parse(ReceiptRecognition.choose(passes)).amount.isBlank()){
+                    if(enhanced&&ReceiptParser.parse(ReceiptRecognition.choose(passes,at=at)).amount.isBlank()){
                         // Explicit retry may fix sideways scans. Recheck both orientations;
                         // competing readable amounts/references must remain in review.
                         for(angle in listOf(90f,270f)){
@@ -119,7 +119,7 @@ object ReceiptReader {
                         }
                     }
                     // The caption is appended once for the document, not each PDF page.
-                    val chosen=ReceiptRecognition.choose(passes)
+                    val chosen=ReceiptRecognition.chooseForCapture(passes,at)
                     chosen
 
                 }
@@ -150,6 +150,7 @@ object ReceiptReader {
                     listOf(recognize(bitmap))
                 }
             } catch (_: Exception) { emptyList() } finally { recognizer.close() }
-            return ReceiptRecognition.document(result,caption)
+            return ReceiptRecognition.document(result,caption,at)
     }
 }
+

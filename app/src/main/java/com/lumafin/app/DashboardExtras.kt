@@ -13,6 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,70 +43,97 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
     else -> Glyph.RECEIPT
 }
 
-@Composable internal fun RecentActivity(s: Snapshot, currency: String, trip: String?, range: DateRange?, onAll:()->Unit,onEdit:(Entry)->Unit) {
-    val entries=remember(s,currency,trip,range) {
-        Insights.history(s,"",currency,trip).filter {
-            range==null || Instant.ofEpochMilli(it.canonical.epochMillis).atZone(ZoneId.systemDefault()).toLocalDate() in range
-        }.take(4)
+/** One readable ledger grammar on both screens. Amounts are exact, never scaled
+ * during a gesture; wide values/large accessibility text get the full line. */
+@Composable internal fun LedgerLine(entry:Entry,expanded:Boolean?=null,onClick:()->Unit) {
+    val e=entry.canonical
+    val tint=if(e.status!=Status.SETTLED) warm else if(e.kind.adjustment||e.kind==Kind.INCOME) cyan else ivory
+    val type=if(e.kind.expense) e.category.ifBlank{"Uncategorized"} else e.kind.label
+    val time=Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(if(expanded==null) "d MMM · HH:mm" else "HH:mm"))
+    val status=Insights.ledgerStatus(e)
+    val amount=transactionAmount(e)
+    val fontScale=LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=56.dp).finPress(scaleOnPress=false,onClick=onClick)
+        .semantics { if(expanded!=null) stateDescription=if(expanded) "Expanded" else "Collapsed" }
+        .padding(vertical=8.dp)) {
+        val stack=maxWidth < 340.dp || fontScale >= 1.3f || amount.length>13
+        Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+            FinGlyph(categoryGlyph(e),tint,Modifier.size(24.dp))
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Text(e.party.ifBlank{e.kind.label},fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text("$time · $type",color=muted,style=MaterialTheme.typography.bodySmall)
+                if(stack) {
+                    FinAmount(amount,MaterialTheme.typography.titleMedium,tint)
+                    Text(status,color=if(e.status==Status.SETTLED)muted else warm,style=MaterialTheme.typography.bodySmall)
+                }
+            }
+            if(!stack) Column(Modifier.weight(.95f),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                FinAmount(amount,MaterialTheme.typography.titleMedium.copy(textAlign=androidx.compose.ui.text.style.TextAlign.End),tint)
+                Text(status,color=if(e.status==Status.SETTLED)muted else warm,style=MaterialTheme.typography.bodySmall,
+                    textAlign=androidx.compose.ui.text.style.TextAlign.End)
+            }
+            if(expanded!=null) FinChevron(expanded)
+        }
+    }
+}
+
+@Composable internal fun RecentActivity(s: Snapshot, currency: String, trip: String?, range: DateRange?,today:LocalDate, onAll:()->Unit,onEdit:(Entry)->Unit) {
+    val entries=remember(s,currency,trip,range,today) {
+        Insights.recentHistory(s,currency,trip,range,today).take(4)
     }
     if(entries.isEmpty()) return
-    Panel {
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("Recent activity",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
-            TextButton(onClick=onAll) { Text("View all") }
+            TextButton(onClick=onAll) { Text("Open activity") }
         }
         entries.forEachIndexed { index,entry ->
-            val e=entry.canonical
-            val tint=if(e.status!=Status.SETTLED) warm else if(e.kind.expense) lime else cyan
-            Row(Modifier.fillMaxWidth().heightIn(min=57.dp).finPress { onEdit(entry) },
-                horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.size(39.dp).background(tint.copy(alpha=.13f),RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center) {
-                    FinGlyph(categoryGlyph(e),tint,Modifier.size(21.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(e.party.ifBlank { e.kind.label },fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    Text(Instant.ofEpochMilli(e.epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · HH:mm"))+
-                        " · "+if(e.status==Status.SETTLED) (if(e.kind.expense) e.category else e.kind.label) else e.status.name.lowercase(),
-                        color=muted,style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                }
-                Text(transactionAmount(e),color=if(e.kind.adjustment || e.kind==Kind.INCOME) cyan else ivory,style=MaterialTheme.typography.titleMedium)
-            }
+            LedgerLine(entry,onClick={onEdit(entry)})
             if(index!=entries.lastIndex) HorizontalDivider(color=outline.copy(alpha=.65f))
         }
     }
 }
 
-@Composable internal fun MonthlyInsights(s: Snapshot, currency:String, trip:String?, today:LocalDate) {
-    val months=remember(s,currency,trip,today) { AdvancedInsights.months(s,currency,trip,today) }
+@Composable internal fun MonthlyInsights(s: Snapshot, currency:String, trip:String?, today:LocalDate,
+                                          cycle:RecurringCycle=RecurringCycle(), previousSalary:Boolean=false) {
+    val cycles=remember(s,currency,trip,today,cycle) { AdvancedInsights.cycles(s,currency,trip,today,cycle) }
     val recurring=remember(s,currency,today,trip) { if(trip==null) AdvancedInsights.recurring(s,currency,today) else emptyList() }
-    if(months.all { it.count==0 }) return
-    val max=months.maxOf { it.net }.coerceAtLeast(1L)
-    var selected by remember(months) { mutableIntStateOf(months.lastIndex) }
-    var entered by remember(months) { mutableStateOf(false) }
-    LaunchedEffect(months) { entered=true }
+    if(cycles.all { it.count==0 }) return
+    val max=cycles.maxOf { it.net }.coerceAtLeast(1L)
+    var selected by remember(cycle,cycles.last().range,previousSalary,currency,trip) {
+        mutableIntStateOf(if(previousSalary) cycles.lastIndex-1 else cycles.lastIndex)
+    }
+    val dateFormat=DateTimeFormatter.ofPattern("d MMM yy")
+    fun label(c:CycleSpend) = if(cycle.isSalary)
+        "${c.range.start.format(dateFormat)} – ${c.observedThrough.format(dateFormat)}"
+    else c.range.start.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
     Panel {
-        Text("Six-month trend",style=MaterialTheme.typography.titleLarge)
-        val current=months[selected]
-        AnimatedContent(targetState=money(current.net,currency),transitionSpec={fadeIn(tween(180)) togetherWith fadeOut(tween(100))},label="Month amount") {
-            Text(it,color=lime,style=MaterialTheme.typography.headlineMedium)
-        }
-        Text(current.month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))+if(selected==months.lastIndex) " · month to date" else "",color=muted)
+        Text(if(cycle.isSalary) "Six salary cycles" else "Six-month trend",style=MaterialTheme.typography.titleLarge)
+        val current=cycles[selected]
+        if(current.count==0) Text("No recorded purchases",style=MaterialTheme.typography.titleMedium,color=ivory)
+        else FinAmount(money(current.net,currency),MaterialTheme.typography.headlineMedium,lime)
+        Text(label(current)+if(current.partial) " · to date" else "",color=muted)
         Row(Modifier.fillMaxWidth().height(126.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            months.forEachIndexed { i,m ->
-                val fraction=animateFloatAsState(if(entered) (m.net.toDouble()/max).toFloat().coerceIn(0f,1f) else 0f,
-                    FinMotion.chart(i),label="Monthly bar")
-                val tint=androidx.compose.animation.animateColorAsState(if(i==selected) lime else raised,FinMotion.change(),label="Month selection")
-                Column(Modifier.weight(1f).fillMaxHeight().clickable { selected=i }.semantics { contentDescription=m.month.toString()+": "+money(m.net,currency) },
-                    horizontalAlignment=Alignment.CenterHorizontally) {
+            cycles.forEachIndexed { i,c ->
+                val fraction=rememberUpdatedState((c.net.toDouble()/max).toFloat().coerceIn(0f,1f))
+                val tint=androidx.compose.animation.animateColorAsState(if(i==selected) lime else raised,FinMotion.change(),label="Cycle selection")
+                Column(Modifier.weight(1f).fillMaxHeight().clickable { selected=i }.semantics {
+                    contentDescription=label(c)+(if(c.partial) ", to date" else "")+": "+
+                        (if(c.count==0) "No recorded purchases" else money(c.net,currency))
+                    this.selected=i==selected
+                },horizontalAlignment=Alignment.CenterHorizontally) {
                     Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.BottomCenter) {
                         PrecisionBar(fraction,tint,Modifier.fillMaxWidth(.68f).fillMaxHeight())
                     }
                     Spacer(Modifier.height(5.dp))
-                    Text(m.month.format(DateTimeFormatter.ofPattern("MMM")),color=if(i==selected) lime else muted,style=MaterialTheme.typography.labelSmall)
+                    Text(c.range.start.format(DateTimeFormatter.ofPattern("MMM")),color=if(i==selected) lime else muted,style=MaterialTheme.typography.labelSmall)
                 }
             }
         }
-        Text("Tap a month. Returns reduce the original purchase month.",color=muted,style=MaterialTheme.typography.bodySmall)
+        Text(if(cycle.isSalary) "Labels show cycle start months. Returns reduce the original purchase cycle."
+            else "Tap a month. Returns reduce the original purchase month.",color=muted,style=MaterialTheme.typography.bodySmall)
+        if(cycles.last().partial) Text("Latest bar covers only the elapsed days; an empty bar need not mean no spending.",
+            color=muted,style=MaterialTheme.typography.bodySmall)
     }
     if(recurring.isNotEmpty()) Panel {
         Text("Possible recurring payments",style=MaterialTheme.typography.titleLarge)
@@ -152,7 +182,7 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
         Text(if(show) "Hide evidence & edits" else "Evidence & edit history",color=lime,modifier=Modifier.weight(1f))
         FinChevron(show)
     }
-    AnimatedVisibility(show,enter=fadeIn()+expandVertically(tween(260,easing=LumaEase)),exit=fadeOut()+shrinkVertically()) {
+    AnimatedVisibility(show,enter=fadeIn(FinMotion.change())+expandVertically(FinMotion.panel()),exit=fadeOut(FinMotion.exit())+shrinkVertically(FinMotion.exit())) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             entry.evidence.takeLast(20).forEach { e ->
                 Text(e.source.name.lowercase().replace('_',' ').replaceFirstChar { it.uppercase() }+" · "+e.kind.label+" · "+money(e.minor,e.currency)+" · "+e.status.name.lowercase(),

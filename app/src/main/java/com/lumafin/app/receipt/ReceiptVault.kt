@@ -28,9 +28,15 @@ object ReceiptVault {
         return AtomicFile(File(dir,"$fingerprint.enc"))
     }
     @Synchronized fun put(context:Context, fingerprint:String, bytes:ByteArray) {
-        require(bytes.size in 1..20*1024*1024)
+        ReceiptIntegrity.requireOriginal(fingerprint,bytes)
         val target=file(context,fingerprint)
-        if(target.baseFile.exists()) return
+        // Reuse only an authenticated original of the same content. If a
+        // previous ciphertext is damaged, the supplied exact original may
+        // repair it atomically; never replace with different content.
+        if(target.baseFile.exists()||File(target.baseFile.path+".bak").exists()){
+            val current=runCatching{read(context,fingerprint)}.getOrNull()
+            if(current!=null){current.fill(0);return}
+        }
         writeEncrypted(target,fingerprint,bytes)
     }
     private fun writeEncrypted(target:AtomicFile,fingerprint:String,bytes:ByteArray) {
@@ -39,13 +45,19 @@ object ReceiptVault {
         try { stream.write(cipher.iv + cipher.doFinal(bytes)); target.finishWrite(stream) }
         catch(e:Exception) { target.failWrite(stream); throw e }
     }
-    fun read(context:Context,fingerprint:String):ByteArray {
-        val raw=file(context,fingerprint).openRead().use { it.readBytes() }
-        require(raw.size in 29..(20*1024*1024+28))
+    @Synchronized fun read(context:Context,fingerprint:String):ByteArray {
+        val raw=file(context,fingerprint).openRead().use { input ->
+            // Check the encrypted size BEFORE allocating, not after reading
+            // an arbitrarily large damaged file into memory.
+            ReceiptIntegrity.readEncrypted(input,input.channel.size())
+        }
         val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply {
             init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,raw.copyOfRange(0,12))); updateAAD(fingerprint.toByteArray())
         }
-        return cipher.doFinal(raw.copyOfRange(12,raw.size))
+        val plaintext=cipher.doFinal(raw.copyOfRange(12,raw.size))
+        try{ReceiptIntegrity.requireOriginal(fingerprint,plaintext)}
+        catch(e:Exception){plaintext.fill(0);throw e}
+        return plaintext
     }
     /** Restore stages encrypted originals in a separate private directory.
      * Only publish after the full archive authenticates and the ledger is empty. */
@@ -54,20 +66,24 @@ object ReceiptVault {
         private val fingerprints=mutableListOf<String>()
         fun add(fingerprint:String,bytes:ByteArray) {
             require(fingerprint.matches(Regex("[a-f0-9]{64}")) && fingerprint !in fingerprints)
-            require(bytes.size in 1..20*1024*1024)
-            require(com.lumafin.app.ledger.ReceiptParser.fingerprint(bytes)==fingerprint){"Receipt fingerprint mismatch"}
+            ReceiptIntegrity.requireOriginal(fingerprint,bytes)
             writeEncrypted(AtomicFile(File(dir,"$fingerprint.enc")),fingerprint,bytes)
             fingerprints.add(fingerprint)
         }
         fun publish() = synchronized(ReceiptVault) {
-            for(fingerprint in fingerprints) {
+            val missing=mutableListOf<String>()
+            for(fingerprint in fingerprints){
                 val target=file(context,fingerprint)
-                val source=File(dir,"$fingerprint.enc")
-                if(target.baseFile.exists()) {
+                if(target.baseFile.exists()||File(target.baseFile.path+".bak").exists()){
                     val current=read(context,fingerprint)
-                    try{require(com.lumafin.app.ledger.ReceiptParser.fingerprint(current)==fingerprint){"Existing receipt differs"}}
-                    finally{current.fill(0)}
-                } else check(source.renameTo(target.baseFile)){"Could not restore receipt"}
+                    current.fill(0)
+                }else missing.add(fingerprint)
+            }
+            // All existing originals authenticated before publishing any
+            // new file. A retry can reuse previously authenticated originals.
+            for(fingerprint in missing){
+                val target=file(context,fingerprint)
+                check(File(dir,"$fingerprint.enc").renameTo(target.baseFile)){"Could not restore receipt"}
             }
         }
         override fun close(){dir.deleteRecursively()}

@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.sp
 
 internal data class FinancePalette(val name:String,val accent:Color,val secondary:Color,val base:Color,val card:Color)
 internal val FinancePalettes = listOf(
-    FinancePalette("Luma Lime",Color(0xFFC0FF15),Color(0xFF75E1CC),Color(0xFF0A1014),Color(0xFF182228)),
+    FinancePalette("Luma Lime",Color(0xFFC0FF15),Color(0xFF7CE0B6),Color(0xFF08110F),Color(0xFF13231D)),
     FinancePalette("Midnight Emerald",Color(0xFF70ECC0),Color(0xFFB8DA91),Color(0xFF07100D),Color(0xFF11241C)),
     FinancePalette("Cyber Abyss",Color(0xFF65DCF8),Color(0xFFB6A7F9),Color(0xFF090E16),Color(0xFF141E2B)),
     FinancePalette("Solar Flare",Color(0xFFFFCD82),Color(0xFFFFA9A0),Color(0xFF140D09),Color(0xFF2A1D14)),
@@ -66,7 +66,7 @@ internal fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) 
 
 internal val FinanceTypography = Typography(
     displayLarge = type(48, 54, FontWeight.Bold),
-    displayMedium = type(40, 46, FontWeight.Bold),
+    displayMedium = type(42, 48, FontWeight.SemiBold),
     displaySmall = type(34, 40, FontWeight.Bold),
     headlineLarge = type(30, 36, FontWeight.Bold),
     headlineMedium = type(26, 32, FontWeight.Bold),
@@ -159,7 +159,7 @@ internal enum class Glyph { OVERVIEW, HISTORY, REVIEW, ADD, VEHICLE, CAPTURE, RE
             FinGlyph(glyph,tint,Modifier.size(23.dp))
             if(badge>0) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(warm,CircleShape))
         }
-        Text(label,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,
+        Text(label,maxLines=2,style=MaterialTheme.typography.labelMedium,textAlign=androidx.compose.ui.text.style.TextAlign.Center,
             color=if(active) lime else if(newItem) ivory else muted)
     }
 }

@@ -12,7 +12,7 @@ internal data class FrameSample(val duration:Long,val budget:Long)
 internal data class FrameReport(val frames:Int,val p50:Double,val p95:Double,val p99:Double,val missed:Int,val dropped:Int,val startHz:Float,val endHz:Float,val estimated:Boolean,
     val within120:Int=0,val within144:Int=0,val observedRates:List<Float> = emptyList(),val maxSupported:Float=0f,val truncated:Boolean=false,
     val elapsedMs:Long=0,val powerSaverObserved:Boolean=false,val severeThermalObserved:Boolean=false,
-    val workload:FrameWorkload=FrameWorkload.MANUAL,val cadence:CadenceReport?=null,val requestedSeconds:Int=0,val fixtureWidth:Int=0,val fixtureHeight:Int=0)
+    val workload:FrameWorkload=FrameWorkload.MANUAL,val cadence:CadenceReport?=null,val requestedSeconds:Int=0,val fixtureWidth:Int=0,val fixtureHeight:Int=0,val pairId:Long?=null)
 internal object FrameAnalysis {
     fun report(samples:List<FrameSample>,dropped:Int,start:Float,end:Float,estimated:Boolean,rates:List<Float> = emptyList(),maxSupported:Float=0f,truncated:Boolean=false,elapsedMs:Long=0,powerSaverObserved:Boolean=false,severeThermalObserved:Boolean=false):FrameReport?{
         if(samples.isEmpty())return null
@@ -22,10 +22,38 @@ internal object FrameAnalysis {
     }
 }
 
+/** Refuse to quantify a difference from short, interrupted or badly
+ * under-sampled runs; treat refresh / cadence / render timing independently. */
+internal object FrameComparison {
+    fun coverage(r:FrameReport):Boolean{
+        val cadence=r.cadence?:return false
+        if(r.requestedSeconds !in setOf(15,45)||r.fixtureWidth<=0||r.fixtureHeight<=0)return false
+        val expected=r.requestedSeconds*1000L
+        return r.elapsedMs in (expected-500)..(expected+2000)&&r.frames>=120&&cadence.intervals>=120&&
+            r.frames.toLong()*5>=cadence.intervals.toLong()*4&&!cadence.capped&&!r.truncated&&r.dropped==0&&
+            !r.powerSaverObserved&&!r.severeThermalObserved&&r.observedRates.isNotEmpty()
+    }
+    fun comparable(flat:FrameReport,glass:FrameReport):Boolean=
+        flat.workload==FrameWorkload.FLAT&&glass.workload==FrameWorkload.GLASS&&coverage(flat)&&coverage(glass)&&
+            flat.pairId!=null&&flat.pairId==glass.pairId&&flat.requestedSeconds==glass.requestedSeconds&&flat.fixtureWidth==glass.fixtureWidth&&flat.fixtureHeight==glass.fixtureHeight&&
+            flat.estimated==glass.estimated&&
+            kotlin.math.abs(flat.observedRates.maxOrNull()!!-glass.observedRates.maxOrNull()!!)<=2f&&
+            kotlin.math.abs(flat.observedRates.minOrNull()!!-glass.observedRates.minOrNull()!!)<=2f
+}
+
 /** Opt-in, bounded, window-only measurements. Never emits one Compose update per frame. */
 internal class FrameBenchmark(private val activity:MainActivity){
     var running by mutableStateOf(false)
         private set
+    // Two bounded measurements in the same activity window. Warmups are
+    // excluded; stopping during a warmup cancels the entire remaining sequence.
+    var pairActive by mutableStateOf(false)
+        private set
+    private var pairSeconds=15
+    private var pairId=0L
+    private val warmup=Runnable{
+        if(pairActive)start(pairSeconds,workload,fixtureWidth,fixtureHeight)
+    }
     var result by mutableStateOf<FrameReport?>(null)
         private set
     var workload by mutableStateOf(FrameWorkload.MANUAL)
@@ -78,8 +106,19 @@ internal class FrameBenchmark(private val activity:MainActivity){
     @Suppress("DEPRECATION")
     private fun hz()=activity.windowManager.defaultDisplay.refreshRate.takeIf{it.isFinite()&&it>0}?:60f
     private val finish=Runnable{stop(true)}
+    fun startPair(seconds:Int,width:Int,height:Int){
+        if(running||pairActive||seconds !in setOf(15,45)||width<=0||height<=0)return
+        pairId++;pairActive=true;pairSeconds=seconds;fixtureWidth=width;fixtureHeight=height
+        flatResult=null;glassResult=null;result=null
+        preparePair(FrameWorkload.FLAT)
+    }
+    private fun preparePair(scene:FrameWorkload){
+        workload=scene;status="Preparing ${scene.label.lowercase(Locale.ROOT)} · keep this screen visible"
+        activity.refresh.boost()
+        handler.postDelayed(warmup,2000)
+    }
     fun start(seconds:Int=15,scene:FrameWorkload=FrameWorkload.MANUAL,width:Int=0,height:Int=0){
-        if(running||seconds !in setOf(15,45)||scene!=FrameWorkload.MANUAL&&(width<=0||height<=0))return
+        if(running||pairActive&&scene==FrameWorkload.MANUAL||seconds !in setOf(15,45)||scene!=FrameWorkload.MANUAL&&(width<=0||height<=0))return
         workload=scene;requestedSeconds=seconds;fixtureWidth=width;fixtureHeight=height;cadence=FrameCadence()
         if(scene==FrameWorkload.MANUAL)manualResult=null
         if(scene==FrameWorkload.FLAT)flatResult=null
@@ -121,27 +160,44 @@ internal class FrameBenchmark(private val activity:MainActivity){
         }catch(_:Exception){stop(false);status="Frame measurements are unavailable on this window."}
     }
     fun stop(completed:Boolean){
-        handler.removeCallbacks(finish);handler.removeCallbacks(poll)
+        val wasRunning=running
+        val wasPair=pairActive
+        handler.removeCallbacks(finish);handler.removeCallbacks(poll);handler.removeCallbacks(warmup)
         listener?.let{runCatching{activity.window.removeOnFrameMetricsAvailableListener(it)}}
         listener=null
         synchronized(samples){
             generation++
-            if(completed){
+            if(completed&&wasRunning){
                 observeDisplay()
                 result=FrameAnalysis.report(samples.toList(),dropped,startHz,hz(),estimated,rates.toList(),maxSupported,truncated,
                     (SystemClock.elapsedRealtime()-beganAt).coerceAtLeast(0),powerSaverObserved,severeThermalObserved)
                     ?.copy(workload=workload,cadence=if(workload==FrameWorkload.MANUAL)null else cadence.report(),
-                        requestedSeconds=requestedSeconds,fixtureWidth=fixtureWidth,fixtureHeight=fixtureHeight)
+                        requestedSeconds=requestedSeconds,fixtureWidth=fixtureWidth,fixtureHeight=fixtureHeight,pairId=if(wasPair)pairId else null)
                 if(workload==FrameWorkload.MANUAL)manualResult=result
                 if(workload==FrameWorkload.FLAT)flatResult=result
                 if(workload==FrameWorkload.GLASS)glassResult=result
             }
         }
         worker?.quitSafely();worker=null
-        if(running)status=if(completed){if(result==null)"No animation frames recorded." else "Measurement complete."}else "Measurement interrupted; start again while the app is visible."
         running=false
+        if(wasPair&&completed&&wasRunning&&workload==FrameWorkload.FLAT&&flatResult!=null){
+            preparePair(FrameWorkload.GLASS)
+            return
+        }
+        pairActive=false
+        if(wasPair||wasRunning)status=when{
+            !completed->"Measurement interrupted; completed results retained."
+            wasPair&&flatResult!=null&&glassResult!=null->"Comparison complete."
+            result==null->"No animation frames recorded."
+            else->"Measurement complete."
+        }
     }
 }
+internal fun diagnosticVersion(activity:MainActivity):String=runCatching{
+    @Suppress("DEPRECATION")
+    activity.packageManager.getPackageInfo(activity.packageName,0).versionName.orEmpty()
+}.getOrDefault("Unknown")
+
 @Composable internal fun FrameBenchmarkSettings(activity:MainActivity){
     val benchmark=activity.frameBenchmark
     var copied by remember{mutableStateOf(false)}
@@ -149,8 +205,8 @@ internal class FrameBenchmark(private val activity:MainActivity){
         Text("Motion performance",style=MaterialTheme.typography.titleLarge)
         Text("Measure your display during real scrolling, screen transitions and chart interactions. Results cover this app window only.",color=muted,style=MaterialTheme.typography.bodySmall)
         androidx.compose.foundation.layout.Row(horizontalArrangement=androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)){
-            FinAction(onClick={copied=false;activity.refresh.boost();benchmark.start(15)},enabled=!benchmark.running){Text("15 s quick")}
-            FinAction(onClick={copied=false;activity.refresh.boost();benchmark.start(45)},enabled=!benchmark.running){Text("45 s sustained")}
+            FinAction(onClick={copied=false;activity.refresh.boost();benchmark.start(15)},enabled=!benchmark.running&&!benchmark.pairActive){Text("15 s quick")}
+            FinAction(onClick={copied=false;activity.refresh.boost();benchmark.start(45)},enabled=!benchmark.running&&!benchmark.pairActive){Text("45 s sustained")}
         }
         Text("Use 45 seconds to exercise scrolling, charts and page changes. Android controls the actual refresh rate.",color=muted,style=MaterialTheme.typography.bodySmall)
         if(benchmark.workload==FrameWorkload.MANUAL&&benchmark.status.isNotBlank())Text(benchmark.status,color=cyan)
@@ -169,7 +225,7 @@ internal class FrameBenchmark(private val activity:MainActivity){
             if(r.truncated)Text("Frame sample cap reached; report covers captured samples only.",color=muted)
             TextButton(onClick={
                 copied=copyDiagnostic(activity,"LumaFIN frame report",buildString{
-                    appendLine("LumaFIN v0.26.0 motion report — ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
+                    appendLine("LumaFIN ${diagnosticVersion(activity)} motion report — ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
                     appendLine("Workload: ${r.workload.label}; requested ${r.requestedSeconds} s; scene ${r.fixtureWidth} × ${r.fixtureHeight} px")
                     appendLine("Observed ${r.elapsedMs} ms; power saver ${r.powerSaverObserved}; severe thermal status ${r.severeThermalObserved}")
                     appendLine("Frames ${r.frames}; over deadline ${r.missed}; callback drops ${r.dropped}; cap reached ${r.truncated}")

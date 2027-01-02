@@ -68,8 +68,9 @@ import java.time.LocalDate
     }
     }
     val smsStatus=remember(revision){SmsIngress.settings(activity)}
-    SettingsGroup("Automatic capture","SMS "+(if(smsStatus.enabled && SmsIngress.canRead(activity))"enabled" else "not active")+" · receipts & notifications",expanded=="capture",{toggle("capture")}) {
-        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    SettingsGroup("Automatic capture",if(activity.visualPreview)"Disabled in visual preview" else "SMS "+(if(smsStatus.enabled && SmsIngress.canRead(activity))"enabled" else "not active")+" · receipts & notifications",expanded=="capture",{toggle("capture")}) {
+        if(activity.visualPreview) Text("Use only synthetic receipts with the manual document picker. Live alerts and location are disabled.",color=muted)
+        else Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             val sms=remember(revision) { SmsIngress.settings(activity) }
             Text("SMS: "+when { !SmsIngress.canRead(activity)->"Permission not granted"; !sms.enabled->"Paused"; else->"Enabled" },color=muted)
             Text("Notifications: "+if(PaymentNotifications.granted(activity)) "Access granted" else "Not granted",color=muted)
@@ -87,18 +88,23 @@ import java.time.LocalDate
     }
     SettingsGroup("Salary cycle & reporting","Salary day ${activity.salaryDay} · reporting periods",expanded=="salary",{toggle("salary")}){SalarySettings(activity)}
     SettingsGroup("Merchant recognition","Learn from your corrections",expanded=="merchant",{toggle("merchant")}){CategoryModelSettings(activity);MerchantPreferencesPanel(snapshot,changeRules)}
-    SettingsGroup("Evening reminders","Private expense sorting and bill due alerts",expanded=="review",{toggle("review")}){EveningSortSettings(activity,revision)}
+    SettingsGroup("Evening reminders","Private expense sorting and bill due alerts",expanded=="review",{toggle("review")}){if(activity.visualPreview)Text("Background reminders are disabled in the preview.",color=muted) else EveningSortSettings(activity,revision)}
     SettingsGroup("Motion, sound & haptics","Interaction feedback and display benchmark",expanded=="motion",{toggle("motion")}){
         FeedbackSettings(activity)
         PrecisionMotionPreview()
         FrameBenchmarkSettings(activity)
         GlassValidationPanel(activity)
     }
-    SettingsGroup("App updates","Installed v0.26.0 · signed updates",expanded=="updates",{toggle("updates")}) {
+    val installedVersion=remember(activity){runCatching { activity.packageManager.getPackageInfo(activity.packageName,0).versionName }.getOrNull().orEmpty()}
+    SettingsGroup("App updates",if(activity.visualPreview)"Preview · separate installation" else if(installedVersion.isNotBlank())"Installed v$installedVersion · signed updates" else "Signed updates",expanded=="updates",{toggle("updates")}) {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.29.0 — Silk ledger, exact chart geometry and precision emphasis; receipt conflict safeguards retained.",color=muted)
+            Text("v0.28.1 — Safer timestamp replay and OCR status, page and caption conflict detection.",color=muted)
+            Text("v0.28.0 — Reconciliation and searchable original-purchase selection.",color=muted)
+            Text("v0.27.0 — Observed salary-cycle analytics and stricter payment evidence.",color=muted)
             Text("v0.26.0 — Capture conflict checks, safer reconciliation, merchant intelligence, shared glass surfaces and foreground power-aware rendering.",color=muted)
             Text("v0.24.0 — Synthetic flat/glass validation scene, frame-clock cadence reporting and more detailed parked CarLink sensor evidence.",color=muted)
             Text("v0.23.0 — Custom dashboard cards, native card refraction, budget overview, and adjustable spending scenarios.",color=muted)
@@ -125,13 +131,13 @@ import java.time.LocalDate
             }}
         }
     }
-    SettingsGroup("Currency reference","Optional public FX estimates",expanded=="exchange",{toggle("exchange")}){CurrencyReferencePanel()}
+    SettingsGroup("Currency reference","Optional public FX estimates",expanded=="exchange",{toggle("exchange")}){if(activity.visualPreview)Text("Network requests are disabled in the preview.",color=muted) else CurrencyReferencePanel()}
     SettingsGroup("Reports","Export normalized transactions",expanded=="reports",{toggle("reports")}) {
         var exportPeriod by remember{mutableStateOf(selectedPeriod)}
         var exportCustom by remember{mutableStateOf(selectedRange)}
         val range=ReportPeriods.range(exportPeriod,LocalDate.now(),activity.salaryDay,exportCustom)
         ReportPeriodControls(exportPeriod,exportCustom,activity.salaryDay,{exportPeriod=it},{exportCustom=it})
-        Text("Export normalized transactions across all currencies for the selected dates. Linked refunds follow their original purchase; later refunds are labelled separately. Files are unencrypted and exclude receipt images, account references and locations.",color=muted,style=MaterialTheme.typography.bodySmall)
+        Text("Export normalized transactions across all currencies for the selected dates. Records through today only. Confirmed linked refunds follow their original purchase; returns outside the selected dates are labelled separately. Files are unencrypted and exclude receipt images, account references and locations.",color=muted,style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick={activity.chooseReport(false,range)},modifier=Modifier.weight(1f)) { Text("Export CSV") }
             Button(onClick={activity.chooseReport(true,range)},modifier=Modifier.weight(1f)) { Text("Export PDF") }
@@ -139,7 +145,8 @@ import java.time.LocalDate
         if(activity.exportStatus.isNotBlank()) Text(activity.exportStatus,color=cyan)
     }
     SettingsGroup("Security & backup","Biometrics, encrypted backup and privacy",expanded=="security",{toggle("security")}){
-        ProtectionSettings(activity)
+        if(activity.visualPreview)Text("This separate preview cannot restore or export a production backup. Keep the production app installed and use synthetic records only.",color=muted)
+        else ProtectionSettings(activity)
         Text("Transaction data and original receipt files are encrypted on this device. SMS bodies are not retained. Location is optional; no financial data is sent during update checks.",color=muted)
     }
 }

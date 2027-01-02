@@ -19,7 +19,7 @@ object PaymentNotification {
         if(candidate==null){
             // Keep a minimal encrypted review marker, never raw text or a guessed
             // amount. The source identity is intentionally limited to known apps.
-            if(assessed.reason !in setOf(AlertReason.AMOUNT_UNCLEAR,AlertReason.REFERENCE_CONFLICT,AlertReason.TIME_CONFLICT))return NotificationAssessment()
+            if(assessed.reason !in setOf(AlertReason.AMOUNT_UNCLEAR,AlertReason.REFERENCE_CONFLICT,AlertReason.IDENTITY_CONFLICT,AlertReason.TIME_CONFLICT))return NotificationAssessment()
             val issuer=PaymentDetails.knownPaymentApps[pkg]?.uppercase(java.util.Locale.ROOT)
                 ?.replace(Regex("[^A-Z0-9]+"),"-")?.takeIf{it.matches(Regex("[A-Z0-9-]{2,40}"))}
                 ?:"PAYMENT-APP"

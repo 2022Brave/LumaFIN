@@ -66,7 +66,7 @@ data class DayDetails(val totals:Totals,val purchases:List<Entry>)
 data class InsightReport(val range: DateRange?, val totals: Totals, val categories: List<Segment>,
                          val merchants: List<Segment>, val trend: List<TrendBucket>, val previousNet: Long?,
                          val recentDays: List<DaySpend> = emptyList(), val spendingDays: Int = 0,
-                         val comparisonRange:DateRange? = null, val requestedRange:DateRange? = range)
+                         val comparisonRange:DateRange? = null, val requestedRange:DateRange? = range, val observedThrough:LocalDate? = null)
 data class TripBudget(val trip: String, val currency: String, val minor: Long) {
     init {
         require(trip.isNotBlank() && trip == trip.trim() && trip.length <= 120 && minor > 0)
@@ -76,20 +76,21 @@ data class TripBudget(val trip: String, val currency: String, val minor: Long) {
 
 object Insights {
     /** Day inspection shares the canonical totals function, preserving refund attribution and currency/trip scope. */
-    fun dayDetails(s:Snapshot,currency:String,trip:String?,day:LocalDate,zone:ZoneId=ZoneId.systemDefault()):DayDetails {
-        val purchases=s.entries.filter { entry ->
+    fun dayDetails(s:Snapshot,currency:String,trip:String?,day:LocalDate,zone:ZoneId=ZoneId.systemDefault(),asOf:LocalDate=day):DayDetails {
+        val observed=Ledger.observedThrough(s,asOf,zone)
+        val purchases=observed.entries.filter { entry ->
             val e=entry.canonical
             e.currency==currency && (trip==null || e.trip==trip) && e.status==Status.SETTLED && e.kind.expense &&
                 Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()==day
         }.sortedByDescending { it.canonical.epochMillis }
-        return DayDetails(Ledger.totals(s,currency,trip,day,day,zone),purchases)
+        return DayDetails(Ledger.totals(observed,currency,trip,day,day,zone),purchases)
     }
 
     /** Single indexed pass: adjustments belong to the original purchase's date,
      * merchant, category and trip, never the date on the refund alert. */
     fun report(s: Snapshot, currency: String, trip: String?, period: Period, today: LocalDate,
                zone: ZoneId = ZoneId.systemDefault(), salaryDay:Int=7, custom:DateRange?=null): InsightReport {
-        val settled = s.entries.filter { it.canonical.currency == currency && it.canonical.status == Status.SETTLED }
+        val settled = Ledger.observedThrough(s,today,zone).entries.filter { it.canonical.currency == currency && it.canonical.status == Status.SETTLED }
         val adjusted = mutableMapOf<String, Long>()
         for (entry in settled) {
             val e = entry.canonical
@@ -104,8 +105,15 @@ object Insights {
         // Keep the selected range for context, but use the observed range for
         // totals, heatmap, charts and the exact comparison dates.
         val range=requested?.let{if(it.start>today)null else DateRange(it.start,minOf(it.end,today))}
-        val prior = if (period != Period.ALL && range != null)
-            DateRange(range.start.minusDays(range.days), range.start.minusDays(1)) else null
+        val prior = if (period != Period.ALL && range != null) {
+            if (period == Period.SALARY || period == Period.PREVIOUS_SALARY) {
+                // Compare the same elapsed days from the preceding salary boundary,
+                // not the tail of that cycle. Never spill into an earlier cycle.
+                val preceding = RecurringCycle(salaryDay).previous(range)
+                val through = preceding.start.plusDays(range.days - 1)
+                if (through <= preceding.end) DateRange(preceding.start,through) else null
+            } else DateRange(range.start.minusDays(range.days), range.start.minusDays(1))
+        } else null
         var hasPriorEvidence=false
         val width = if (range == null) 1L else ((range.days + 11L) / 12L).coerceAtLeast(1L)
         val bins = if (range == null) LongArray(0) else LongArray(((range.days + width - 1) / width).toInt())
@@ -152,7 +160,7 @@ object Insights {
         }
         return InsightReport(range, Totals(gross, refunds, income, movement, count), segments(categories), segments(merchants), trend,
             if (prior == null || !hasPriorEvidence) null else previousNet, recentDays, daily.values.count { it > 0L },
-            prior?.takeIf{hasPriorEvidence},requested)
+            prior?.takeIf{hasPriorEvidence},requested,today)
     }
 
     fun saveBudget(s: Snapshot, trip: String, currency: String, amount: Long?): Snapshot {
@@ -179,6 +187,27 @@ object Insights {
                 .map{it.lowercase(Locale.ROOT)}
             tokens.all{token->fields.any{token in it}}
         }.sortedByDescending{it.capturedAt}
+    }
+
+    /** Dashboard activity uses selected dates through today, including non-posted
+     * payment statuses. Unlike reports, all-time activity is not bounded by the
+     * first/last settled payment. Future records remain accessible in Activity. */
+    fun recentHistory(s:Snapshot,currency:String,trip:String?,requested:DateRange?,today:LocalDate,
+                      zone:ZoneId=ZoneId.systemDefault()):List<Entry> =
+        history(s,"",currency,trip).filter {
+            val day=Instant.ofEpochMilli(it.canonical.epochMillis).atZone(zone).toLocalDate()
+            day<=today && (requested==null || day in requested)
+        }
+
+    fun ledgerStatus(e:Evidence):String = when {
+        e.status==Status.PENDING -> "Pending · excluded"
+        e.status==Status.FAILED -> "Failed · excluded"
+        e.status!=Status.SETTLED -> "Unconfirmed · excluded"
+        e.kind.expense -> "Settled expense"
+        e.kind.adjustment -> "Adjustment"
+        e.kind==Kind.INCOME -> "Income"
+        e.kind==Kind.UNKNOWN -> "Unknown purpose"
+        else -> "Not spending"
     }
 
     /** History includes all statuses and kinds; no data is removed by a filter. */

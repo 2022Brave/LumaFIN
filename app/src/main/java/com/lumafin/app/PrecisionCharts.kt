@@ -20,29 +20,33 @@ import androidx.compose.ui.unit.dp
 
 /** Geometry and brushes are rebuilt only for size/data/color changes.
  * Animation progress is observed in the draw phase, not layout/composition. */
-@Composable internal fun PrecisionTrendLine(values:List<Double>,reveal:State<Float>,color:Color,modifier:Modifier){
-    val normalized=remember(values){PrecisionMotion.normalized(values)}
+@Composable internal fun PrecisionTrendLine(buckets:List<com.lumafin.app.ledger.TrendBucket>,reveal:State<Float>,color:Color,modifier:Modifier){
+    val data=remember(buckets){CumulativePlot.points(buckets)}
     Spacer(modifier.drawWithCache{
         val margin=4.dp.toPx().coerceAtMost(size.height/2f)
-        val points=normalized.mapIndexed{i,v->Offset(size.width*i/(normalized.size-1).coerceAtLeast(1),
-            margin+(size.height-2*margin).coerceAtLeast(0f)*(1f-v))}
-        val line=Path().apply{points.forEachIndexed{i,p->if(i==0)moveTo(p.x,p.y)else lineTo(p.x,p.y)}}
-        val area=Path().apply{
-            if(points.isNotEmpty()){
-                moveTo(points.first().x,size.height)
-                points.forEach{lineTo(it.x,it.y)}
-                lineTo(points.last().x,size.height);close()
+        val totalDays=data.lastOrNull()?.elapsedDays?.coerceAtLeast(1L)?:1L
+        val totalMinor=data.lastOrNull()?.minor?.coerceAtLeast(1L)?:1L
+        val chartHeight=(size.height-2*margin).coerceAtLeast(0f)
+        val points=data.map { p -> Offset(
+            (size.width-2*margin).coerceAtLeast(0f)*(p.elapsedDays.toDouble()/totalDays).toFloat()+margin,
+            margin+chartHeight*(1f-(p.minor.toDouble()/totalMinor).toFloat())) }
+        val line=Path().apply{
+            points.forEachIndexed{i,p->
+                if(i==0)moveTo(p.x,p.y)
+                else { lineTo(p.x,points[i-1].y);lineTo(p.x,p.y) }
             }
         }
-        val brush=Brush.verticalGradient(listOf(color.copy(alpha=.23f),Color.Transparent))
-        val stroke=Stroke(width=2.5.dp.toPx(),cap=StrokeCap.Round)
+        val stroke=Stroke(width=2.dp.toPx(),cap=StrokeCap.Round)
         onDrawBehind{
             if(points.size>=2){
-                val fraction=reveal.value.coerceIn(0f,1f)
-                clipRect(right=size.width*fraction){
-                    drawPath(area,brush);drawPath(line,color,style=stroke)
-                    if(fraction>=.99f)drawCircle(color,3.5.dp.toPx(),points.last())
+                drawLine(color.copy(alpha=.22f),Offset(margin,size.height-margin),Offset(size.width-margin,size.height-margin),1.dp.toPx())
+                // Full data is present immediately. The only animation changes
+                // emphasis on that same path, not its geometry or money.
+                drawPath(line,color.copy(alpha=.57f),style=stroke)
+                clipRect(right=size.width*reveal.value.coerceIn(0f,1f)){
+                    drawPath(line,color,style=stroke)
                 }
+                drawCircle(color,3.dp.toPx(),points.last())
             }
         }
     })

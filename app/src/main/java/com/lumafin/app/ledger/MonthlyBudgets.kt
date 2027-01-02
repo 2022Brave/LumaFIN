@@ -22,7 +22,26 @@ data class BudgetProgress(val budget:CategoryBudget,val spent:Long){
         else -> 0
     }
 }
+/** Straight-line budget pacing is a planning comparator, not a forecast.
+ * Use integer arithmetic for money; a short salary cycle is still exact. */
+data class BudgetPace(val progress:BudgetProgress,val elapsedDays:Int,val cycleDays:Int,val plannedMinor:Long){
+    val daysLeft get()=cycleDays-elapsedDays
+    val aheadMinor get()=(progress.spent-plannedMinor).coerceAtLeast(0L)
+    val remainingPerDay get()=if(daysLeft>0)progress.remainingMinor/daysLeft else null
+}
+
 object MonthlyBudgets {
+    fun pace(s:Snapshot,currency:String,today:LocalDate,zone:ZoneId=ZoneId.systemDefault(),
+             cycle:RecurringCycle=RecurringCycle()):List<BudgetPace>{
+        val elapsed=cycle.elapsed(today).days.toInt()
+        val length=cycle.containing(today).days.toInt()
+        return progress(s,currency,today,zone,cycle).map{p->
+            val planned=BigInteger.valueOf(p.budget.limitMinor).multiply(BigInteger.valueOf(elapsed.toLong()))
+                .divide(BigInteger.valueOf(length.toLong())).longValueExact()
+            BudgetPace(p,elapsed,length,planned)
+        }.sortedWith(compareByDescending<BudgetPace>{it.aheadMinor}.thenBy{it.progress.budget.category})
+    }
+
     fun save(s:Snapshot,category:String,currency:String,amount:Long?):Snapshot {
         require(category.isNotBlank() && category==category.trim() && category.length<=120)
         val budget=amount?.let{CategoryBudget(category,currency,it)}
