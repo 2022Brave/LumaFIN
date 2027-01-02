@@ -30,3 +30,11 @@ internal class FuelSnapshotDelivery {
         else {acknowledged=null;retryAt=now+10000L}
     }
 }
+
+/** Session-only proof of requests/replies, independent of sensor readings or money. */
+data class FuelDeliveryEvidence(val attempts:Long=0,val accepted:Long=0,val rejected:Long=0,val readFailures:Long=0){
+    val unanswered:Long get()=attempts-accepted-rejected
+    fun attempt()=copy(attempts=attempts+1)
+    fun reply(saved:Boolean)=if(unanswered<=0)this else if(saved)copy(accepted=accepted+1) else copy(rejected=rejected+1)
+    fun failedRead()=copy(readFailures=readFailures+1)
+}

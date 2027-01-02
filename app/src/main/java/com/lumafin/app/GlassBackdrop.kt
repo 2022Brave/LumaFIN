@@ -6,6 +6,9 @@ import android.os.PowerManager
 import android.graphics.RuntimeShader
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -99,20 +102,27 @@ internal val LocalGlassSupport=compositionLocalOf{GlassSupport.DISABLED}
     var visible by remember{mutableStateOf(false)}
     val origin=remember{mutableStateOf(Offset.Zero)}
     val corner=with(LocalDensity.current){cornerDp.dp.toPx()}
-    val effect=remember(size,eligible,visible,corner){
-        if(eligible&&visible&&Build.VERSION.SDK_INT>=33&&size.width>0&&size.height>0)
-            runCatching{refraction(size,GlassRegion.CARD,corner)}.getOrNull() else null
+    val geometry=remember(size){GlassSampleGeometry.forPane(size.width,size.height)}
+    val effect=remember(geometry,eligible,visible,corner){
+        if(eligible&&visible&&Build.VERSION.SDK_INT>=33&&geometry!=null)
+            runCatching{refraction(IntSize(geometry.inputWidth,geometry.inputHeight),GlassRegion.CARD,corner,size)}.getOrNull() else null
     }
     if(eligible&&scene!=null){
         Box(modifier.onSizeChanged{size=it}.onGloballyPositioned{coords->
             origin.value=coords.positionInRoot()
             val bounds=coords.boundsInWindow()
             visible=coords.isAttached&&bounds.width>0f&&bounds.height>0f
-        }.background(surface)){
-            if(effect!=null){
-                Canvas(Modifier.matchParentSize().graphicsLayer{renderEffect=effect}){
-                    val offset=origin.value-scene.origin.value
+        }.clipToBounds().background(surface)){
+            if(effect!=null&&geometry!=null){
+                val inputWidth=with(LocalDensity.current){geometry.inputWidth.toDp()}
+                val inputHeight=with(LocalDensity.current){geometry.inputHeight.toDp()}
+                // The child is larger than the pane and centered; clip only
+                // the final output, not the source pixels used at its edge.
+                Canvas(Modifier.align(Alignment.Center).requiredSize(inputWidth,inputHeight).graphicsLayer{renderEffect=effect}){
+                    val pad=geometry.padding.toFloat()
+                    val offset=origin.value-scene.origin.value-Offset(pad,pad)
                     if(scene.size.value.width>0&&scene.size.value.height>0&&offset.x.isFinite()&&offset.y.isFinite()){
+                        drawRect(background)
                         clipRect { translate(-offset.x,-offset.y){drawLayer(scene.layer)} }
                     }
                 }
@@ -127,7 +137,7 @@ internal val LocalGlassSupport=compositionLocalOf{GlassSupport.DISABLED}
 /** A rounded region in the input layer; the reference scene has content on both
  * sides of its edge. The effect never samples other windows or financial text. */
 @RequiresApi(33)
-internal fun refraction(size:IntSize,region:GlassRegion,cornerPx:Float?=null):RenderEffect{
+internal fun refraction(size:IntSize,region:GlassRegion,cornerPx:Float?=null,paneSize:IntSize?=null):RenderEffect{
     val shader=RuntimeShader("""
         uniform shader layer;
         uniform float2 extent;
@@ -141,14 +151,15 @@ internal fun refraction(size:IntSize,region:GlassRegion,cornerPx:Float?=null):Re
             float boundary = length(max(d,float2(0.0))) + min(max(d.x,d.y),0.0) - radius;
             if (boundary >= 0.0) return layer.eval(p);
             float edge = smoothstep(-min(paneHalf.x,paneHalf.y)*0.4,0.0,boundary);
-            float2 q = clamp(p - uv * bend * edge * edge,float2(0.5),max(extent-float2(0.5),float2(0.5)));
+            float2 q = clamp(p + uv * bend * edge * edge,float2(0.5),max(extent-float2(0.5),float2(0.5)));
             return mix(layer.eval(p),layer.eval(q),half(1.0-smoothstep(-1.0,0.0,boundary)));
         }
     """.trimIndent())
     val scale=if(region==GlassRegion.CARD)1f else .68f
-    val short=minOf(size.width,size.height).toFloat()
+    val pane=paneSize?:size
+    val short=(minOf(pane.width,pane.height)*scale).toFloat()
     shader.setFloatUniform("extent",size.width.toFloat(),size.height.toFloat())
-    shader.setFloatUniform("paneHalf",size.width*.5f*scale,size.height*.5f*scale)
+    shader.setFloatUniform("paneHalf",pane.width*.5f*scale,pane.height*.5f*scale)
     shader.setFloatUniform("radius",cornerPx?.coerceIn(0f,short*.5f)?:short*.08f)
     shader.setFloatUniform("bend",short*.07f)
     return android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"layer").asComposeRenderEffect()

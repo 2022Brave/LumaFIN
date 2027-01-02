@@ -11,8 +11,8 @@ android {
         applicationId = "com.lumastats.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 38
-        versionName = "0.30.1"
+        versionCode = 39
+        versionName = "0.31.0"
     }
     buildTypes {
         // Side-by-side owner QA: release-style rendering, disposable debug signing,

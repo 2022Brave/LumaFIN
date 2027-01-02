@@ -34,6 +34,16 @@ class FuelSnapshotDeliveryTest {
         delivery.reply(changed,true,2000)
         assertEquals(changed,delivery.confirmed)
     }
+    @Test fun sessionEvidenceDistinguishesInterruptedAndNegativeRequests(){
+        val idle=FuelDeliveryEvidence()
+        assertEquals(idle,idle.reply(true))
+        val report=idle.attempt().reply(false).attempt().attempt().reply(true).failedRead()
+        assertEquals(3L,report.attempts)
+        assertEquals(1L,report.rejected)
+        assertEquals(1L,report.accepted)
+        assertEquals(1L,report.unanswered)
+        assertEquals(1L,report.readFailures)
+    }
     @Test fun failedReadIsNotAnEmptySnapshot(){
         val delivery=FuelSnapshotDelivery()
         delivery.refresh(first)

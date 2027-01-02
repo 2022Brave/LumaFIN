@@ -166,6 +166,8 @@ import java.util.Locale
                         appendLine("frames ${r.frames}, missed ${r.missed}, drops ${r.dropped}, capped ${r.truncated}")
                         appendLine(String.format(Locale.US,"Render p50 %.2f p95 %.2f p99 %.2f ms; 120 budget %d/%d, 144 budget %d/%d",r.p50,r.p95,r.p99,r.within120,r.frames,r.within144,r.frames))
                         appendLine("OS refresh ${r.observedRates.joinToString(",")} · max supported ${r.maxSupported}; power saver ${r.powerSaverObserved}; thermal ${r.severeThermalObserved}; deadline estimated ${r.estimated}")
+                        appendLine("Battery level start/end: ${r.batteryStartPercent?: "unknown"}/${r.batteryEndPercent?: "unknown"}%; peak thermal status ${r.peakThermalStatus?: "unknown"}; not energy use.")
+                        r.windowCadence?.let{c->appendLine(String.format(Locale.US,"Window intended-vsync cadence %.2f/s, p95 %.2f ms; %d intervals; not physical present timestamps",c.callbacksPerSecond,c.p95Ms,c.intervals))}
                         r.cadence?.let{c->appendLine(String.format(Locale.US,"Frame-clock %.2f callbacks/s, p50 %.2f p95 %.2f ms, near 120/144 intervals %d/%d of %d; capped %s",c.callbacksPerSecond,c.p50Ms,c.p95Ms,c.near120,c.near144,c.intervals,c.capped))}
                     }
                     if(flat!=null&&glass!=null)appendLine(if(FrameComparison.comparable(flat,glass))

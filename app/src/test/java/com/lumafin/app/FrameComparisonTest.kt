@@ -9,6 +9,15 @@ class FrameComparisonTest {
         elapsedMs=15000,workload=workload,cadence=CadenceReport(1700,113.3,8.3,10.0,1400,0,false),
         requestedSeconds=15,fixtureWidth=720,fixtureHeight=400,pairId=1L)
 
+    @Test fun timestampCadenceIsIndependentOfRenderDuration(){
+        val samples=listOf(FrameSample(4000000,8333333,10000000),FrameSample(4000000,8333333,18333333),
+            FrameSample(4000000,8333333,26666666),FrameSample(4000000,8333333,null))
+        val r=FrameAnalysis.report(samples,0,120f,120f,false)!!
+        assertEquals(4.0,r.p95,0.001)
+        assertEquals(2,r.windowCadence!!.intervals)
+        assertEquals(120.0,r.windowCadence!!.callbacksPerSecond,0.1)
+        assertNull(FrameAnalysis.report(listOf(FrameSample(4000000,8333333)),0,120f,120f,false)!!.windowCadence)
+    }
     @Test fun matchedConditionsCanBeCompared(){
         assertTrue(FrameComparison.comparable(report(FrameWorkload.FLAT),report(FrameWorkload.GLASS)))
     }
