@@ -59,7 +59,7 @@ object PaymentDetails {
     private val incomingOrUncertain = Regex("""(?i)\b(?:credited|received from|payment received|money received|refund(?:ed)?|revers(?:ed|al)|self transfer|own.account|cash withdrawal|repayment|recharge|top.?up|card bill|loan|deposit|failed|pending|processing|declined|cancelled|canceled|otp|amount due|collect request|request money)\b""")
     fun parse(text:String, origin:TimeOrigin, sourcePackage:String?=null):PaymentMetadata {
         val appCandidates = listOf("Paytm" to Regex("""(?im)^\s*pay\s*tm\s*$|\b(?:via|using|on)\s+Paytm\b"""),
-            "PhonePe" to Regex("""(?im)^\s*phone\s*pe\s*$|\b(?:via|using|on)\s+PhonePe\b"""),
+            "PhonePe" to Regex("""(?im)^\s*phone\s*pe\s*$|\b(?:via|using|on)\s+PhonePe\b|\bPhone\s*Pe[ \t]+(?:transaction|txn)[ \t]+ID\b"""),
             "Google Pay" to Regex("""(?im)^\s*(?:google pay|gpay)\s*$|\b(?:via|using|on)\s+(?:Google Pay|GPay)\b"""),
             "BHIM" to Regex("""(?im)^\s*BHIM\s*$|\b(?:via|using|on)\s+BHIM\b"""),
             "Amazon Pay" to Regex("""(?im)^\s*Amazon Pay\s*$|\b(?:via|using|on)\s+Amazon Pay\b"""),
@@ -80,3 +80,4 @@ object PaymentDetails {
         return PaymentMetadata(app,mode,card,suffix,origin,(outgoing.containsMatchIn(text)||explicitOutgoingSuccess.containsMatchIn(text))&&!incomingOrUncertain.containsMatchIn(text))
     }
 }
+

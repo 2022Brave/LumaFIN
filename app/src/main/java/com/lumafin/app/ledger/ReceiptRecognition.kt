@@ -22,9 +22,9 @@ object ReceiptRecognition {
         val amounts=combined.map{ReceiptParser.parse(it).amount}.filter{it.isNotBlank()}.distinct()
         val refs=combined.map{PaymentReference.extract(it)}.filter{it.isNotBlank()}.distinct()
         val normalized=combined.map(SmsIntelligence::normalize)
-        val drafts=normalized.map(SharedText::parse)
+        val drafts=normalized.map{SharedText.parse(PhonePeReceipt.statusText(it))}
         val claimsSettlement=drafts.any{it.status==Status.SETTLED}||normalized.any(ReceiptParser::settlementHeading)
-        val claimsUnsettled=normalized.any(SharedText::blocksSettlement)
+        val claimsUnsettled=normalized.any(ReceiptParser::blocksSettlement)
         val purposes=drafts.map{it.kind}.filter{it!=Kind.UNKNOWN}.distinct()
         if(normalized.zip(drafts).any{(text,draft)->PaymentDetails.conflictingCards(text)||ReceiptDetails.conflictingMerchants(text)||
                 draft.kind!=Kind.TRANSFER&&PaymentDetails.conflictingAccounts(text)})return CONFLICT
@@ -68,17 +68,22 @@ object ReceiptRecognition {
     data class ReviewFields(val amount:String="",val merchant:String="",val printedAt:Long?=null,
                             val writtenAmounts:List<String> = emptyList(),val passes:Int=0)
     /** Review-only suggestions. Never feed these into ReceiptCapture.evidence or dedup.
-     * Nonempty passes must all agree; missing or conflicting fields are left blank. */
+     * Nonblank evidence must agree; unreadable passes do not erase independent suggestions. Explicit conflicts remain blank. */
     fun reviewFields(text:String,at:Long):ReviewFields {
         val passes=reviewPasses(text)
         if(passes.isEmpty())return ReviewFields()
-        fun <T> agreement(values:List<T?>):T?=values.distinct().singleOrNull()
+        fun <T:Any> agreement(values:List<T?>):T?=values.filterNotNull().distinct().singleOrNull()
         val amounts=passes.map{ReceiptParser.parse(it).amount.takeIf(String::isNotBlank)}
         val merchants=passes.map{ReceiptDetails.suggest(it).merchant.takeIf(String::isNotBlank)}
         val times=passes.map{ReceiptTimes.assess(it,at).let{t->if(t.conflict)null else t.epochMillis}}
         val written=passes.flatMap{ReceiptWords.declarations(SmsIntelligence.normalize(it))}.filterNotNull().distinct()
             .map{java.math.BigDecimal.valueOf(it,2).stripTrailingZeros().toPlainString()}
-        return ReviewFields(agreement(amounts).orEmpty(),agreement(merchants).orEmpty(),agreement(times),written,passes.size)
+        val amountConflict=passes.any{ReceiptParser.hasAmbiguousSignedAmount(it)||ReceiptParser.malformedPaymentAmount(it)||
+            ReceiptParser.competingLabelledAmounts(it)||ReceiptParser.writtenAmountConflict(it)||SharedText.hasForeignCurrency(it)}
+        val merchantConflict=passes.any(ReceiptDetails::conflictingMerchants)
+        val timeConflict=passes.any{ReceiptTimes.assess(it,at).conflict}
+        return ReviewFields(if(amountConflict)"" else agreement(amounts).orEmpty(),
+            if(merchantConflict)"" else agreement(merchants).orEmpty(),if(timeConflict)null else agreement(times),written,passes.size)
     }
 
     /** A document is not a collection of payment legs. Never create a single
@@ -102,16 +107,16 @@ object ReceiptRecognition {
         if(text.length>12000||withCaption.length>12000)return conflict("Document text exceeds the recognition limit.")
         val financial=bounded.filter{page->
             ReceiptParser.parse(page).amount.isNotBlank()||PaymentReference.extract(page).isNotBlank()||
-                ReceiptParser.settlementHeading(page)||SharedText.blocksSettlement(page)
+                ReceiptParser.settlementHeading(page)||ReceiptParser.blocksSettlement(page)
         }
         if(financial.size>1)return conflict("Several pages contain payment evidence; verify individually.")
         if(bounded.size>1&&bounded.any{it.isBlank()}&&ReceiptParser.explicitSuccess(withCaption))
             return conflict("At least one document page was unreadable; verify the original.")
         if(choose(listOf(text,withCaption),at=at).contains(CONFLICT))
-            return conflict("Document and caption contain conflicting payment details.")
+            return if(bounded.size==1)conflictText(listOf(text,withCaption)) else conflict("Document and caption contain conflicting payment details.")
         if(ReceiptParser.explicitSuccess(withCaption)&&
             (!ReceiptParser.explicitSuccess(text)||ReceiptParser.parse(text).amount.isBlank()))
-            return conflict("Payment success or amount was not corroborated by the original.")
+            return conflictText(listOf(text))
         if(bounded.size>1&&ReceiptParser.explicitSuccess(withCaption)&&
             financial.none{ReceiptParser.explicitSuccess(it)&&ReceiptParser.parse(it).amount.isNotBlank()})
             return conflict("Payment amount and success were not found together on one page.")
@@ -152,4 +157,5 @@ object ReceiptRecognition {
         else->"Amount and payment status read · check source"
     }
 }
+
 

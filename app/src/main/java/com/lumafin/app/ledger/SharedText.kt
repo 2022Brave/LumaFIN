@@ -27,6 +27,11 @@ object SharedText {
     private fun currencyTokens(text:String):List<String> =
         (prefix.findAll(text).map { it.groupValues[1].let{v->if(v.endsWith(".")||v.endsWith(","))v.dropLast(1) else v} } +
             suffix.findAll(text).map{it.groupValues[1]}).toList()
+    internal fun receiptCurrencyCandidates(text:String):List<String> {
+        val digits=asciiDigits(text)
+        if(hasForeignCurrency(digits)||hasAmbiguousSign(digits)||malformedCurrencyAmount(digits))return emptyList()
+        return currencyTokens(digits).mapNotNull(::normalizedAmount).distinct()
+    }
     internal fun malformedCurrencyAmount(text:String):Boolean =
         currencyTokens(asciiDigits(text)).any{!numericPattern.matches(it) || (normalizedAmount(it)==null && !it.matches(Regex("0+(?:\\.0{1,2})?")))}
     // A signed amount or range cannot be safely converted into a positive

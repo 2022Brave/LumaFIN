@@ -81,13 +81,16 @@ private sealed interface PreviewState {
             when(val state=previewState){
                 PreviewState.Loading->FinStatus("Opening original","Decrypting the saved receipt locally.",cyan,true,Glyph.RECEIPT)
                 PreviewState.Unavailable->FinStatus("Preview unavailable","The original could not be displayed. Any extracted text is below.",warm,false,Glyph.REVIEW)
-                is PreviewState.Ready->Image(state.bitmap.asImageBitmap(),contentDescription="Original receipt",modifier=Modifier.fillMaxWidth().heightIn(max=310.dp),contentScale=ContentScale.Fit)
+                is PreviewState.Ready->Image(state.bitmap.asImageBitmap(),contentDescription="Original receipt",modifier=Modifier.fillMaxWidth().heightIn(max=520.dp),contentScale=ContentScale.Fit)
             }
             if(capture.mime=="application/pdf") Text("First page preview · original PDF retained",color=muted,style=MaterialTheme.typography.bodySmall)
         }
         ReceiptCaptureMetadata(capture)
-        if(capture.text.isNotBlank()) Text(capture.text,style=MaterialTheme.typography.bodySmall)
-        else if(!capture.hasAttachment) Text("No extracted text is available.",color=muted)
+        if(capture.text.isNotBlank()){
+            var showText by remember(capture.fingerprint){mutableStateOf(!capture.hasAttachment)}
+            TextButton(onClick={showText=!showText}){Text(if(showText)"Hide extracted text" else "Show extracted text")}
+            if(showText)Text(capture.text,style=MaterialTheme.typography.bodySmall)
+        }else if(!capture.hasAttachment) Text("No extracted text is available.",color=muted)
     }
 }
 
@@ -99,9 +102,9 @@ private sealed interface PreviewState {
     if(open){
         val pager=rememberPagerState(initialPage=start.coerceIn(captures.indices),pageCount={captures.size})
         val scope=rememberCoroutineScope()
-        Dialog(onDismissRequest={open=false}){
+        Dialog(onDismissRequest={open=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
             Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(24.dp),color=surface){
-                Column(Modifier.fillMaxWidth().heightIn(max=550.dp).padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Column(Modifier.fillMaxWidth(.96f).heightIn(max=760.dp).padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Text("Saved receipts",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
                         TextButton(onClick={open=false}){Text("Close")}
@@ -143,12 +146,13 @@ private sealed interface PreviewState {
         val quality=remember(capture.text,capture.capturedAt){ReceiptRecognition.quality(capture.text,capture.capturedAt)}
         Text(quality,color=if(event==null)warm else muted,style=MaterialTheme.typography.bodyMedium)
     }
-    if(ReceiptParser.writtenAmountConflict(capture.text)||capture.text.contains(ReceiptRecognition.CONFLICT))
-        Text("Payment evidence disagrees. Verify the original before recording or correcting this payment.",color=warm,style=MaterialTheme.typography.bodyMedium)
+    if(linked==null&&ReceiptParser.writtenAmountConflict(capture.text)&&!conflict)
+        Text("Verify the printed amount against the original.",color=warm,style=MaterialTheme.typography.bodyMedium)
     ReceiptCaptureMetadata(capture)
     ReceiptAttachment(context,capture)
     if(queued&&!dismissed) FinAction(onClick=openReview,modifier=Modifier.fillMaxWidth()){Text("Open sort & review")}
-    if(retry!=null)OutlinedButton(onClick=retry,modifier=Modifier.fillMaxWidth()){Text("Retry receipt recognition")}
-    if(!dismissed) OutlinedButton(onClick=edit,modifier=Modifier.fillMaxWidth()) { Text(if(linked!=null) "Edit log" else "Complete or edit details") }
+    if(retry!=null)OutlinedButton(onClick=retry,modifier=Modifier.fillMaxWidth()){Text("Retry recognition")}
+    if(!dismissed) OutlinedButton(onClick=edit,modifier=Modifier.fillMaxWidth()) { Text(if(linked!=null) "Edit log" else "Complete details") }
 }
+
 

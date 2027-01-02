@@ -61,7 +61,7 @@ object ReceiptParser {
     private val incidentalAmount=Regex("""(?i)\b(?:balance|limit|due|statement|subtotal|cashback|offer|refund|tax|discount)\b""")
     private data class AmountEvidence(val candidates:List<String>,val corroborated:Boolean)
     private fun labelledAmounts(text:String,success:Boolean):AmountEvidence{
-        val actual=amounts(text,paid)+explicitTransferAmounts(text)
+        val actual=amounts(text,paid)+explicitTransferAmounts(text)+PhonePeReceipt.amounts(text)
         val totals=amounts(text,total)
         val labelled=if(success)amounts(text,successAmountLabel)else emptyList()
         // An inline success amount is evidence, not grounds for ignoring a
@@ -89,11 +89,12 @@ object ReceiptParser {
     }
     internal fun competingLabelledAmounts(raw:String):Boolean{
         val text=SmsIntelligence.normalize(raw)
-        return labelledAmounts(text,explicitSuccess(text)).candidates.size>1
+        return labelledAmounts(text,explicitSuccess(text)).candidates.size>1 ||
+            (PhonePeReceipt.matches(text)&&SharedText.receiptCurrencyCandidates(text).size>1)
     }
     fun parse(raw: String): Draft {
         val text=SmsIntelligence.normalize(raw)
-        val general = SharedText.parse(text)
+        val general = SharedText.parse(PhonePeReceipt.statusText(text))
         val success=explicitSuccess(text)
         val fields=labelledAmounts(text,success)
         val incidental=incidentalAmount.containsMatchIn(text)
@@ -103,7 +104,7 @@ object ReceiptParser {
         // Without labelled corroboration keep the previous conservative
         // single-amount/no-promotion rule for success-screen amounts.
         val ambiguousInline=!fields.corroborated&&(incidental||general.amount.isBlank())
-        val amount=if(SharedText.hasForeignCurrency(text)||hasAmbiguousSignedAmount(text)||malformedPaymentAmount(text)||writtenAmountConflict(text)||ambiguousInline)""else candidates.singleOrNull().orEmpty()
+        val amount=if(SharedText.hasForeignCurrency(text)||hasAmbiguousSignedAmount(text)||malformedPaymentAmount(text)||writtenAmountConflict(text)||competingLabelledAmounts(text)||ambiguousInline)""else candidates.singleOrNull().orEmpty()
         return Draft(amount,"INR",general.kind,Status.PENDING)
     }
     private val successLine=Regex("""(?im)^\s*(?:paid successfully|payment successful(?:ly)?|money sent successfully|sent successfully|payment completed|transaction successful(?:ly)?|transaction completed|payment done successfully|transaction completed successfully|money sent\s*[✅✔✓])(?:[ \t]+[✅✔✓])?(?:[ \t]+share(?:[ \t]+help)?)?[ \t]*$""")
@@ -114,9 +115,10 @@ object ReceiptParser {
         val text=SmsIntelligence.normalize(raw)
         return successLine.containsMatchIn(text)||successWithAmount.containsMatchIn(text)
     }
+    internal fun blocksSettlement(text:String)=SharedText.blocksSettlement(PhonePeReceipt.statusText(text))
     fun explicitSuccess(raw: String): Boolean {
         val text=SmsIntelligence.normalize(raw)
-        return settlementHeading(text) && !SharedText.blocksSettlement(text)
+        return settlementHeading(text) && !blocksSettlement(text)
     }
     fun successfulMerchant(text: String): Boolean = explicitSuccess(text) &&
         !Regex("(?i)\\b(?:money transfer|own.account|self transfer|credit card bill|repayment|recharge|cash withdrawal|refund|payment received|received from|credited to|collect request)\\b").containsMatchIn(SmsIntelligence.normalize(text))

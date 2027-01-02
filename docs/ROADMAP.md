@@ -401,3 +401,7 @@ signed main OTA and physical validation remain distinct gates. Physical:
 both phones, actual paired HU, legacy fuel assignment, interrupted transfer,
 negative acknowledgement, reconnect, two-peer isolation, and supported OBD
 PID coverage; visual review/refresh/frame/battery testing remains pending.
+
+## 2 January — receipt-first regression batch
+
+Build #93 v0.29.0 verified released and installed per owner recording. v0.30 candidate: PhonePe layout, status and timestamp correction; original-based review suggestions, reduced UI density, capture settings and editor dirty-state. Synthetic regression fixtures model three PhonePe and one Paytm payment. Existing conflicts remain review-only. Tests, signed OTA, real receipt OCR, SMS input samples, rendered screenshot review, physical CarLink/fuel sync, advanced forecasts and true app-wide glass/refresh measurement remain separate gates. No scheduled automation.

@@ -53,10 +53,10 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
     val status=Insights.ledgerStatus(e)
     val amount=transactionAmount(e)
     val fontScale=LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=56.dp).finPress(scaleOnPress=false,onClick=onClick)
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=56.dp).finPress(onClick=onClick)
         .semantics { if(expanded!=null) stateDescription=if(expanded) "Expanded" else "Collapsed" }
         .padding(vertical=8.dp)) {
-        val stack=maxWidth < 340.dp || fontScale >= 1.3f || amount.length>13
+        val stack=maxWidth < 300.dp || fontScale >= 1.3f || amount.length>13
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
             FinGlyph(categoryGlyph(e),tint,Modifier.size(24.dp))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
@@ -64,12 +64,12 @@ internal fun categoryGlyph(e: Evidence): Glyph = when {
                 Text("$time · $type",color=muted,style=MaterialTheme.typography.bodySmall)
                 if(stack) {
                     FinAmount(amount,MaterialTheme.typography.titleMedium,tint)
-                    Text(status,color=if(e.status==Status.SETTLED)muted else warm,style=MaterialTheme.typography.bodySmall)
+                    if(e.status!=Status.SETTLED||!e.kind.expense)Text(status,color=if(e.status==Status.SETTLED)muted else warm,style=MaterialTheme.typography.bodySmall)
                 }
             }
             if(!stack) Column(Modifier.weight(.95f),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(3.dp)) {
                 FinAmount(amount,MaterialTheme.typography.titleMedium.copy(textAlign=androidx.compose.ui.text.style.TextAlign.End),tint)
-                Text(status,color=if(e.status==Status.SETTLED)muted else warm,style=MaterialTheme.typography.bodySmall,
+                if(e.status!=Status.SETTLED||!e.kind.expense)Text(status,color=if(e.status==Status.SETTLED)muted else warm,style=MaterialTheme.typography.bodySmall,
                     textAlign=androidx.compose.ui.text.style.TextAlign.End)
             }
             if(expanded!=null) FinChevron(expanded)
