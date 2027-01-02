@@ -8,8 +8,9 @@ internal data class CarLinkHealth(val freshReply:Boolean,val scannerConnected:Bo
     val freshCount:Int,val speedFresh:Boolean,val fuelRateFresh:Boolean,val freshPids:Set<Int> = emptySet()){
     companion object{
         fun inspect(connected:Boolean,obd:ObdSnapshot?,receivedAt:Long,now:Long,roundTripMs:Long):CarLinkHealth{
-            val age=(now-receivedAt).coerceAtLeast(0)
-            val fresh=connected&&obd!=null&&age<=5000&&roundTripMs in 0..3000
+            val validTime=receivedAt in 1..now
+            val age=if(validTime)now-receivedAt else Long.MAX_VALUE
+            val fresh=connected&&obd?.valid()==true&&age<=5000&&roundTripMs in 0..3000
             val scanner=fresh&&obd?.connected==true
             if(!scanner||obd==null)return CarLinkHealth(fresh,false,0,0,false,false)
             val extra=age+roundTripMs

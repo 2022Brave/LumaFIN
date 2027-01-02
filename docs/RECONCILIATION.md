@@ -170,3 +170,17 @@ Boolean acknowledgement scoped to the requested fuel trip. A malformed
 batch or conflicting telemetry ID fails before import preview. Repeated
 matching telemetry preserves local labels; stored duplicate IDs fail rather
 than silently discarding records. No new spending or protocol identity change.
+
+## Live CarLink fuel snapshot and category pacing
+Only current settled INR fuel purchases and current linked settled adjustments
+enter the binary fuel export. Invalid eligible identity, amount, duplicate ID,
+or over-refund rejects the whole export rather than silently losing records.
+A read/validation failure sends no replacement, unlike a valid empty snapshot.
+A positive full-snapshot reply confirms persistence for that authenticated
+peer; rejection retries after a bounded delay, reconnect rechecks and resends
+the authoritative snapshot. LumaOS is responsible for per-peer Keystore
+encryption and explicit legacy assignment; pairing does not prove scanner
+coverage or successful physical persistence. Category pacing is a straight-line
+allocation of the configured limit over inclusive elapsed cycle days, computed
+with integer arithmetic and the same net-spending scope as category budgets.
+No additional transaction, forecast or cash balance is inferred.

@@ -153,3 +153,26 @@ internal fun Modifier.finHeroGradient(base:Color,card:Color,accent:Color,seconda
         HorizontalDivider(color=outline)
     }
 }
+
+/** Show one actionable category with the highest absolute excess over its
+ * straight-line allowance. Exact amounts update immediately; no tweened totals. */
+@Composable internal fun CycleBudgetPace(snapshot:Snapshot,currency:String,today:java.time.LocalDate,cycle:RecurringCycle){
+    val rows=remember(snapshot,currency,today,cycle){MonthlyBudgets.pace(snapshot,currency,today,cycle=cycle)}
+    if(rows.isEmpty())return
+    val focus=rows.first()
+    val over=rows.count{it.aheadMinor>0}
+    Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        FinSection("Budget pace", "${focus.elapsedDays} of ${focus.cycleDays} days elapsed · ${focus.daysLeft} remaining")
+        if(over==0)Text("No recorded category is above its straight-line allowance.",color=cyan,style=MaterialTheme.typography.bodyMedium)
+        else{
+            Text("${focus.progress.budget.category} · ${if(over==1)"1 category" else "$over categories"} above pace",
+                style=MaterialTheme.typography.titleMedium)
+            FinAmount(money(focus.aheadMinor,currency),MaterialTheme.typography.headlineSmall,warm)
+            Text("Above its elapsed-day allowance of "+money(focus.plannedMinor,currency),style=MaterialTheme.typography.bodySmall,color=muted)
+            focus.remainingPerDay?.let{headroom->
+                Text(money(headroom,currency)+" remaining allowance per day",style=MaterialTheme.typography.bodyMedium,color=ivory)
+            }
+        }
+        Text("Based on recorded net spending and an even daily allocation. This is not a forecast or a bank balance.",color=muted,style=MaterialTheme.typography.bodySmall)
+    }
+}

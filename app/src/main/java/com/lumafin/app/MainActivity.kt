@@ -809,6 +809,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                     MonthlyBudgetPanel(snapshot,selectedCurrency,day,RecurringCycle(if(activity.reportDefault==Period.SALARY)activity.salaryDay else null)){category,amount->
                                         persist { latest -> Result(MonthlyBudgets.save(latest,category,selectedCurrency,amount),Outcome.ADDED,if(amount==null)"Recurring limit removed" else "Recurring limit saved") }
                                     }
+                                    CycleBudgetPace(snapshot,selectedCurrency,day,RecurringCycle(if(activity.reportDefault==Period.SALARY)activity.salaryDay else null))
                                     ForecastPanel(snapshot,selectedCurrency,day,RecurringCycle(if(activity.reportDefault==Period.SALARY)activity.salaryDay else null))
                                     OutlinedButton(onClick={navigate(Page.VEHICLE)},modifier=Modifier.fillMaxWidth()){Text("Manage trip budgets")}
                                 }
@@ -1769,17 +1770,19 @@ private fun VehiclePanel(snapshot: Snapshot, activity: MainActivity, revision: I
     val fuelExport = remember(snapshot, shareTag) {
         if (shareTag.isBlank()) null else runCatching { FuelExports.build(snapshot, shareTag) }.getOrNull()
     }
-    val allMeasured = trips.isNotEmpty() && trips.all { it.fuelMillilitres != null && it.fuelMillilitres > 0 }
+    val measuredCount = trips.count { it.fuelMillilitres != null }
+    val allMeasured = trips.isNotEmpty() && measuredCount == trips.size
     val totalDistance = trips.sumOf { it.distanceMetres }
     val totalFuel = trips.sumOf { it.fuelMillilitres ?: 0 }
     fun fmt(n: Double) = String.format(Locale.ENGLISH, "%.1f", n)
     FinSection("Vehicle & trips","LumaOS · journey expenses",Glyph.VEHICLE)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Brush.linearGradient(listOf(Color(0xFF203B31),surface)))
-        .border(1.dp,Color(0xFF426252),RoundedCornerShape(30.dp)).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).border(1.dp,outline,RoundedCornerShape(20.dp))){
+        HeroBackdrop(Modifier.matchParentSize(),cornerDp=20)
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             FinGlyph(Glyph.VEHICLE,cyan); Text("Distance logged",color=muted,style=MaterialTheme.typography.titleMedium)
         }
-        Text("${fmt(totalDistance / 1000.0)} km", style = MaterialTheme.typography.displayMedium, color = lime)
+        FinAmount("${fmt(totalDistance / 1000.0)} km", MaterialTheme.typography.displayMedium,lime)
         Text("${trips.size} recorded journeys", color = muted)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
@@ -1791,7 +1794,14 @@ private fun VehiclePanel(snapshot: Snapshot, activity: MainActivity, revision: I
                 Text(if (allMeasured && totalFuel > 0 && totalDistance > 0) "${fmt(totalDistance.toDouble() / totalFuel)} km/L" else "—", style = MaterialTheme.typography.titleLarge)
             }
         }
-        if (!allMeasured) Text("Efficiency requires measured fuel for every included trip. No guessed OBD values.", color = muted)
+        if(trips.isNotEmpty()){
+            Text("Measured fuel · $measuredCount of ${trips.size} journeys",color=muted,style=MaterialTheme.typography.bodySmall)
+            FinProgress(measuredCount.toFloat()/trips.size,cyan,Modifier.semantics{
+                contentDescription="$measuredCount of ${trips.size} journeys have recorded fuel"
+            })
+        }
+        if (!allMeasured) Text("Full-log fuel and efficiency require a measurement for every journey.", color = muted,style=MaterialTheme.typography.bodySmall)
+        }
     }
     TripEstimatePanel()
     Panel {

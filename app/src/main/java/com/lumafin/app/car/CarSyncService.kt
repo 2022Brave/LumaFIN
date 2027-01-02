@@ -22,7 +22,7 @@ data class ClientCarState(val running:Boolean=false,val connected:Boolean=false,
     val obd:ObdSnapshot?=null,val receivedAt:Long=0,val roundTripMs:Long=0,val fuelSent:Int?=null,val fuelTotal:Int?=null,
     val recording:Boolean=false,val trip:TripTotals?=null,val priceMinor:Long?=null,val savedRevision:Long=0,
     val validReplies:Long=0,val authenticatedConnections:Int=0,val connectionFailures:Int=0,val sessionEvidence:CarSessionEvidence=CarSessionEvidence(),
-    val fuelSharingRequested:Boolean=false)
+    val fuelSharingRequested:Boolean=false,val fuelStatus:String?=null)
 internal sealed interface TripCommand{
     data class Start(val priceMinor:Long?,val label:String):TripCommand
     data object Finish:TripCommand
@@ -124,15 +124,22 @@ class CarSyncService:Service(){
                         retry.ready();connectionStarted=SystemClock.elapsedRealtime()
                         accumulator?.breakContinuity()
                         update(current.copy(connected=true,authenticatedConnections=current.authenticatedConnections+1,detail=if(shareFuel)"Connected · checking fuel payments" else "Connected · read-only OBD"))
-                        var lastSent:FuelBatch?=null;var pending:FuelBatch?=null;var nextLoad=0L
+                        val delivery=FuelSnapshotDelivery();var nextLoad=0L
                         while(!stopping){
                             val now=SystemClock.elapsedRealtime()
                             if(shareFuel&&now>=nextLoad){
                                 val next=runCatching{exportCarFuel(store.load())}.getOrNull()
-                                if(next!=null&&next!=lastSent)pending=next
+                                delivery.refresh(next)
+                                val confirmed=delivery.confirmed
+                                update(current.copy(fuelSent=confirmed?.payments?.size,fuelTotal=confirmed?.totalCount,
+                                    fuelStatus=when{
+                                        next==null->"Fuel snapshot unavailable · previous head-unit copy unchanged"
+                                        confirmed==null->"Fuel snapshot awaiting confirmation"
+                                        else->"Fuel snapshot saved on head unit"
+                                    }))
                                 nextLoad=now+30000
                             }
-                            val sent=pending
+                            val sent=delivery.pending(now)
                             val began=SystemClock.elapsedRealtime()
                             val reply=link.deadline(12000){
                                 CarLinkProtocol.write(output,CarLinkProtocol.Request(sent))
@@ -140,9 +147,10 @@ class CarSyncService:Service(){
                             }
                             val received=SystemClock.elapsedRealtime();lastReplyAt=received
                             if(sent!=null){
-                                pending=null
-                                if(reply.saved){lastSent=sent;update(current.copy(fuelSent=sent.payments.size,fuelTotal=sent.totalCount,detail="Fuel payments synced"))}
-                                else update(current.copy(detail="Fuel sync not stored on head unit; will retry"))
+                                delivery.reply(sent,reply.saved,received)
+                                val confirmed=delivery.confirmed
+                                update(current.copy(fuelSent=confirmed?.payments?.size,fuelTotal=confirmed?.totalCount,
+                                    fuelStatus=if(reply.saved)"Fuel snapshot saved on head unit" else "Fuel snapshot not saved · retrying"))
                             }
                             when(val command=if(CarSync.owner===this)CarSync.commands.getAndSet(null)else null){
                                 is TripCommand.Start->if(accumulator==null){
@@ -165,7 +173,7 @@ class CarSyncService:Service(){
                         if(connectionStarted>0&&now-connectionStarted>=20000)failures=0
                         retry.lost(now);accumulator?.breakContinuity()
                         finalDetail=if(retry.authorized)"Recovery window expired · start sync again" else "Pairing window expired · check LumaOS and pairing code"
-                        update(current.copy(connected=false,obd=null,fuelSent=null,fuelTotal=null,connectionFailures=current.connectionFailures+1,
+                        update(current.copy(connected=false,obd=null,fuelSent=null,fuelTotal=null,fuelStatus=if(shareFuel)"Fuel snapshot will be rechecked after reconnect" else null,connectionFailures=current.connectionFailures+1,
                             detail=if(retry.authorized)"Connection lost · reconnecting to selected LumaOS" else if(socketConnected)"Handshake failed · check code and compatible LumaOS build" else "Cannot reach LumaOS listener · start Vehicle sync on paired head unit"))
                     }finally{link.close();if(transport===link)transport=null}
                     if(!stopping)waitRetry()

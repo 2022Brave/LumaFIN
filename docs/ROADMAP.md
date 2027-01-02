@@ -382,3 +382,22 @@ LumaOS main VehicleLedgerStore still reads/writes its local vehicle_ledger
 SharedPreferences refuel JSON, so cross-device encrypted storage migration
 and live end-to-end sync remain pending. Nine synthetic tests, CI and physical
 Bluetooth/receipt capture validation pending.
+
+### Build #91 follow-up — coordinated CarLink, budget pacing and Vehicle
+Build #91 verified green on the existing v0.29.0 candidate. LumaOS main now
+contains the encrypted per-phone FinanceFuelStore and explicit legacy
+assignment/migration; the CarLink protocol, transport and retry-policy blobs
+are identical in the two repositories. This reconciles source compatibility,
+not physical interoperability. No wire, Android Keystore or archive-format
+changes in LumaFIN. Filter future fuel entries/adjustments, reject invalid
+eligible snapshots before replacing the receiver's copy, and distinguish a
+failed read from a deliberate empty snapshot. Acknowledge only confirmed
+receiver saves, retry negative replies after 10 seconds, and recheck on
+reconnect. Reject invalid and future-dated telemetry freshness. Add exact
+straight-line category budget pacing on the configured recurring cycle;
+do not confuse allowance with forecast or balance. Vehicle coverage and hero
+use native theme primitives with no new renderer or dependency. CI,
+signed main OTA and physical validation remain distinct gates. Physical:
+both phones, actual paired HU, legacy fuel assignment, interrupted transfer,
+negative acknowledgement, reconnect, two-peer isolation, and supported OBD
+PID coverage; visual review/refresh/frame/battery testing remains pending.

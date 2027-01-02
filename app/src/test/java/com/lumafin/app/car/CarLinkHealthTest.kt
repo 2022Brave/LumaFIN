@@ -50,4 +50,11 @@ class CarLinkHealthTest{
         assertEquals(1,report.scannerReturns)
         assertEquals(3000L,report.maxFreshGapMs)
     }
+    @Test fun invalidOrFutureTelemetryCannotAppearFresh(){
+        val disconnected=ObdSnapshot(false,false,emptySet(),emptyList())
+        assertFalse(CarLinkHealth.inspect(true,disconnected,0,1000,100).freshReply)
+        assertFalse(CarLinkHealth.inspect(true,disconnected,1001,1000,100).freshReply)
+        val invalid=ObdSnapshot(true,false,setOf(0x0D),listOf(CarReading(0x0D,Float.NaN,0)))
+        assertFalse(CarLinkHealth.inspect(true,invalid,1000,1000,100).freshReply)
+    }
 }

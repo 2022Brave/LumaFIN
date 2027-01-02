@@ -408,3 +408,17 @@ No Compose changes. Use current category sorting and vehicle import errors.
 Reject malformed telemetry before preview and preserve local labels on repeat
 imports. Nine synthetic regressions; full UI, physical Bluetooth, live
 receipt and device validation pending.
+
+### After build #91 — vehicle coverage and salary-cycle budget pace
+Source review: Vehicle's fixed green gradient did not respect the selected
+material/accent and partial fuel coverage was hard to scan. Reuse the existing
+native HeroBackdrop, restrained outline, FinAmount typography and FinProgress
+with a spoken coverage label. Distinguish a measured zero from unknown fuel.
+Budget insight uses one actionable category, exact formatted amounts, and
+explicit elapsed/remaining days rather than decorative cards or gradients;
+no intermediate synthetic money. Keep existing reduced-motion controls,
+navigation/Logo A, and existing native material fallback; no new dependency,
+continuous shader or true app-wide backdrop claim. No new animation for
+money; existing Precision Motion primitives remain in use. Source validation
+only; actual screenshots, large-font and TalkBack checks, physical glass
+refraction, 120/144 Hz frame timing, battery and thermal checks pending.
