@@ -18,10 +18,10 @@ internal data class DashboardLayout(val order:List<DashboardWidget>,val hidden:S
     }
     fun toggle(widget:DashboardWidget)=copy(hidden=if(widget in hidden)hidden-widget else hidden+widget)
     companion object{
-        val defaults=DashboardLayout(DashboardWidget.entries.toList(),setOf(DashboardWidget.BUDGET))
+        val defaults=DashboardLayout(listOf(DashboardWidget.RECENT,DashboardWidget.METRICS,DashboardWidget.FINANCE,DashboardWidget.FLOW,DashboardWidget.BUDGET),setOf(DashboardWidget.FLOW,DashboardWidget.BUDGET))
         fun decode(order:String?,hidden:String?):DashboardLayout{
             fun parse(raw:String?)=raw.orEmpty().split(",").mapNotNull{token->DashboardWidget.entries.firstOrNull{it.name==token}}
-            return DashboardLayout((parse(order)+DashboardWidget.entries).distinct(),
+            return DashboardLayout((parse(order)+defaults.order).distinct(),
                 if(hidden==null) defaults.hidden else parse(hidden).toSet())
         }
     }

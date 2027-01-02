@@ -37,7 +37,7 @@ object ReceiptDetails {
         // "To:" is only a recipient suggestion on the specific receipts identified by the amount-layout rule.
         val confirmedLayout = ReceiptParser.explicitSuccess(text) && ReceiptParser.parse(text).amount.isNotBlank() || ReceiptParser.explicitTransferAmounts(text).size == 1
         val recipientLabel = Regex("(?i)^\\s*to\\s*:\\s*(.{2,100})$")
-        val merchants = lines.mapIndexedNotNull { index, line ->
+        val merchants = (lines.mapIndexedNotNull { index, line ->
             val labelled=(merchantLabel.matchEntire(line) ?: if (confirmedLayout) recipientLabel.matchEntire(line) else null)?.groupValues?.get(1)?.trim()
             val continuation=lines.getOrNull(index+1)?.trim().orEmpty()
             val nextLabel=lines.getOrNull(index+2)?.trim().orEmpty()
@@ -46,9 +46,10 @@ object ReceiptDetails {
                 continuation.none(Char::isDigit)&&!privateValue.containsMatchIn(continuation)&&
                 !continuation.contains(':')&&nextLabel.startsWith("UPI ID",true)
             labelled?.let{if(boundedContinuation&&it.length+continuation.length<100)"$it $continuation" else it}
-                ?: if (confirmedLayout && line.trim().matches(Regex("(?i)^(?:to|paid to|merchant(?: name)?|seller|vendor|store name):?$"))) lines.getOrNull(index+1)?.trim() else null
+                ?: if (confirmedLayout && !(PhonePeReceipt.matches(text)&&line.trim().matches(Regex("(?i)^paid to:?$"))) && line.trim().matches(Regex("(?i)^(?:to|paid to|merchant(?: name)?|seller|vendor|store name):?$"))) lines.getOrNull(index+1)?.trim() else null
         }
-            .filter { it.any(Char::isLetter) && !privateValue.containsMatchIn(it) }.distinct()
+            .filter { it.any(Char::isLetter) && !privateValue.containsMatchIn(it) && (!PhonePeReceipt.matches(text)||!it.contains('₹')) } +
+            listOf(PhonePeReceipt.merchant(text)).filter(String::isNotBlank)).distinct()
         val inr = Regex("(?i)₹|\\b(?:INR|Rs\\.?)\\b").containsMatchIn(text)
         val dates = lines.mapNotNull { line ->
             val raw = dateLabel.matchEntire(line)?.groupValues?.get(1) ?: return@mapNotNull null
@@ -61,6 +62,8 @@ object ReceiptDetails {
         val explicit = if(confirmedLayout) lines.map { it.trim().replace(Regex("^[^A-Za-z]+"), "").replace(Regex("(?i)\\s+edit$"), "").trim() }
             .mapNotNull { raw -> listOf("Food","Fuel","Tolls","Stay","Shopping","Transport","Parking","Fees","Subscriptions","Chai","Coffee","Groceries","Health").firstOrNull{it.equals(raw,true)} }.distinct() else emptyList()
         val categories = (categoryRules.filter { (_, rule) -> rule.containsMatchIn(text) }.map { it.first } + explicit).distinct()
+        // A recipient name is a suggestion, not proof of economic purpose.
+        // Keep PhonePe generic recipients unknown until user confirmation/learning.
         val category = categories.singleOrNull() ?: "Other"
         val volumes = if (category == "Fuel") lines.mapNotNull { volume.matchEntire(it)?.groupValues?.get(1) }
             .mapNotNull { runCatching { BigDecimal(it).stripTrailingZeros().toPlainString() }.getOrNull() }
@@ -69,3 +72,4 @@ object ReceiptDetails {
     }
     fun millilitres(litres: String): Long = BigDecimal(litres.trim()).movePointRight(3).longValueExact().also { require(it in 1L..10_000_000L) }
 }
+

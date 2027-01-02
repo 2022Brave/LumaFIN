@@ -18,7 +18,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
     fun evidence(): Evidence? {
         val text=SmsIntelligence.normalize(this.text)
         if(text.contains(ReceiptRecognition.CONFLICT)||text.contains("OCR amount conflict",true)||ReceiptParser.hasAmbiguousSignedAmount(text)||ReceiptParser.malformedPaymentAmount(text)||ReceiptParser.competingLabelledAmounts(text)||ReceiptParser.writtenAmountConflict(text)||PaymentReference.candidates(text).size>1)return null
-        if(ReceiptTimes.assessCapture(text,capturedAt,paymentAt).conflict||ReceiptParser.settlementHeading(text)&&SharedText.blocksSettlement(text))return null
+        if(ReceiptTimes.assessCapture(text,capturedAt,paymentAt).conflict||ReceiptParser.settlementHeading(text)&&ReceiptParser.blocksSettlement(text))return null
         val ranked = ReceiptParser.parse(text)
         val parsed = if(source == Source.SHARED_TEXT && ranked.amount.isBlank()) {
             val general=SharedText.parse(text)
@@ -31,7 +31,7 @@ data class ReceiptCapture(val fingerprint: String, val source: Source, val text:
         val payment = ReceiptParser.successfulMerchant(text)
         val kind = if (parsed.kind != Kind.UNKNOWN) parsed.kind else if (payment && hint.merchant.isNotBlank() && (hint.category != "Other" || ReceiptDetails.explicitMerchant(text))) Kind.PURCHASE else Kind.UNKNOWN
         val status = when {
-            SharedText.parse(text).status == Status.FAILED -> Status.FAILED
+            SharedText.parse(PhonePeReceipt.statusText(text)).status == Status.FAILED -> Status.FAILED
             ReceiptParser.explicitSuccess(text) -> Status.SETTLED
             else -> Status.PENDING
         }
@@ -140,7 +140,13 @@ object ReceiptTimes {
         val separate=if(dates.isNotEmpty()&&times.isNotEmpty()){
             if(dates.size==1&&times.size==1)listOf(parse(dates.single(),times.single()))else listOf(null)
         }else emptyList()
-        val values=labelled+printed+separate
+        // PhonePe prints the actual clock directly under Transaction Successful.
+        // Never accept the status-bar clock or a timestamp elsewhere in the image.
+        val phonePePattern=Regex("(?i)^$time[ \\t]+on[ \\t]+$date$")
+        val phonePe=PhonePeReceipt.headerTimestamp(text).mapNotNull{line->
+            phonePePattern.matchEntire(line)?.let{it.groupValues[2] to it.groupValues[1]}
+        }.map{parse(it.first,it.second)}
+        val values=labelled+printed+separate+phonePe
         val distinct=values.filterNotNull().distinct()
         return if(values.any{it==null}||distinct.size>1)PaymentTimeAssessment(conflict=true)
             else PaymentTimeAssessment(distinct.singleOrNull())

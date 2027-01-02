@@ -410,7 +410,10 @@ object Ledger {
         if(!old.text.contains(ReceiptRecognition.CONFLICT)&&!capture.text.contains(ReceiptRecognition.CONFLICT))
             return captureReceipt(s,capture)
         // Existing detailed evidence is authoritative until a deliberate correction.
-        if(ReceiptRecognition.reviewFields(old.text,old.capturedAt).passes>0)
+        val previous=ReceiptRecognition.reviewFields(old.text,old.capturedAt)
+        // Only enrich a previously unreadable amount, never replace detailed
+        // conflicting alternatives or an already established amount.
+        if(previous.passes>0&&(previous.amount.isNotBlank()||previous.writtenAmounts.isNotEmpty()))
             return Result(s,Outcome.REVIEW,"Existing conflicting OCR evidence retained")
         val text=ReceiptRecognition.conflictText(listOf(old.text,capture.text))
         if(ReceiptRecognition.reviewFields(text,old.capturedAt).passes==0)

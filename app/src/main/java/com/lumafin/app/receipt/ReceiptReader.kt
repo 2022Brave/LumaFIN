@@ -20,6 +20,7 @@ import com.lumafin.app.ledger.ReceiptDetails
 import com.lumafin.app.ledger.PaymentReference
 import com.lumafin.app.ledger.ReceiptRecognition
 import com.lumafin.app.ledger.ReceiptCapture
+import com.lumafin.app.ledger.ReceiptLayout
 import android.graphics.Matrix
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,17 +78,27 @@ object ReceiptReader {
     private fun recognizeFile(file:File,mime:String,caption:String,enhanced:Boolean,at:Long):String {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             fun recognize(bitmap: Bitmap): String = try {
-                fun scan(image:Bitmap)=runCatching{
-                    Tasks.await(recognizer.process(InputImage.fromBitmap(image,0)),10,TimeUnit.SECONDS).text
-                }.getOrDefault("")
-                val first=scan(bitmap)
+                fun scan(image:Bitmap):List<String> = runCatching{
+                    val result=Tasks.await(recognizer.process(InputImage.fromBitmap(image,0)),10,TimeUnit.SECONDS)
+                    val original=result.text
+                    val rows=ReceiptLayout.readingRows(result.textBlocks.flatMap{block->block.lines.mapNotNull{line->
+                        line.boundingBox?.let{ReceiptLayout.Line(line.text,it.left,it.top,it.bottom)}
+                    }})
+                    // Alternate layout only for the specific PhonePe share
+                    // screen; do not combine tokens from separate OCR passes.
+                    if(Regex("(?i)Phone[ \\t]*Pe[ \\t]+(?:transaction|txn)[ \\t]+ID").containsMatchIn(rows))
+                        listOf(original,rows).distinct()
+                    else listOf(original)
+                }.getOrDefault(listOf(""))
+                val firstPasses=scan(bitmap)
+                val first=ReceiptRecognition.choose(firstPasses,at=at)
                 // A clear non-payment invoice need not be rescanned. A
                 // plausible settled receipt always gets a contrast pass;
                 // user captions cannot qualify the original for fast-path.
                 if(!enhanced && !ReceiptParser.explicitSuccess(first) &&
                     ReceiptParser.parse(first).amount.isNotBlank() &&
                     ReceiptDetails.suggest(first).merchant.isNotBlank() &&
-                    (PaymentReference.extract(first).isNotBlank() || !first.contains("UPI",true))) ReceiptRecognition.chooseForCapture(listOf(first),at)
+                    (PaymentReference.extract(first).isNotBlank() || !first.contains("UPI",true))) ReceiptRecognition.chooseForCapture(firstPasses,at)
                 else {
                     // Dark-on-dark and low-resolution receipts fail the default pass.
                     // Invert dark backgrounds and stretch grayscale contrast with a bounded upsample.
@@ -109,13 +120,13 @@ object ReceiptReader {
                         Canvas(retry).drawBitmap(bitmap,null,android.graphics.Rect(0,0,retry.width,retry.height),paint)
                         scan(retry)
                     }finally{retry.recycle()}
-                    val passes=mutableListOf(first,second)
+                    val passes=(firstPasses+second).distinct().toMutableList()
                     if(enhanced&&ReceiptParser.parse(ReceiptRecognition.choose(passes,at=at)).amount.isBlank()){
                         // Explicit retry may fix sideways scans. Recheck both orientations;
                         // competing readable amounts/references must remain in review.
                         for(angle in listOf(90f,270f)){
                             val rotated=Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,Matrix().apply{postRotate(angle)},true)
-                            try{passes.add(scan(rotated))}finally{if(rotated!==bitmap)rotated.recycle()}
+                            try{passes.addAll(scan(rotated))}finally{if(rotated!==bitmap)rotated.recycle()}
                         }
                     }
                     // The caption is appended once for the document, not each PDF page.

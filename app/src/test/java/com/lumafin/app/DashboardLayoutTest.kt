@@ -12,7 +12,7 @@ class DashboardLayoutTest{
         assertFalse(DashboardWidget.BUDGET in layout.visible)
     }
     @Test fun moveAndVisibilityStayIndependent(){
-        val layout=DashboardLayout.defaults.move(DashboardWidget.RECENT,-1).toggle(DashboardWidget.BUDGET)
+        val layout=DashboardLayout.defaults.move(DashboardWidget.RECENT,1).toggle(DashboardWidget.BUDGET)
         assertEquals(DashboardWidget.RECENT,layout.order[1])
         assertTrue(DashboardWidget.BUDGET in layout.visible)
         assertEquals(layout,layout.move(DashboardWidget.METRICS,-1))

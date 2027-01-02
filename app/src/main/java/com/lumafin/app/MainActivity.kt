@@ -533,9 +533,11 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
     fun resetPredictive(){
         rebound?.cancel();rebound=null;predictiveProgress.floatValue=0f;predictiveOwner=null
     }
+    var editorDirty by remember { mutableStateOf(false) }
     fun navigate(target:Page){
         if(target==page)return
         resetPredictive()
+        if(target==Page.ADD)editorDirty=false
         val tabs=listOf(Page.HOME,Page.HISTORY,Page.ADD,Page.REVIEW,Page.VEHICLE)
         navigationDirection=if(target==Page.HOME)-1 else if(page in tabs&&target in tabs)PrecisionMotion.direction(tabs.indexOf(page),tabs.indexOf(target)) else 1
         if(target==Page.HOME)backStack.clear()
@@ -547,7 +549,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
         navigationDirection=-1
         page=if(backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) else Page.HOME
     }
-    fun back(){resetPredictive();if(page==Page.ADD)discardEditor=true else popPage()}
+    fun back(){resetPredictive();if(page==Page.ADD&&editorDirty)discardEditor=true else popPage()}
     fun settleBack(){
         val owner=predictiveOwner
         val start=predictiveProgress.floatValue
@@ -572,7 +574,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
             }
             // Keep the outgoing page's finger-driven transform through its exit;
             // the incoming page starts at its own transition position.
-            if(page==Page.ADD){settleBack();discardEditor=true}else popPage()
+            if(page==Page.ADD&&editorDirty){settleBack();discardEditor=true}else popPage()
         }catch(cancelled:CancellationException){
             settleBack()
             throw cancelled
@@ -777,7 +779,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                                        TextButton(onClick={editingDashboard=true}){Text("Customize dashboard")}
+                                        TextButton(onClick={editingDashboard=true}){Text("Customize")}
                                     }
                                     dashboardLayout.visible.forEach{widget->key(widget){
                                         when(widget){
@@ -1007,7 +1009,7 @@ private fun LumaScreen(initial: Snapshot, shared: SharedReceipt?, consume: () ->
                 }
                 Page.ADD -> key(draftText, correction?.id, editingEntry?.id) {
                     if (draftText == null && correction == null && editingEntry == null) OutlinedButton(onClick = { activity.chooseReceipt() }, enabled=!receiptUi.busy, modifier = Modifier.fillMaxWidth()) { Text("Import images / PDFs") }
-                    EntryForm(snapshot, draftText, correction, editingEntry, editingCapture) { evidence, verifiedConflict, expectedRelated ->
+                    EntryForm(snapshot, draftText, correction, editingEntry, editingCapture, { if(page==Page.ADD)editorDirty=it }) { evidence, verifiedConflict, expectedRelated ->
                         // Corrections replace the unresolved review only after the new draft is checked and saved.
                         var outcome = Outcome.DUPLICATE
                         val ok = persist { latest ->
@@ -1078,7 +1080,7 @@ internal fun <T> Choice(label: String, values: List<T>, value: T, display: (T) -
     }
 }
 @Composable
-private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: Review?, editing:Entry?, capture:ReceiptCapture?, submit: (Evidence,Boolean,List<Review>) -> Unit) {
+private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: Review?, editing:Entry?, capture:ReceiptCapture?, onDirty:(Boolean)->Unit, submit: (Evidence,Boolean,List<Review>) -> Unit) {
     val raw = receipt?.text
     val parsed = remember(receipt) {
         raw?.let {
@@ -1105,7 +1107,10 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     var status by remember { mutableStateOf(prior?.status ?: parsed?.status ?: Status.SETTLED) }
     var party by remember { mutableStateOf(prior?.party ?: hints.merchant) }
     var account by remember { mutableStateOf(prior?.account.orEmpty()) }
-    val initialPayment=remember(prior,capture){prior?.payment?:capture?.evidence()?.payment?:PaymentMetadata()}
+    val initialPayment=remember(prior,capture,reviewFields){
+        prior?.payment?:capture?.evidence()?.payment?:PaymentMetadata(
+            timeOrigin=if(reviewFields.printedAt!=null)TimeOrigin.PAYMENT else if(capture!=null)TimeOrigin.SHARED else TimeOrigin.UNKNOWN)
+    }
     var paymentApp by remember { mutableStateOf(initialPayment.app) }
     var paymentMode by remember { mutableStateOf(initialPayment.mode) }
     var cardLabel by remember { mutableStateOf(initialPayment.card) }
@@ -1121,6 +1126,9 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     var original by remember { mutableStateOf(prior?.originalId) }
     var conflictConfirmed by remember(amount,currency,kind,status,party,account,paymentApp,paymentMode,cardLabel,cardSuffix,date,clock,trip,category,volume,reference,original) { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    val currentFields=listOf(amount,currency,kind,status,party,account,paymentApp,paymentMode,cardLabel,cardSuffix,date,clock,trip,category,volume,reference,original)
+    val initialFields=remember { currentFields }
+    SideEffect { onDirty(currentFields!=initialFields) }
     FinSection(if (receipt?.fromDocument == true) "Review receipt" else if (raw != null) "Review payment" else if (prior != null) "Edit transaction" else "New transaction",
         if(raw != null) "Confirm the extracted details before saving." else null,
         if(raw != null) Glyph.RECEIPT else Glyph.ADD)
@@ -1165,11 +1173,8 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
         prior?.let{PaymentSummary(it)}
         OutlinedTextField(party, { party = it;conflictConfirmed=false }, label = { Text("Merchant / counterparty") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         PaymentDateTimeFields(date,clock,{date=it;conflictConfirmed=false},{clock=it;conflictConfirmed=false})
-        if(conflict){
-            if(reviewFields.printedAt==null&&capture?.paymentAt==null)
-                Text("Date and time initially show when the receipt was shared. Choose the actual payment time if known.",color=muted,style=MaterialTheme.typography.bodyMedium)
-
-        }
+        if(prior==null&&capture!=null&&reviewFields.printedAt==null&&capture.paymentAt==null)
+            Text("Payment time unknown. Shown time is receipt import; correct it if known.",color=warm,style=MaterialTheme.typography.bodySmall)
         if (kind.expense) Choice("Category", (listOf("Chai","Coffee","Fuel","Tolls","Food","Stay","Shopping","Transport","Subscriptions","Fees","Parking","Personal","Miscellaneous","Groceries","Health","Other") + category).distinct(), category, { it }) { categoryTouched=true;category = it }
         if (kind.expense && category.equals("Fuel", true)) OutlinedTextField(volume, { volume = it.take(14) },
             label = { Text("Fuel purchased (litres, optional)") }, supportingText = { Text("Receipt quantity, not fuel consumed while driving.") },
@@ -1185,13 +1190,10 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
             }
             if(unitPrice!=null) FinAmount("$currency $unitPrice / L",MaterialTheme.typography.titleMedium,cyan)
         }
-        OutlinedTextField(trip, { trip = it.take(120) }, label = { Text("Trip name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
     val knownTrips = remember(snapshot) {
         (snapshot.budgets.map { it.trip } + snapshot.entries.map { it.canonical.trip }).filter { it.isNotBlank() }.distinct().sorted()
     }
-    if (knownTrips.isNotEmpty()) Choice("Existing trip", listOf("") + knownTrips, trip.takeIf { it in knownTrips }.orEmpty(),
-        { it.ifBlank { "Choose existing or type a new trip above" } }) { if (it.isNotBlank()) trip = it }
     val adjustmentMinor=remember(amount,currency){runCatching{SharedText.minor(amount,currency)}.getOrNull()}
     val originalOptions=remember(snapshot,currency,adjustmentMinor,editing?.id,kind){
         if(kind.adjustment)Ledger.adjustmentPurchases(snapshot,currency,adjustmentMinor,editing?.id)else emptyList()
@@ -1204,7 +1206,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
             Text("This reference belongs to the original purchase. Enter the refund's own reference if known, or leave the reference blank.",color=warm,style=MaterialTheme.typography.bodyMedium)
         }
     }
-    var showAdditional by remember { mutableStateOf(account.isNotBlank() || reference.isNotBlank()) }
+    var showAdditional by remember { mutableStateOf(false) }
     Panel {
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress { showAdditional = !showAdditional },
             verticalAlignment=Alignment.CenterVertically) {
@@ -1213,6 +1215,9 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
         }
         AnimatedVisibility(showAdditional,enter=fadeIn()+expandVertically(FinMotion.panel()),exit=fadeOut()+shrinkVertically(FinMotion.panel())) {
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedTextField(trip, { trip = it.take(120) }, label = { Text("Trip name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (knownTrips.isNotEmpty()) Choice("Existing trip", listOf("") + knownTrips, trip.takeIf { it in knownTrips }.orEmpty(),
+                { it.ifBlank { "Choose existing trip" } }) { if (it.isNotBlank()) trip = it }
             Choice("Payment mode",PaymentMode.entries,paymentMode,{it.label.ifBlank{"Unknown"}}){paymentMode=it;conflictConfirmed=false}
             OutlinedTextField(paymentApp,{paymentApp=it.take(80);conflictConfirmed=false},label={Text("Payment app (optional)")},singleLine=true,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(cardLabel,{cardLabel=it.take(80);conflictConfirmed=false},label={Text("Card name (optional)")},supportingText={Text("Issuer or card nickname only. Never enter a full card number.")},singleLine=true,modifier=Modifier.fillMaxWidth())
@@ -1222,7 +1227,10 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
             OutlinedTextField(reference, { reference = it;conflictConfirmed=false }, label = { Text("Verified reference (optional)") }, supportingText = { Text("Use the same namespace and unique ID, e.g. upi:123456789012. Never use card numbers.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         }
-        if(!showAdditional) Text("Add a verified payment reference to help match duplicate evidence.",color=muted,style=MaterialTheme.typography.bodySmall)
+        if(!showAdditional) {
+            val summary=listOf(paymentApp,paymentMode.label,cardLabel,cardSuffix.takeIf{it.isNotBlank()}?.let{"•••• "+it}.orEmpty(),if(reference.isNotBlank())"Reference present" else "").filter{it.isNotBlank()}.joinToString(" · ")
+            if(summary.isNotBlank())Text(summary,color=muted,style=MaterialTheme.typography.bodySmall)
+        }
     }
     if(staleReview)Text("This review changed while open. Go back and reopen it before saving.",color=warm,style=MaterialTheme.typography.bodyMedium)
     if(verifyConflict){
@@ -1259,7 +1267,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
                 initialPayment.copy(app=paymentApp.trim(),mode=paymentMode,card=cardLabel.trim(),cardSuffix=cardSuffix,
                     timeOrigin=when{
                         conflict&&reviewFields.printedAt==null&&capture?.paymentAt==null&&capture!=null&&epoch/1000==capture.capturedAt/1000->TimeOrigin.SHARED
-                        epoch==initialEpoch&&initialPayment.timeOrigin!=TimeOrigin.UNKNOWN->initialPayment.timeOrigin
+                        epoch/1000==initialEpoch/1000&&initialPayment.timeOrigin!=TimeOrigin.UNKNOWN->initialPayment.timeOrigin
                         else->TimeOrigin.MANUAL
                     }),
                 categoryOrigin=if(kind.expense && (categoryTouched || category!="Other" && (prior==null || prior.category!=category || correction!=null)))CategoryOrigin.USER else prior?.categoryOrigin?:CategoryOrigin.UNSPECIFIED)
@@ -1283,16 +1291,22 @@ private fun SmsPanel(activity: MainActivity, revision: Int, message: String,
     FinSection("Payment capture","Approved SMS & payment notifications",Glyph.CAPTURE)
     Panel {
         Text(if (!settings.enabled) "Paused" else if (canRead && canReceive) "Capture enabled" else if (canRead) "History import only" else "Permission unavailable", color = lime, style = MaterialTheme.typography.titleLarge)
-        Text("Let LumaFIN detect recognized Indian bank sender headers, or add exact sender IDs. OTPs and unrelated texts are ignored. Raw SMS are never retained.", color=muted)
+        Text("Recognized bank alerts only. Raw SMS and OTPs are not retained.", color=muted)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Text("Detect bank senders automatically",modifier=Modifier.weight(1f))
             Switch(checked=detectBanks,onCheckedChange={ detectBanks=it })
         }
-        OutlinedTextField(senderText, { senderText = it.take(2000) }, label = { Text("Approved sender IDs (comma-separated)") },
-            supportingText = { Text("Copy the complete sender header from the SMS app, not a bank name. ${approved.size} valid ID(s).") },
-            modifier = Modifier.fillMaxWidth())
+        var advancedSenders by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress{advancedSenders=!advancedSenders},verticalAlignment=Alignment.CenterVertically){
+            Text("Advanced sender IDs · ${approved.size}",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+            FinChevron(advancedSenders)
+        }
+        AnimatedVisibility(advancedSenders,enter=expandVertically(FinMotion.panel())+fadeIn(),exit=shrinkVertically(FinMotion.panel())+fadeOut()){
+            OutlinedTextField(senderText, { senderText = it.take(2000) }, label = { Text("Approved sender IDs (comma-separated)") },
+                supportingText = { Text("Use complete sender headers, not bank names.") }, modifier = Modifier.fillMaxWidth())
+        }
         Button(onClick = { requestSms(senderText,detectBanks) }, enabled = approved.isNotEmpty() || detectBanks, modifier = Modifier.fillMaxWidth()) {
-            Text("Save senders & enable capture")
+            Text(if(settings.enabled) "Save capture settings" else "Enable SMS capture")
         }
         if (!canRead) {
             Text("Android restricts SMS access at installation. If Allow is greyed out, use receipt sharing until an installer explicitly grants the restricted permission.", color = cyan)
@@ -1417,18 +1431,7 @@ private fun SpendingHero(report: InsightReport, currency: String, trip: String?)
                 else -> "Same as previous equal period"
             },color=if(difference>0) warm else cyan,style=MaterialTheme.typography.bodySmall)
         }
-        if(report.previousNet==null)Text("No recorded comparison period",color=muted,style=MaterialTheme.typography.bodySmall)
-        HorizontalDivider(color=outline)
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text("Purchases",color=muted,style=MaterialTheme.typography.labelMedium)
-                FinAmount("${totals.count}",MaterialTheme.typography.titleLarge)
-            }
-            Column(Modifier.weight(1.25f)) {
-                Text("Returned",color=muted,style=MaterialTheme.typography.labelMedium)
-                FinAmount(money(totals.adjustments,currency),MaterialTheme.typography.titleLarge,cyan)
-            }
-        }
+        if(totals.adjustments!=0L)Text("Returned: "+money(totals.adjustments,currency),color=cyan,style=MaterialTheme.typography.bodySmall)
     }
     }
 }
@@ -1663,11 +1666,11 @@ private fun HistoryPanel(snapshot: Snapshot, range:DateRange?, query: String, ch
     val sortPosted=remember(snapshot){snapshot.entries.count{Ledger.needsSorting(it.canonical)}}
     val sortUnposted=0
     val verify=remember(snapshot){snapshot.reviews.size+Ledger.unresolvedReceipts(snapshot).size+Ledger.suspectReceiptEntries(snapshot).size}
-    if(sortPosted+sortUnposted+verify>0) Panel {
-        Text("${sortPosted+sortUnposted} to categorize · $verify to verify",fontWeight=FontWeight.SemiBold,color=warm)
-        if(sortPosted>0)Text("$sortPosted confirmed purchase(s) already included in spending.",color=muted,style=MaterialTheme.typography.bodySmall)
-        if(sortUnposted+verify>0)Text("Unconfirmed payments stay outside spending until verified.",color=muted,style=MaterialTheme.typography.bodySmall)
-        TextButton(onClick=openReview) { Text("Open sort & review") }
+    if(sortPosted+sortUnposted+verify>0) Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress(onClick=openReview),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        FinGlyph(Glyph.REVIEW,warm,Modifier.size(20.dp))
+        Text("${sortPosted+sortUnposted} to categorize · $verify to verify",modifier=Modifier.weight(1f),color=warm,style=MaterialTheme.typography.bodyMedium)
+        Text("Review",color=lime,style=MaterialTheme.typography.labelLarge)
     }
     FinanceSegments(listOf("Transactions","Receipts · ${snapshot.receipts.size}"),if(receiptOnly)1 else 0){receiptOnly=it==1}
     if(receiptOnly) Text("All saved receipts · independent of transaction dates",color=muted,style=MaterialTheme.typography.bodySmall)

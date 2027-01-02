@@ -33,7 +33,7 @@ import com.lumafin.app.ledger.ReportPeriods
 import java.time.LocalDate
 
 @Composable internal fun SettingsPanel(activity:MainActivity,revision:Int,palette:FinancePalette,select:(FinancePalette)->Unit,snapshot:Snapshot,changeRules:((Snapshot)->Result)->Boolean,selectedPeriod:Period,selectedRange:DateRange,openCapture:()->Unit) {
-    FinSection("Settings","Personalize LumaFIN",Glyph.SETTINGS)
+    FinSection("Settings")
     var expanded by rememberSaveable { mutableStateOf("") }
     fun toggle(id:String){expanded=if(expanded==id)"" else id}
     SettingsGroup("Appearance","Choose an ambient colour palette",expanded=="appearance",{toggle("appearance")}) {
@@ -91,9 +91,17 @@ import java.time.LocalDate
     SettingsGroup("Evening reminders","Private expense sorting and bill due alerts",expanded=="review",{toggle("review")}){if(activity.visualPreview)Text("Background reminders are disabled in the preview.",color=muted) else EveningSortSettings(activity,revision)}
     SettingsGroup("Motion, sound & haptics","Interaction feedback and display benchmark",expanded=="motion",{toggle("motion")}){
         FeedbackSettings(activity)
-        PrecisionMotionPreview()
-        FrameBenchmarkSettings(activity)
-        GlassValidationPanel(activity)
+        var diagnostics by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress{diagnostics=!diagnostics},verticalAlignment=Alignment.CenterVertically){
+            Text("Advanced display diagnostics",modifier=Modifier.weight(1f));FinChevron(diagnostics)
+        }
+        AnimatedVisibility(diagnostics,enter=expandVertically(FinMotion.panel())+fadeIn(),exit=shrinkVertically(FinMotion.panel())+fadeOut()){
+            Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                PrecisionMotionPreview()
+                FrameBenchmarkSettings(activity)
+                GlassValidationPanel(activity)
+            }
+        }
     }
     val installedVersion=remember(activity){runCatching { activity.packageManager.getPackageInfo(activity.packageName,0).versionName }.getOrNull().orEmpty()}
     SettingsGroup("App updates",if(activity.visualPreview)"Preview · separate installation" else if(installedVersion.isNotBlank())"Installed v$installedVersion · signed updates" else "Signed updates",expanded=="updates",{toggle("updates")}) {
@@ -101,6 +109,7 @@ import java.time.LocalDate
             UpdateEntry(activity)
             HorizontalDivider()
             Text("What's new",style=MaterialTheme.typography.titleMedium)
+            Text("v0.30.0 — PhonePe receipt layout recognition, printed timestamps, compact ledger and simpler capture settings.",color=muted)
             Text("v0.29.0 — Silk ledger, exact chart geometry and precision emphasis; receipt conflict safeguards retained.",color=muted)
             Text("v0.28.1 — Safer timestamp replay and OCR status, page and caption conflict detection.",color=muted)
             Text("v0.28.0 — Reconciliation and searchable original-purchase selection.",color=muted)
@@ -152,8 +161,7 @@ import java.time.LocalDate
 }
 
 @Composable private fun SettingsGroup(title:String,summary:String,expanded:Boolean,toggle:()->Unit,content:@Composable ColumnScope.()->Unit){
-    Column(Modifier.fillMaxWidth().glassPanel(RoundedCornerShape(18.dp))
-        .padding(horizontal=14.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=2.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).finPress(onClick=toggle),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(title,style=MaterialTheme.typography.titleMedium,color=ivory)
@@ -163,8 +171,9 @@ import java.time.LocalDate
         }
         AnimatedVisibility(expanded,enter=expandVertically(FinMotion.panel())+fadeIn(FinMotion.change()),
             exit=shrinkVertically(FinMotion.panel())+fadeOut(FinMotion.change())){
-            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+            Column(Modifier.fillMaxWidth().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
         }
+        HorizontalDivider(color=outline.copy(alpha=.55f))
     }
 }
 
@@ -193,3 +202,4 @@ import java.time.LocalDate
         }
     }
 }
+
