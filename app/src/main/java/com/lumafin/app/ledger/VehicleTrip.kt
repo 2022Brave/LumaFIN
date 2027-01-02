@@ -20,6 +20,7 @@ data class VehicleTrip(
 object VehicleTrips {
     /** Same ID + changed telemetry is a conflict, not a second journey. */
     fun merge(existing: List<VehicleTrip>, incoming: List<VehicleTrip>): List<VehicleTrip> {
+        require(existing.distinctBy { it.id }.size == existing.size) { "Duplicate stored trip ID" }
         val merged = existing.associateBy { it.id }.toMutableMap()
         incoming.forEach { trip ->
             val previous = merged[trip.id]
@@ -28,4 +29,18 @@ object VehicleTrips {
         }
         return merged.values.sortedByDescending { it.startedAt }
     }
+}
+
+// The JSON wire format uses integer SI units and a strict Boolean acknowledgement.
+// Android JSONObject.getLong/getInt can otherwise truncate doubles or parse strings.
+internal object VehicleWireFields {
+    fun integer(value: Any?): Long = when (value) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> throw IllegalArgumentException("Expected integer vehicle field")
+    }
+    fun string(value: Any?): String = value as? String
+        ?: throw IllegalArgumentException("Expected text vehicle field")
+    fun fuelAcknowledged(accepted: Any?, trip: Any?, expected: String): Boolean =
+        accepted == true && trip is String && trip == expected
 }

@@ -402,3 +402,9 @@ Only a compatible settled attachment that supplies new merchant/status context
 can refine a previously uncategorized, automatically captured purchase.
 No new payment inference, visual changes or external dependency. Eight
 synthetic tests; CI and physical capture replay pending.
+
+### After build #90 — receipt preference and trip import integrity
+No Compose changes. Use current category sorting and vehicle import errors.
+Reject malformed telemetry before preview and preserve local labels on repeat
+imports. Nine synthetic regressions; full UI, physical Bluetooth, live
+receipt and device validation pending.

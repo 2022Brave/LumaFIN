@@ -104,4 +104,41 @@ class LinkedMerchantLearningTest {
         assertEquals(settlement,MerchantLearning.applyIncoming(Snapshot(),settlement))
         assertNull(MerchantLearning.suggest(Snapshot(),settlement))
     }
+
+    @Test fun alwaysAskSuppressesAutomaticReceiptCategoryButPreservesExplicitChoice(){
+        val preference=MerchantLearning.setPreference(Snapshot(),"Example Cafe","INR",null).snapshot
+        val receipt=purchase("receipt","Example Cafe",Source.RECEIPT,
+            category="Coffee",origin=CategoryOrigin.RULE)
+        val applied=MerchantLearning.applyIncoming(preference,receipt)
+        assertEquals(receipt.copy(category="Other",categoryOrigin=CategoryOrigin.UNSPECIFIED),applied)
+        val userChoice=receipt.copy(category="Food",categoryOrigin=CategoryOrigin.USER)
+        assertEquals(userChoice,MerchantLearning.applyIncoming(preference,userChoice))
+        val foreign=receipt.copy(currency="USD")
+        assertEquals(foreign,MerchantLearning.applyIncoming(preference,foreign))
+    }
+
+    @Test fun conflictingCorrectionsSuppressReceiptHintButPendingAndMovementDoNotTeach(){
+        val food=purchase("manual1","Example Cafe",Source.MANUAL,category="Food",origin=CategoryOrigin.USER)
+        val coffee=purchase("manual2","Example Cafe",Source.MANUAL,category="Coffee",origin=CategoryOrigin.USER)
+        val history=Snapshot(entries=listOf(Entry("one",food,listOf(food)),Entry("two",coffee,listOf(coffee))))
+        val receipt=purchase("receipt","Example Cafe",Source.RECEIPT,category="Coffee",origin=CategoryOrigin.RULE)
+        assertEquals("Other",MerchantLearning.applyIncoming(history,receipt).category)
+        assertEquals(receipt,MerchantLearning.applyIncoming(Snapshot(),receipt))
+        val pending=food.copy(status=Status.PENDING)
+        val settlement=coffee.copy(kind=Kind.CARD_SETTLEMENT)
+        val irrelevant=Snapshot(entries=listOf(Entry("one",pending,listOf(pending)),Entry("two",settlement,listOf(settlement))))
+        assertEquals(receipt,MerchantLearning.applyIncoming(irrelevant,receipt))
+    }
+
+    @Test fun manualFuelVolumeAndSettlementRemainUntouchedByPreference(){
+        val preference=MerchantLearning.setPreference(Snapshot(),"Example Cafe","INR",null).snapshot
+        val fuel=purchase("fuel","Example Cafe",Source.RECEIPT,category="Fuel",origin=CategoryOrigin.RULE)
+            .copy(fuelPurchasedMillilitres=1000)
+        assertEquals(fuel,MerchantLearning.applyIncoming(preference,fuel))
+        val settlement=purchase("settlement","Example Cafe",Source.SMS,kind=Kind.CARD_SETTLEMENT,
+            category="Coffee",origin=CategoryOrigin.RULE)
+        assertEquals(settlement,MerchantLearning.applyIncoming(preference,settlement))
+        val manual=fuel.copy(source=Source.MANUAL,fuelPurchasedMillilitres=null)
+        assertEquals(manual,MerchantLearning.applyIncoming(preference,manual))
+    }
 }

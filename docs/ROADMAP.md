@@ -367,3 +367,18 @@ Recognize additional explicit Indian merchant descriptions and reject exact
 payment-processor labels and normalized handles as category-learning keys.
 Eight synthetic tests added. No new permissions, UI or schema modifications.
 Android CI and physical SMS/receipt replay validation pending.
+
+### Build #90 follow-up — merchant choice and vehicle wire integrity
+Build #90 verified green. Correct receipt category hints that bypass always-ask
+preferences or conflicting settled user corrections; pending and movement
+records do not teach purchase categories. The paired completed-trip JSON
+receiver now rejects fractional, string-coerced and overflowed integer
+fields or non-Boolean fuel acknowledgements. Validate repeated/conflicting
+trip IDs before import preview and refuse duplicate IDs already stored.
+Preserve local labels, unknown fuel, and separate telemetry from spending.
+The LumaOS main branch also contains the separate binary CarLink contract;
+this batch does not alter its handshake or the existing archive format.
+LumaOS main VehicleLedgerStore still reads/writes its local vehicle_ledger
+SharedPreferences refuel JSON, so cross-device encrypted storage migration
+and live end-to-end sync remain pending. Nine synthetic tests, CI and physical
+Bluetooth/receipt capture validation pending.

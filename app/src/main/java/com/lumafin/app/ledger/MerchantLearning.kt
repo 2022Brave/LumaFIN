@@ -41,7 +41,7 @@ object MerchantLearning {
     fun hasTeaching(s:Snapshot,e:Evidence):Boolean {
         val normalized=alias(e.party)?:return true
         return s.merchantPreferences.any{it.currency==e.currency&&alias(it.merchant)==normalized}||
-            s.entries.any{val prior=it.canonical;prior.currency==e.currency&&alias(prior.party)==normalized&&
+            s.entries.any{val prior=it.canonical;prior.kind.expense&&prior.status==Status.SETTLED&&prior.currency==e.currency&&alias(prior.party)==normalized&&
                 (prior.categoryOrigin==CategoryOrigin.USER||prior.source==Source.MANUAL&&prior.categoryOrigin==CategoryOrigin.UNSPECIFIED)}
     }
     fun preference(s:Snapshot,e:Evidence):MerchantPreference? =
@@ -121,7 +121,12 @@ object MerchantLearning {
         if(e.category=="Other")return apply(s,e)
         if(e.kind!=Kind.PURCHASE||e.status!=Status.SETTLED||e.source !in setOf(Source.SMS,Source.NOTIFICATION,Source.RECEIPT,Source.SHARED_TEXT)||
             e.categoryOrigin !in setOf(CategoryOrigin.UNSPECIFIED,CategoryOrigin.RULE)||e.fuelPurchasedMillilitres!=null)return e
-        val suggestion=suggest(s,e)?.takeIf{it.origin in setOf(CategoryOrigin.PREFERENCE,CategoryOrigin.LEARNED)}?:return e
-        return e.copy(category=suggestion.category,categoryOrigin=suggestion.origin)
+        val suggestion=suggest(s,e)?.takeIf{it.origin in setOf(CategoryOrigin.PREFERENCE,CategoryOrigin.LEARNED)}
+        if(suggestion!=null)return e.copy(category=suggestion.category,categoryOrigin=suggestion.origin)
+        // An explicit always-ask preference or conflicting settled user
+        // corrections also block the parser's automatic category hint.
+        if(alias(e.party)!=null && hasTeaching(s,e))
+            return e.copy(category="Other",categoryOrigin=CategoryOrigin.UNSPECIFIED)
+        return e
     }
 }

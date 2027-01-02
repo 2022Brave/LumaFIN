@@ -160,3 +160,13 @@ choices, measured fuel receipts and existing categorized purchases do not
 receive this additional automatic refinement. Attach original observations
 unchanged; preserve reference and amounts. No learning from exact processor
 names or normalized UPI handles/long digit sequences.
+
+## Merchant category preference and completed-trip wire integrity
+Automatic receipt hints yield to an explicit always-ask preference or
+conflicting settled user purchase categories for the same merchant and currency.
+Manual choices and measured fuel receipts remain untouched.
+Completed-trip JSON uses integer SI values, exact text identities and a
+Boolean acknowledgement scoped to the requested fuel trip. A malformed
+batch or conflicting telemetry ID fails before import preview. Repeated
+matching telemetry preserves local labels; stored duplicate IDs fail rather
+than silently discarding records. No new spending or protocol identity change.
