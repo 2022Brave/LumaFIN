@@ -66,7 +66,8 @@ object ReceiptRecognition {
         choose(passes,at=at).let{if(it.contains(CONFLICT))conflictText(passes) else it}
 
     data class ReviewFields(val amount:String="",val merchant:String="",val printedAt:Long?=null,
-                            val writtenAmounts:List<String> = emptyList(),val passes:Int=0)
+                            val writtenAmounts:List<String> = emptyList(),val passes:Int=0,
+                            val reference:String="",val payment:PaymentMetadata=PaymentMetadata())
     /** Review-only suggestions. Never feed these into ReceiptCapture.evidence or dedup.
      * Nonblank evidence must agree; unreadable passes do not erase independent suggestions. Explicit conflicts remain blank. */
     fun reviewFields(text:String,at:Long):ReviewFields {
@@ -82,8 +83,24 @@ object ReceiptRecognition {
             ReceiptParser.competingLabelledAmounts(it)||ReceiptParser.writtenAmountConflict(it)||SharedText.hasForeignCurrency(it)}
         val merchantConflict=passes.any(ReceiptDetails::conflictingMerchants)
         val timeConflict=passes.any{ReceiptTimes.assess(it,at).conflict}
+        val metadata=passes.map{PaymentDetails.parse(it,TimeOrigin.UNKNOWN)}
+        val reference=if(passes.any{PaymentReference.candidates(it).size>1})"" else
+            agreement(passes.map{PaymentReference.extract(it).takeIf(String::isNotBlank)}).orEmpty()
+        val app=agreement(passes.flatMap(PaymentDetails::explicitApps)).orEmpty()
+        val modes=passes.flatMap(PaymentDetails::explicitModes).distinct()
+        // A generic card observation may coexist with a more specific mode.
+        // Other combinations stay blank rather than guessing the funding rail.
+        val mode=modes.filter{it!=PaymentMode.CARD||modes.size==1}.singleOrNull()
+            ?.takeIf{candidate->modes.all{PaymentDetails.compatibleModes(candidate,it)}}?:PaymentMode.UNKNOWN
+        val cardIdentityConflict=passes.any(PaymentDetails::conflictingCardIdentity)
+        val cardSuffixConflict=passes.any(PaymentDetails::conflictingCards)
+        val printed=if(timeConflict)null else agreement(times)
+        val payment=PaymentMetadata(app=app,mode=mode,
+            card=if(cardIdentityConflict)"" else agreement(metadata.map{it.card.takeIf(String::isNotBlank)}).orEmpty(),
+            cardSuffix=if(cardSuffixConflict)"" else agreement(metadata.map{it.cardSuffix.takeIf(String::isNotBlank)}).orEmpty(),
+            timeOrigin=if(printed!=null)TimeOrigin.PAYMENT else TimeOrigin.UNKNOWN)
         return ReviewFields(if(amountConflict)"" else agreement(amounts).orEmpty(),
-            if(merchantConflict)"" else agreement(merchants).orEmpty(),if(timeConflict)null else agreement(times),written,passes.size)
+            if(merchantConflict)"" else agreement(merchants).orEmpty(),printed,written,passes.size,reference,payment)
     }
 
     /** A document is not a collection of payment legs. Never create a single

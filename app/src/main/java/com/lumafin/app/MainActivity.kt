@@ -1108,8 +1108,9 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     var party by remember { mutableStateOf(prior?.party ?: hints.merchant) }
     var account by remember { mutableStateOf(prior?.account.orEmpty()) }
     val initialPayment=remember(prior,capture,reviewFields){
-        prior?.payment?:capture?.evidence()?.payment?:PaymentMetadata(
+        prior?.payment?:if(conflict)reviewFields.payment.copy(
             timeOrigin=if(reviewFields.printedAt!=null)TimeOrigin.PAYMENT else if(capture!=null)TimeOrigin.SHARED else TimeOrigin.UNKNOWN)
+        else capture?.evidence()?.payment?:PaymentMetadata(timeOrigin=if(capture!=null)TimeOrigin.SHARED else TimeOrigin.UNKNOWN)
     }
     var paymentApp by remember { mutableStateOf(initialPayment.app) }
     var paymentMode by remember { mutableStateOf(initialPayment.mode) }
@@ -1122,7 +1123,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
     var category by remember { mutableStateOf(prior?.category ?: hints.category) }
     var categoryTouched by remember { mutableStateOf(false) }
     var volume by remember { mutableStateOf(prior?.fuelPurchasedMillilitres?.let { BigDecimal.valueOf(it, 3).stripTrailingZeros().toPlainString() } ?: hints.fuelLitres) }
-    var reference by remember { mutableStateOf(prior?.reference ?: if(conflict)"" else raw?.let(PaymentReference::extract).orEmpty()) }
+    var reference by remember { mutableStateOf(prior?.reference ?: if(conflict)reviewFields.reference else raw?.let(PaymentReference::extract).orEmpty()) }
     var original by remember { mutableStateOf(prior?.originalId) }
     var conflictConfirmed by remember(amount,currency,kind,status,party,account,paymentApp,paymentMode,cardLabel,cardSuffix,date,clock,trip,category,volume,reference,original) { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -1145,7 +1146,7 @@ private fun EntryForm(snapshot: Snapshot, receipt: SharedReceipt?, correction: R
                 Text(raw.take(2000),color=muted,style=MaterialTheme.typography.bodySmall)
             }
             if(ReceiptParser.writtenAmountConflict(raw)||conflict)
-                Text("OCR evidence disagrees. Suggested fields are unverified; confirm amount, recipient, payment status and time against the original.",color=warm,style=MaterialTheme.typography.bodyMedium)
+                Text("OCR evidence disagrees. Suggested fields are unverified; confirm amount, recipient, status, time and any reference or payment details against the original.",color=warm,style=MaterialTheme.typography.bodyMedium)
             if(conflict&&reviewFields.writtenAmounts.isNotEmpty())
                 Text("Written amount evidence: "+reviewFields.writtenAmounts.joinToString(" / "){"₹"+it},color=muted,style=MaterialTheme.typography.bodyMedium)
             if(capture?.hasAttachment==true)ReceiptAttachment(LocalContext.current,capture)
