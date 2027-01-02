@@ -106,7 +106,7 @@ object SmsIntelligence {
     fun observations(sender:String,body:String,sourceId:String,receivedAt:Long,assessment:AlertAssessment,zone:ZoneId=ZoneId.systemDefault()):SmsSignals {
         if(assessment.reason in setOf(AlertReason.UNAPPROVED,AlertReason.INVALID,AlertReason.SENSITIVE,AlertReason.SUSPICIOUS))return SmsSignals()
         if(excludedSender(sender))return SmsSignals()
-        val text=normalize(body)
+        val text=BankSms.transactionBody(sender,body)
         val issuer=BankSms.senderIdentity(sender)
         if(!issuer.any(Char::isLetter)||Regex("\\d{6,}").containsMatchIn(issuer))return SmsSignals()
         val unresolved=if(assessment.reason in setOf(AlertReason.AMOUNT_UNCLEAR,AlertReason.REFERENCE_CONFLICT,AlertReason.IDENTITY_CONFLICT,AlertReason.TIME_CONFLICT)) UnreadPayment(sourceId,issuer,receivedAt) else null

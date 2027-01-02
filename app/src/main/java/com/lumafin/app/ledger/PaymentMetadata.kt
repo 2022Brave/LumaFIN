@@ -57,24 +57,27 @@ object PaymentDetails {
     private val outgoing = Regex("""(?i)\b(?:debited|spent|paid|deducted|charged|(?:was|has been) used|card[^.\n]{0,24}used|money sent|sent successfully|payment successful|transaction successful|txn successful|payment completed|transaction completed|purchased)\b""")
     private val explicitOutgoingSuccess=Regex("""(?i)\byour\s+(?:UPI|wallet|card)\s+(?:payment|transaction)\b[^\n]{0,100}\b(?:to|at)\b[^\n]{0,100}\b(?:successful(?:ly)?|completed)\b""")
     private val incomingOrUncertain = Regex("""(?i)\b(?:credited|received from|payment received|money received|refund(?:ed)?|revers(?:ed|al)|self transfer|own.account|cash withdrawal|repayment|recharge|top.?up|card bill|loan|deposit|failed|pending|processing|declined|cancelled|canceled|otp|amount due|collect request|request money)\b""")
-    fun parse(text:String, origin:TimeOrigin, sourcePackage:String?=null):PaymentMetadata {
-        val appCandidates = listOf("Paytm" to Regex("""(?im)^\s*pay\s*tm\s*$|\b(?:via|using|on)\s+Paytm\b"""),
+    private val appCandidates = listOf("Paytm" to Regex("""(?im)^\s*pay\s*tm\s*$|\b(?:via|using|on)\s+Paytm\b"""),
             "PhonePe" to Regex("""(?im)^\s*phone\s*pe\s*$|\b(?:via|using|on)\s+PhonePe\b|\bPhone\s*Pe[ \t]+(?:transaction|txn)[ \t]+ID\b"""),
             "Google Pay" to Regex("""(?im)^\s*(?:google pay|gpay)\s*$|\b(?:via|using|on)\s+(?:Google Pay|GPay)\b"""),
             "BHIM" to Regex("""(?im)^\s*BHIM\s*$|\b(?:via|using|on)\s+BHIM\b"""),
             "Amazon Pay" to Regex("""(?im)^\s*Amazon Pay\s*$|\b(?:via|using|on)\s+Amazon Pay\b"""),
             "CRED" to Regex("""(?im)^\s*CRED\s*$|\b(?:via|using|on)\s+CRED\b"""))
-        val app=sourcePackage?.let{knownPaymentApps[it]} ?: appCandidates.filter{it.second.containsMatchIn(text)}.map{it.first}.singleOrNull().orEmpty()
-        val mode = when {
-            Regex("""(?i)\bUPI\b""").containsMatchIn(text) -> PaymentMode.UPI
-            Regex("""(?i)\b(?:credit card|RuPay credit)\b""").containsMatchIn(text) -> PaymentMode.CREDIT_CARD
-            Regex("""(?i)\bdebit card\b""").containsMatchIn(text) -> PaymentMode.DEBIT_CARD
-            Regex("""(?i)\b(?:visa|mastercard|rupay|card)\b""").containsMatchIn(text) -> PaymentMode.CARD
-            Regex("""(?i)\b(?:paid in cash|cash payment|payment mode\s*:?\s*cash)\b""").containsMatchIn(text) -> PaymentMode.CASH
-            Regex("""(?i)\bwallet\b""").containsMatchIn(text) -> PaymentMode.WALLET
-            Regex("""(?i)\bnet.?banking\b""").containsMatchIn(text) -> PaymentMode.NET_BANKING
-            else -> PaymentMode.UNKNOWN
-        }
+    internal fun explicitApps(text:String):List<String> =
+        appCandidates.filter{it.second.containsMatchIn(text)}.map{it.first}
+    private val modeCandidates=listOf(
+        PaymentMode.UPI to Regex("""(?i)\bUPI\b"""),
+        PaymentMode.CREDIT_CARD to Regex("""(?i)\b(?:credit card|RuPay credit)\b"""),
+        PaymentMode.DEBIT_CARD to Regex("""(?i)\bdebit card\b"""),
+        PaymentMode.CARD to Regex("""(?i)\b(?:visa|mastercard|rupay|card)\b"""),
+        PaymentMode.CASH to Regex("""(?i)\b(?:paid in cash|cash payment|payment mode\s*:?\s*cash)\b"""),
+        PaymentMode.WALLET to Regex("""(?i)\bwallet\b"""),
+        PaymentMode.NET_BANKING to Regex("""(?i)\bnet.?banking\b"""))
+    internal fun explicitModes(text:String):List<PaymentMode> =
+        modeCandidates.filter{it.second.containsMatchIn(text)}.map{it.first}
+    fun parse(text:String, origin:TimeOrigin, sourcePackage:String?=null):PaymentMetadata {
+        val app=sourcePackage?.let{knownPaymentApps[it]} ?: explicitApps(text).singleOrNull().orEmpty()
+        val mode=modeCandidates.firstOrNull{it.second.containsMatchIn(text)}?.first?:PaymentMode.UNKNOWN
         val card=cardIssuer.findAll(text).map{it.value.replace(Regex("\\s+")," ").trim().take(80)}.distinct().toList().singleOrNull().orEmpty()
         val suffix=consistentSuffix(suffixes(cardSuffix,text)).orEmpty()
         return PaymentMetadata(app,mode,card,suffix,origin,(outgoing.containsMatchIn(text)||explicitOutgoingSuccess.containsMatchIn(text))&&!incomingOrUncertain.containsMatchIn(text))

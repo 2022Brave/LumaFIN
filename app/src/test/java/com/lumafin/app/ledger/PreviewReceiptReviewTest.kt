@@ -28,6 +28,24 @@ class PreviewReceiptReviewTest {
         assertEquals(0,ReceiptRecognition.reviewFields(ReceiptRecognition.document(listOf(result,receipt()),at=at),at).passes)
     }
 
+    @Test fun agreeingMetadataIsReviewOnlyAndCompetingReferenceStaysBlank(){
+        val raw=ReceiptRecognition.chooseForCapture(listOf(receipt(),receipt(merchant="Other Shop")),at)
+        val fields=ReceiptRecognition.reviewFields(raw,at)
+        assertEquals("Paytm",fields.payment.app)
+        assertEquals(PaymentMode.UPI,fields.payment.mode)
+        assertEquals("upi:123456789012",fields.reference)
+        assertFalse(fields.payment.outgoing)
+        assertNull(capture(raw).evidence())
+        val other=receipt().replace("123456789012","987654321098").replace("Paytm","PhonePe")
+        val competing=ReceiptRecognition.reviewFields(ReceiptRecognition.chooseForCapture(listOf(receipt(),other),at),at)
+        assertEquals("",competing.reference)
+        assertEquals("",competing.payment.app)
+        val internal=ReceiptRecognition.conflictText(listOf(receipt()+"\nPhonePe\nUPI Ref: 987654321098",receipt()))
+        val internallyConflicted=ReceiptRecognition.reviewFields(internal,at)
+        assertEquals("",internallyConflicted.reference)
+        assertEquals("",internallyConflicted.payment.app)
+    }
+
     @Test fun competingNumericAmountsRemainBlankEvenWithWrittenEvidence(){
         val raw=ReceiptRecognition.chooseForCapture(listOf(receipt(),receipt("₹35","Thirty Five")),at)
         val fields=ReceiptRecognition.reviewFields(raw,at)

@@ -405,3 +405,7 @@ PID coverage; visual review/refresh/frame/battery testing remains pending.
 ## 2 January — receipt-first regression batch
 
 Build #93 v0.29.0 verified released and installed per owner recording. v0.30 candidate: PhonePe layout, status and timestamp correction; original-based review suggestions, reduced UI density, capture settings and editor dirty-state. Synthetic regression fixtures model three PhonePe and one Paytm payment. Existing conflicts remain review-only. Tests, signed OTA, real receipt OCR, SMS input samples, rendered screenshot review, physical CarLink/fuel sync, advanced forecasts and true app-wide glass/refresh measurement remain separate gates. No scheduled automation.
+
+## Build #95 follow-up — v0.30.1
+
+Verified v0.30.0 main CI #95 and APK/update manifest publication. Narrow approved-bank DR/CR grammar and literal standalone security-advisory footer; true credential content and ambiguity remain blocked. Preserve independent consistent receipt reference and app/mode/card metadata in the manual conflict editor, never in automatic evidence or dedup. Synthetic regressions cover both favorable and hostile cases. CI, OTA, actual receipt/SMS validation and real screenshot review remain separate gates. No protocol or storage changes; physical LumaOS sync and high-refresh/refraction checks remain pending.

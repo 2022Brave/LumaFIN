@@ -44,6 +44,39 @@ object BankSms {
                 SharedText.parse(clause).amount.isNotBlank()
         }.take(2).count()>1
 
+    // Recognize only literal, credential-free safety footers at the end of an
+    // approved known financial header's alert. A credential, link, or arbitrary
+    // wording never matches; the remainder still goes through the secret guard.
+    private val safetyFooter=Regex("""(?i)(?:[.!;]\s+|\r?\n\s*)?(?:never share (?:your )?(?:OTP|OTP or PIN|OTP/PIN|UPI PIN)|do not share (?:your )?(?:OTP|OTP or PIN|OTP/PIN|UPI PIN))\s+with anyone[.!]?\s*$""")
+    // Narrow bank grammar: visibly masked account + Dr/Cr + explicit amount.
+    // Do not translate bare DR/CR, ledger balances, or arbitrary references.
+    private const val maskedBankAccount="""(?:a/c|acct|account)[ \t]+[xX*•●]{1,16}[ \t]*[0-9]{2,4}(?![0-9A-Za-z])"""
+    private const val inrValue="""(?:₹|INR\b|Rs\.?)[ \t]*[0-9][0-9,.]*(?![0-9A-Za-z])"""
+    private val accountFirst=Regex("""(?im)(^|[;\n][ \t]*|[.!?][ \t]+)([ \t]*(?:your[ \t]+)?$maskedBankAccount)[ \t]+(Dr|Cr)\.?[ \t]+(by|with)[ \t]+(?=$inrValue)""")
+    private val amountFirst=Regex("""(?im)(^|[;\n][ \t]*|[.!?][ \t]+)([ \t]*$inrValue)[ \t]+(Dr|Cr)\.?[ \t]+(to|from)[ \t]+(?=$maskedBankAccount)""")
+    internal fun transactionBody(sender:String,raw:String):String {
+        val body=SmsIntelligence.normalize(raw)
+        if(!recognizedBankHeader(sender))return body
+        val footer=safetyFooter.find(body)
+        // Require a separate sentence/line, not a substring of a warning or
+        // credential-containing payment instruction.
+        val without=if(footer!=null&&footer.range.first>0&&
+            (footer.value.first() in ".!;\r\n") )body.substring(0,footer.range.first) else body
+        val clean=if(without!=body&&
+            (action.containsMatchIn(without)||explicitEvent.containsMatchIn(without)||accountFirst.containsMatchIn(without)||amountFirst.containsMatchIn(without))&&
+            SharedText.receiptCurrencyCandidates(without).isNotEmpty())without else body
+        val first=accountFirst.replace(clean){m->
+            val debit=m.groupValues[3].equals("Dr",true)
+            if(debit&&m.groupValues[4].equals("by",true)||!debit&&m.groupValues[4].equals("with",true))
+                m.groupValues[1]+m.groupValues[2]+(if(debit)" debited by " else " credited with ") else m.value
+        }
+        return amountFirst.replace(first){m->
+            val debit=m.groupValues[3].equals("Dr",true)
+            if(debit&&m.groupValues[4].equals("from",true)||!debit&&m.groupValues[4].equals("to",true))
+                m.groupValues[1]+m.groupValues[2]+(if(debit)" debited from " else " credited to ") else m.value
+        }
+    }
+
     fun candidate(sender:String,body:String,sourceId:String,receivedAt:Long,approved:Set<String>):Evidence? =
         assess(sender,body,sourceId,receivedAt,approved).evidence
 
@@ -51,7 +84,7 @@ object BankSms {
         val normalizedSender = sender.trim().uppercase(Locale.ROOT)
         if (normalizedSender !in approved || !normalizedSender.matches(Regex("[A-Z0-9-]{2,40}"))) return AlertAssessment(AlertReason.UNAPPROVED)
         if (rawBody.length !in 1..8192 || receivedAt < 0 || sourceId.isBlank()) return AlertAssessment(AlertReason.INVALID)
-        val body=SmsIntelligence.normalize(rawBody)
+        val body=transactionBody(normalizedSender,rawBody)
         if(secrets.containsMatchIn(body)||Regex("(?i)\\b(?:share|enter|send)\\s+(?:your\\s+)?PIN\\b").containsMatchIn(body))return AlertAssessment(AlertReason.SENSITIVE)
         if(SmsIntelligence.suspicious(body))return AlertAssessment(AlertReason.SUSPICIOUS)
         if(SmsIntelligence.excludedSender(normalizedSender))return AlertAssessment(AlertReason.NOTICE)
